@@ -1,4 +1,4 @@
-// The sharpening task waits until GTK paints the initial blurred frames.
+// Start tasks after the first paint and rearm keyed deadlines on refresh.
 static guint *delays;
 #ifdef EX_MODERN_HOST
 static int *timer_versions;
@@ -19,6 +19,8 @@ static gboolean fire_timer(gpointer data) {
 #else
         refresh();
 #endif
+        // refresh() can cancel this deadline or arm the next one under a new key.
+        if (g_source_is_destroyed(g_main_current_source())) return G_SOURCE_REMOVE;
         if (delay > 0 && ex_timer_delay(j) == delay) return G_SOURCE_CONTINUE;
     }
     delays[j] = 0;

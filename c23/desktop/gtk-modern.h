@@ -710,6 +710,17 @@ static GtkWidget *meter_widget(int i) {
 
 static GtkWidget *modern_widget(int i) {
     const char *tag = ex_tag(i);
+    if (!strcmp(property(i, "display"), "grid") &&
+        !strcmp(property(i, "grid-template-columns"), "repeat(auto-fill, minmax(16rem, 1fr))")) {
+        GtkWidget *grid = gtk_flow_box_new();
+        gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(grid), TRUE);
+        gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(grid), 1);
+        gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(grid), 128);
+        gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(grid), ex_gap(i));
+        gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(grid), ex_gap(i));
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(grid), GTK_SELECTION_NONE);
+        return grid;
+    }
     if (!strcmp(tag, "canvas") && !strcmp(property(i, "surface"), "meter")) return meter_widget(i);
     if (!strcmp(tag, "svg")) return gtk_image_new();
     if (!strcmp(tag, "image")) {
@@ -758,7 +769,8 @@ static void modern_configure(GtkWidget *w, int i) {
         g_signal_connect(w, "button-release-event", G_CALLBACK(consume_pointer), GINT_TO_POINTER(i));
     }
     if (!strcmp(property(i, "flex-direction"), "row-reverse")) gtk_widget_set_direction(w, GTK_TEXT_DIR_RTL);
-    if (!strcmp(ex_role(i), "alertdialog")) atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_ALERT);
+    if (!strcmp(ex_role(i), "alertdialog") || !strcmp(ex_role(i), "alert"))
+        atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_ALERT);
     if (!strcmp(ex_tag(i), "dialog") && !strcmp(ex_role(i), "alertdialog")) {
         GtkWidget *heading = gtk_label_new(NULL);
         g_object_set_data(G_OBJECT(w), "alert-title", heading);

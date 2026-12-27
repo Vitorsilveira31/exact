@@ -16,6 +16,13 @@ typedef struct {
     r->record = r->count == 5 ? region_view(&r->region, r->cells) : provider_object(r->cells, r->count);
     return &r->record;
 }
+[[maybe_unused]] static const Json *result_error(Result *r) {
+    if (!r->failed) return NULL;
+    r->cells[0]=(Json){.kind=J_STRING,.key="message",.text=r->message};
+    r->cells[1]=(Json){.kind=J_STRING,.key="reason",.text=""};
+    r->record=provider_object(r->cells,2);
+    return &r->record;
+}
 [[maybe_unused]] static void result_sent(Result *r, bool sent) {
     r->cells[0] = (Json){.kind = J_BOOL, .key = "sent", .number = sent};
     r->count = 1;

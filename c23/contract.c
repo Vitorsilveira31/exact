@@ -360,6 +360,7 @@ static Expr call(char *id) {
         }
         p=saved;
     }
+    if(eq(id,"failure")) return failure_projection();
     if(eq(id,"failed") || eq(id,"pending")) {
         char *saved=p;
         char *target=name();
@@ -1162,7 +1163,7 @@ static void generate(void) {
     if(live_list) puts("int completed;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
-    if (remote_mutations) puts("char urls[EX_SOURCES][CAP];");
+    if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     for (int i = 0; i < states; ++i)
         puts(field[i]);
@@ -1345,15 +1346,22 @@ static void generate(void) {
         puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
              "model.refresh[i]=0; }");
     puts("}");
-    puts("static int dispatch(int i,const char *value) {\n(void)value;\nswitch(i) {");
+    puts("static int dispatch(int i,const char *value) {\n(void)value;");
+    emit_repeat_calls();
+    puts("switch(i) {");
     if (router) {
         printf("case -1: %s return 1;\n", back_call ? back_call :
                "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
         if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
         else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
     }
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < count; ++i) {
+        if (repeats[i].rows) {
+            i+=repeats[i].size*repeats[i].rows-1;
+            continue;
+        }
         if (nodes[i].call) printf("case %d: %s return 1;\n", i, nodes[i].call);
+    }
     puts("default: return 0;\n}\n}");
     puts("#ifdef EX_TEST\nint find(const char *id);\nint ex_tests(void) {\nint errors=0;");
     for (int i = 0; i < steps; ++i)

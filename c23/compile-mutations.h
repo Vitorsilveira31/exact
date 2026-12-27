@@ -8,6 +8,19 @@ static Mutation mutations[MAX_REQUESTS];
 static int mutation_count;
 static bool canvas_used;
 static char *then_action[MAX_REQUESTS];
+static int refresh_after[MAX_REQUESTS];
+static Type failure_type;
+static Expr failure_projection(void) {
+    char *id=name();
+    need(")");
+    if (!failure_type)
+        failure_type=imported_shape((Shape){.name="RequestFailure",.count=2,
+            .fields={"message","reason"},.types={STRING,STRING}});
+    for (int i=0;i<mutation_count;++i)
+        if (eq(mutations[i].name,id))
+            return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",i)};
+    fail("unknown mutation '%s'",id);
+}
 typedef struct {
     char *version, *multiplier;
 } ProbeConfig;
@@ -76,6 +89,7 @@ static void mutation_decl(void) {
     mutations[index] = (Mutation){key, t};
     if (live_list || modern) {
         take("queue");
+        if (take("refreshes")) refresh_after[index] = 1 + resource_index(name());
         if(take("then")) then_action[index]=name();
     }
     bind(key, (Expr){(Type)(t | OPTIONAL), format("result_view(&model.replies[%d])", index)}, false);
@@ -101,20 +115,25 @@ static char *send_stmt(void) {
         ResourceDecl *r=&resources[slot];
         r->source=s;
         r->completion=i+1;
+        r->refresh=refresh_after[i];
         r->name=key;
         r->prepare=format("if(model.refresh[%d]) publish_url(&resources[%d],model.urls[%d]);",slot,slot,slot);
-        char *args="";
+        char *args="", *body="";
         for (int k=0;k<s->count;++k) {
             if(k) need(",");
             char *arg=as(expression(0),s->types[k]);
+            if(s->json) {
+                if(s->types[k]!=STRING)fail("JSON body requires string arguments");
+                body=format("%s{\"%s\",%s},",body,s->params[k],arg);
+            }
             if(s->types[k]==NUMBER) arg=format("decimal(%s,%s)",buffer(),arg);
             args=format("%s{\"%s\",%s},",args,s->params[k],arg);
         }
         need(")");
         remote_mutations=true;
         return format("source_url(pending.urls[%d],%s,(const SourceArg[]){%s{0}});"
-                      "pending.refresh[%d]=1;pending.replies[%d]=(Result){.pending=1};",
-                      slot,s->url,args,slot,i);
+                      "%spending.refresh[%d]=1;pending.replies[%d]=(Result){.pending=1};",
+                      slot,s->url,args,s->json ? format("source_body(pending.bodies[%d],(const SourceArg[]){%s{0}});",slot,body) : "",slot,i);
     }
     if(eq(op,"capture") || eq(op,"captureRust")) {
         provider_shape(t,"Captured",2);

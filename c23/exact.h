@@ -20,6 +20,7 @@ EX_API(ex_ready) int ex_ready(void);
 // response denotes failure. Supply at most 65,535 bytes on the UI thread.
 EX_API(ex_request_count) int ex_request_count(void);
 EX_API(ex_request_token) int ex_request_token(int i);
+EX_API(ex_request_body) const char *ex_request_body(int i);
 EX_API(ex_request_method) const char *ex_request_method(int i);
 EX_API(ex_respond_status) int ex_respond_status(int i,int token,int status,const char *bytes,int length);
 EX_API(ex_request_url) const char *ex_request_url(int i);

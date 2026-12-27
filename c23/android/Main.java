@@ -252,6 +252,7 @@ public final class Main extends Activity {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 int grow = Native.flex(i);
+                if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0) grow = 1;
                 if ((tour == null || reflow != null) && row && i == parent + 1 && Native.kind(parent) == Native.ROW
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
@@ -447,10 +448,20 @@ public final class Main extends Activity {
             if (token <= 0) continue;
             int slot = i;
             String url = decode(Native.requestUrl(slot));
+            String method = decode(Native.requestMethod(slot));
+            byte[] body = Native.requestBody(slot);
             jobs[i] = network.submit(() -> {
+                if (modern && url.startsWith(Studio.ORIGIN + "/")) {
+                    Studio.Result result = Studio.fetch(sockets, method, url, body);
+                    runOnUiThread(() -> {
+                        if (network != null && Native.respondStatus(slot, token, result.status, result.body) != 0)
+                            refresh();
+                    });
+                    return;
+                }
                 byte[] response;
                 try {
-                    response = download(url);
+                    response = "GET".equals(method) && body.length == 0 ? download(url) : null;
                 } catch (IOException | SecurityException e) {
                     response = null;
                 }

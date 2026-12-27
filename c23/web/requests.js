@@ -8,15 +8,24 @@ export function sources(ex, read, refresh) {
     try {
       const url = new URL(read(ex.ex_request_url(i)));
       const method = read(ex.ex_request_method(i));
-      const local = url.href === 'http://127.0.0.1:1/rows';
+      const studio = url.origin === 'http://127.0.0.1:4740' && !url.search && !url.hash;
+      const readBoard = studio && url.pathname === '/board';
+      const operation = studio && method === 'POST' &&
+        (url.pathname === '/edit' || /^\/(?:select|deselect)\/[^/]+$/.test(url.pathname));
+      const local = readBoard || url.href === 'http://127.0.0.1:1/rows';
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';
-      if (url.username || url.password || (!local && !diagnostics && url.protocol !== 'https:') || method !== 'GET')
+      const get = method === 'GET' && (local || diagnostics || url.protocol === 'https:');
+      if (url.username || url.password || !(get || operation))
         throw Error('Invalid source URL');
       bytes = new Uint8Array(65535);
       timeout = setTimeout(() => controller.abort(), 15000);
       const headers = { Accept: 'application/json' };
-      const response = diagnostics ? Response.json(await (await identity).processIdentity()) : await fetch(url, {
-        method, headers, signal: controller.signal, redirect: 'error', credentials: 'omit',
+      const body = operation ? read(ex.ex_request_body(i)) || undefined : undefined;
+      if (body) headers['Content-Type'] = 'application/json';
+      // The Studio server installs a same-origin fetch wrapper in <head>.
+      // Session authorization is entirely owned by that wrapper.
+      const response = diagnostics ? Response.json(await (await identity).processIdentity()) : await window.fetch(url, {
+        method, headers, body, signal: controller.signal, redirect: 'error', credentials: 'omit',
         cache: 'no-store', referrerPolicy: 'no-referrer',
       });
       if (!response.body) throw Error('Source unavailable');

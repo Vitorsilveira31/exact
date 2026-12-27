@@ -9,12 +9,13 @@ typedef struct {
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     Type types[MAX_ARGS], result;
+    bool post, json;
     int count;
 } SourceDecl;
 typedef struct {
     char *name, *prepare;
     SourceDecl *source;
-    int completion;
+    int completion, refresh;
 } ResourceDecl;
 static bool remote_mutations;
 static int array_sites;
@@ -132,6 +133,17 @@ static void source_decl(void) {
         s->pointer = string();
         next();
     }
+    if (indent == level && take("method")) {
+        need("\"POST\"");
+        s->post=true;
+        next();
+    }
+    if (indent == level && take("body")) {
+        if (!s->post) fail("expected POST before body");
+        need("json");
+        s->json=true;
+        next();
+    }
     if (indent > 0) fail("unsupported source directive");
 }
 static int resource_index(char *id) {
@@ -167,6 +179,7 @@ static void resource_decl(void) {
         provider_decl(r->name, id);
         return;
     }
+    if (s->post) fail("POST requires send");
     need("(");
     char *args = "";
     for (int k = 0; k < s->count; ++k) {
@@ -194,6 +207,12 @@ static void emit_sources(void) {
         if(resources[i].source->result!=STRING)remote=true;
     if (remote_mutations) {
         puts("#define EX_REMOTE_MUTATIONS 1");
+        printf("static const unsigned char posts[%d]={",resource_count);
+        for(int i=0;i<resource_count;++i)printf("%d,",resources[i].source->post);
+        puts("};");
+        printf("static const int invalidate[%d]={",resource_count);
+        for(int i=0;i<resource_count;++i)printf("%d,",resources[i].refresh);
+        puts("};");
         printf("static const int completion[%d]={", resource_count);
         for (int i=0; i<resource_count; ++i) printf("%d,",resources[i].completion);
         puts("};");

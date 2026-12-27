@@ -55,6 +55,12 @@ handler. System Back and the app bar use the same stack. Tapping the sheet
 header changes between the initial and large heights. A vertical swipe on
 the header expands, lowers or dismisses the sheet.
 
+Studio fills the width with equal columns at a minimum of 16 rem per cell
+when space permits. The native client accepts the board read, card selection,
+deselection and edit calls on the declared 127.0.0.1 port 4740. It does not
+inherit a browser session or sign in to the Studio server. The offline tests
+supply a simulated peer and cover a refused request, edit JSON and polling.
+
 ## Verification
 
 [Run the widget tests](tests/README.md) with the original example Contracts.

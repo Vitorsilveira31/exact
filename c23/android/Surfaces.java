@@ -118,7 +118,19 @@ final class Surfaces {
             panels.put(decode(Native.domId(i)), panel);
             return panel;
         }
-        if (forma.prop(i, "display").equals("grid")) return new Grid(main, dp(Native.gap(i)));
+        if (forma.prop(i, "display").equals("grid")) {
+            String columns = forma.prop(i, "grid-template-columns");
+            int minimum = 0;
+            int start = columns.indexOf("minmax(");
+            int end = columns.indexOf(',', start);
+            if (columns.contains("auto-fill") && start >= 0 && end > start) {
+                String value = columns.substring(start + 7, end).trim();
+                float size = value.endsWith("rem") ? 16 * Forma.number(value.substring(0, value.length() - 3))
+                        : Forma.number(value);
+                minimum = dp(Math.round(size));
+            }
+            return new Grid(main, dp(Native.gap(i)), minimum);
+        }
         if (forma.has(i, "column-gap") && "wrap".equals(forma.prop(i, "flex-wrap")))
             return new Orientation.Wrap(main, dp(Math.round(Forma.number(forma.prop(i, "column-gap")))),
                     dp(Math.round(Forma.number(forma.prop(i, "row-gap")))));
@@ -274,6 +286,8 @@ final class Surfaces {
     }
 
     void update(int i, View view) {
+        if ("alert".equals(decode(Native.role(i))))
+            view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
         if (view instanceof Meter) ((Meter)view).update();
         if ("alertdialog".equals(decode(Native.role(i)))) view.setAccessibilityPaneTitle(decode(Native.label(i)));
         if (view instanceof Paragraph) ((Paragraph)view).build();
@@ -546,24 +560,26 @@ final class Surfaces {
         }
     }
 
-    // Equal two-column grid with rows sized to their tallest child.
+    // Equal-width cells in rows sized to their tallest visible child.
     private static final class Grid extends LinearLayout {
-        private final int gap;
-        Grid(Context context, int gap) {
+        private final int gap, minimum;
+        Grid(Context context, int gap, int minimum) {
             super(context);
             setOrientation(VERTICAL);
             this.gap = gap;
+            this.minimum = minimum;
         }
 
         private int run(int width, boolean layout) {
-            int cell = Math.max(0, (width - gap) / 2), y = 0, height = 0, count = 0;
+            int columns = minimum > 0 ? Math.max(1, (width + gap) / (minimum + gap)) : 2;
+            int cell = Math.max(0, (width + gap) / columns - gap), y = 0, height = 0, count = 0;
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
                 if (child.getVisibility() == GONE) continue;
-                int x = (count % 2) * (cell + gap);
+                int x = (count % columns) * (cell + gap);
                 if (!layout) child.measure(MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-                if (count % 2 == 0 && count != 0) {
+                if (count % columns == 0 && count != 0) {
                     y += height + gap;
                     height = 0;
                 }

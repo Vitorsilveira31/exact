@@ -252,6 +252,18 @@ static int offset(int v, int n) {
 #include "storm.h"
 #include "services.h"
 #include "record-arrays.h"
+[[maybe_unused]] static void source_body(char *out, const SourceArg *args) {
+    JsonWriter w={.out=out,.cap=4*CAP};
+    json_emit(&w,'{');
+    for (int k=0;args[k].name;++k) {
+        if (k) json_emit(&w,',');
+        json_quote(&w,args[k].name);
+        json_emit(&w,':');
+        json_quote(&w,args[k].value);
+    }
+    json_emit(&w,'}');
+    out[w.n]=0;
+}
 #include "platform.h"
 #include "capture.h"
 #include "layout.h"
@@ -397,11 +409,32 @@ const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
 static int commit(void);
+const char *ex_request_body(int i) {
+#ifdef EX_REMOTE_MUTATIONS
+    if (ex_request_token(i) && posts[i]) return model.bodies[i];
+#else
+    (void)i;
+#endif
+    return "";
+}
 #ifndef EX_STORM
-const char *ex_request_method(int i) { (void)i; return "GET"; }
+const char *ex_request_method(int i) {
+#ifdef EX_REMOTE_MUTATIONS
+    if (i>=0 && i<EX_SOURCES && posts[i]) return "POST";
+#else
+    (void)i;
+#endif
+    return "GET";
+}
+#ifdef EX_SOURCES
+int ex_respond(int i,int token,const char *bytes,int length) {
+    return ex_respond_status(i,token,200,bytes,length);
+}
+#else
 int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
     return ex_respond(i,token,bytes,status==200?length:0);
 }
+#endif
 #endif
 #ifdef EX_STORM
 #include "storm-http.h"
@@ -411,17 +444,26 @@ int ex_request_token(int i) {
     return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;
 }
 const char *ex_request_url(int i) { return ex_request_token(i) ? resources[i].url : ""; }
-int ex_respond(int i, int token, const char *bytes, int length) {
+int ex_respond_status(int i, int token, int status, const char *bytes, int length) {
     if (token <= 0 || token != ex_request_token(i)) return 0;
     Resource *r = &resources[i];
     r->token = 0;
-    r->value = source_read(r, sources[i], bytes, length);
+    bool ok=status>=200 && status<300;
+    r->value = ok ? source_read(r, sources[i], bytes, length) : NULL;
     r->failed = !r->value;
 #ifdef EX_REMOTE_MUTATIONS
     int action = completion[i];
     if (action) {
         model.replies[action - 1] = (Result){.external=r->value,.failed=r->failed};
+        if (r->failed) {
+            char *error=model.replies[action - 1].message;
+            if (status>0 && !ok) {
+                copy_text(error,"HTTP ");
+                decimal(error+5,status);
+            } else copy_text(error,ok ? "Invalid response" : "Network error");
+        }
         pending = model;
+        if (r->value && invalidate[i]) pending.refresh[invalidate[i]-1]=1;
         complete_action(action);
         return commit();
     }

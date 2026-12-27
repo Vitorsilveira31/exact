@@ -60,3 +60,9 @@ The standalone Web output is index.html. The intermediate Wasm and compiler
 belong to the build directory. For native builds, measure the executable or
 APK separately. No speed or size advantage over the upstream build has been
 established across the full set of apps.
+
+Studio uses the original loopback endpoints. The tests intercept them.
+When the Studio server serves the page, it supplies browser session
+authorization. The native hosts do not set a bearer token. Real writes
+to a server that requires one will be refused. The test harness verifies
+both structured application refusals and HTTP error handling.

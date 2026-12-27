@@ -51,6 +51,7 @@ final class Native {
     static native int requestToken(int slot);
     static native byte[] requestUrl(int slot);
     static native byte[] requestMethod(int slot);
+    static native byte[] requestBody(int slot);
     static native int respondStatus(int slot, int token, int status, byte[] json);
     static native int respond(int slot, int token, byte[] json);
     static native int geoToken();

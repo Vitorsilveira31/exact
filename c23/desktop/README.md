@@ -50,6 +50,7 @@ The checks cover the following interactions.
 | `apple-vectors` | Tint changes, paths, disabled buttons and row icons |
 | `apple-images` | Local and remote image events, fitting, caching and retirement |
 | `apple-list` | Search debounce, cancellation, two pages and virtualization |
+| `studio` | Automatic refresh, responsive grid, selection, JSON edit and HTTP 409 |
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
@@ -57,3 +58,10 @@ The demo endpoints in the contracts can be placeholders. Launching
 `apple-list`, `apple-tabs` or `apple-images` outside the harness requires
 a responding service for the remote data. GTK loads photos from the
 image fixture's loopback paths. Process identity is resolved locally.
+
+Studio permits reads from `http://127.0.0.1:4740/board` and writes to
+`/select/<name>`, `/deselect/<name>` and `/edit` on that same origin.
+Names must be alphanumeric. The transport uses no redirects or proxies
+for these routes. GTK does not import browser credentials. A server
+requiring a browser session may refuse requests. The tests use an
+in-process service substitute and never connect to a Studio server.

@@ -439,6 +439,7 @@ static void attrs(Node *n) {
             if((n->kind==EX_TEXT || (n->tag && eq(n->tag,"image"))) && take("\"status\"")) n->role="\"status\"";
             else if(n->kind==EX_TOGGLE && take("\"switch\"")) { toggle=true;n->role="\"switch\""; }
             else if(n->kind==EX_COLUMN && (*p=='(' || !strncmp(p,"\"menu\"",6) || !strncmp(p,"\"alertdialog\"",13))) n->role=as(atom(),STRING);
+            else if (take("\"alert\"")) n->role="\"alert\"";
             else if (take("\"group\"")) n->role="\"group\"";
             else if (take("\"img\"")) n->role="\"img\"";
             else if (take("\"slider\"")) n->role="\"slider\"";
@@ -864,7 +865,7 @@ static void view(int parent, int level, char *visible) {
             Expr x=expression(0);
             if (!(x.type & OPTIONAL)) fail("expected an optional match value");
             int arm=block(level);
-            need("case");
+            if (modern) take("case"); else need("case");
             need("some");
             need("(");
             char *key=name();
@@ -874,7 +875,7 @@ static void view(int parent, int level, char *visible) {
             view(parent,block(arm),format("(%s&&%s)",visible,x.code));
             bound=saved;
             if (indent!=arm) fail("expected a none case");
-            need("case");
+            if (modern) take("case"); else need("case");
             need("none");
             view(parent,block(arm),format("(%s&&!%s)",visible,x.code));
             continue;
@@ -924,15 +925,18 @@ static void view(int parent, int level, char *visible) {
                 continue;
             }
             if (sequence.type & ARRAY) {
-                need(item);
-                need(".");
-                char *key = name();
+                bool positional = index && take(index);
+                if (!positional) {
+                    need(item);
+                    need(".");
+                }
+                char *key = positional ? NULL : name();
                 Type element = (Type)(sequence.type & ~ARRAY);
                 if (element < RECORD || (element & OPTIONAL)) fail("expected a list of records");
                 Shape *s = &shapes[element-RECORD];
                 int k = 0;
-                while (k < s->count && !eq(key, s->fields[k])) ++k;
-                if (k == s->count || (s->types[k] != STRING && s->types[k] != NUMBER))
+                while (key && k < s->count && !eq(key, s->fields[k])) ++k;
+                if (key && (k == s->count || (s->types[k] != STRING && s->types[k] != NUMBER)))
                     fail("key must name a scalar field");
                 int child = block(level);
                 Position first = position();
@@ -963,7 +967,13 @@ static void view(int parent, int level, char *visible) {
                     continue;
                 }
                 int rows = s->rows ? s->rows : EX_ROWS;
-                if (rows>EX_ECHO_ROWS) {
+                // Grid rows can include a read-only inner projection. Expand that
+                // projection once and repeat the card instructions in a loop.
+                bool grid=false;
+                if (modern && !in_repeat && parent>=0)
+                    for(int j=0;j<nodes[parent].style_count;++j)
+                        if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
+                if (rows>EX_ECHO_ROWS || grid) {
                     if (in_repeat) fail("nested large record lists are unsupported");
                     int start=count, initial_buffers=buffers, initial_lists=lists;
                     in_repeat=true;
@@ -972,9 +982,15 @@ static void view(int parent, int level, char *visible) {
                     view(parent,child,format("(%s&&row<json_count(%s))",visible,list));
                     bound=before;
                     in_repeat=false;
-                    if (lists!=initial_lists) fail("unsupported list allocation in row");
-                    for (int m=start;m<count;++m)
-                        if (nodes[m].call) fail("large record list requires read-only rows");
+                    if (!grid && lists!=initial_lists) fail("unsupported list allocation in row");
+                    for (int m=start;m<count;++m) {
+                        Node *child=&nodes[m];
+                        if (!grid && child->call) fail("large record list requires read-only rows");
+                        if (grid && (child->mask || child->submit || child->state_end ||
+                            (child->call && (child->event!=PRESS || strstr(child->call,"buf[")))))
+                            fail("grid rows expect plain press actions");
+                    }
+                    if (grid) nodes[start].limit_check=list;
                     int size=count-start;
                     if (!size || size>(MAX_NODES-start)/rows) fail("too many row nodes");
                     repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
@@ -1244,4 +1260,24 @@ static void view(int parent, int level, char *visible) {
         }
     }
     --depth;
+}
+
+// The host sends the concrete index. Recover the same row used while
+// rendering, including after a refresh changes a card's button or name.
+static void emit_repeat_calls(void) {
+    for (int i=0; i<count; ++i) {
+        Repeat group=repeats[i];
+        if (!group.rows) continue;
+        bool any=false;
+        for (int j=0; j<group.size; ++j)
+            if (nodes[i+j].call) any=true;
+        if (!any) continue;
+        printf("if(i>=%d && i<%d){int row=(i-%d)/%d;(void)row;\n",
+               i,i+group.rows*group.size,i,group.size);
+        printf("switch((i-%d)%%%d){\n",i,group.size);
+        for (int j=0; j<group.size; ++j)
+            if (nodes[i+j].call)
+                printf("case %d: %s return 1;\n",j,nodes[i+j].call);
+        puts("}return 0;}");
+    }
 }

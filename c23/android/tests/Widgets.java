@@ -83,7 +83,8 @@ public final class Widgets {
                 || contract.equals("variable-type") || contract.equals("video-player")
                 || contract.equals("stream-fixture") || contract.equals("textflow")
                 || contract.equals("shared-elements") || contract.equals("completion-storm")
-                || contract.equals("messages-stress") || contract.equals("reflow") || contract.equals("apple-list")) {
+                || contract.equals("messages-stress") || contract.equals("reflow")
+                || contract.equals("apple-list") || contract.equals("studio")) {
             ShadowChoreographer.setPaused(true);
             ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
         }
@@ -98,6 +99,8 @@ public final class Widgets {
         if (storm != null) activity.get().sockets = storm;
         ImagesFixture photos = contract.equals("apple-images") ? new ImagesFixture() : null;
         if (photos != null) activity.get().sockets = photos;
+        StudioFixture studio = contract.equals("studio") ? new StudioFixture() : null;
+        if (studio != null) activity.get().sockets = studio;
         PeopleFixture people = contract.equals("contacts-calendar-fixture") ? new PeopleFixture() : null;
         if (people != null) activity.get().store = people;
         MapFixture map = contract.equals("map-demo") ? new MapFixture() : null;
@@ -144,6 +147,9 @@ public final class Widgets {
                     break;
                 case "apple-navigation":
                     NavigationFixture.exercise(activity.get(), root);
+                    break;
+                case "studio":
+                    studio.exercise(root, requests);
                     break;
                 case "apple-appearance":
                     AdditionsFixture.appearance(root);

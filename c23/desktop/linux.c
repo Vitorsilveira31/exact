@@ -1339,6 +1339,10 @@ int main(int argc, char **argv) {
         else if (GTK_IS_FLOW_BOX(widgets[parent])) {
 #ifdef EX_SHARED_HOST
             gtk_widget_set_halign(item, GTK_ALIGN_FILL);
+#elif defined(EX_MODERN_HOST)
+            bool grid = !strcmp(property(parent, "display"), "grid");
+            if (grid) gtk_widget_set_size_request(item, 16 * 16, -1);
+            gtk_widget_set_halign(item, grid ? GTK_ALIGN_FILL : GTK_ALIGN_START);
 #else
             gtk_widget_set_halign(item, GTK_ALIGN_START);
 #endif

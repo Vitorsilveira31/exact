@@ -6,10 +6,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
+import { board, studio, studioOrigin } from './test-studio.mjs';
 
 const apps = ['hello', 'forma-starter', 'apple-tabs', 'apple-text', 'apple-alerts',
   'apple-vectors', 'product-tabs', 'apple-appearance', 'apple-fields', 'tier2-text',
-  'process-identity','apple-images','surface-meter','apple-list','apple-navigation'];
+  'process-identity','apple-images','surface-meter','apple-list','apple-navigation','studio'];
 const selected = process.argv.slice(2);
 for (const sample of selected) assert(apps.includes(sample));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -19,6 +20,8 @@ async function exercise(sample, directory, width, scheme, variant) {
   const page = await browser.newPage({ viewport: { width, height: 810 }, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
   const errors = [];
+  const origin = sample === 'studio' ? studioOrigin : 'https://exact.test';
+  const control = sample === 'studio' && await board(page);
   const requests = [];
   let answer;
   const first = new Promise(resolve => { answer=resolve; });
@@ -50,7 +53,8 @@ async function exercise(sample, directory, width, scheme, variant) {
     if (url.href === 'https://products.example/items' && sample === 'apple-tabs')
       return route.fulfill({ json: [{ id:1, title:'Boots' }, { id:2, title:'Scarf' }],
         headers: { 'access-control-allow-origin':'*' } });
-    if (url.origin !== 'https://exact.test') return route.abort();
+    if (url.origin !== origin) return route.abort();
+    if (control && url.pathname !== '/') return control.request(route, url);
     if (sample === 'apple-images' && url.pathname.startsWith('/mock/')) {
       if (url.pathname === '/mock/rows') return route.fulfill({json:Array.from({length:12},
         (_,id)=>({id,url:'http://127.0.0.1:1/photo-'+id}))});
@@ -77,9 +81,10 @@ async function exercise(sample, directory, width, scheme, variant) {
     frames.push(data);
   }
   try {
-    await page.goto('https://exact.test/');
+    await page.goto(origin+'/');
     await page.waitForSelector('body > :not(script,style)');
     if (sample === 'apple-tabs') await id('row-2').waitFor();
+    if (sample === 'studio') await page.getByText('current',{exact:true}).waitFor();
     if (sample === 'process-identity') await id('identity').waitFor();
     if (sample === 'apple-images') {
       await page.getByText('Bundled image loaded').waitFor();
@@ -95,6 +100,8 @@ async function exercise(sample, directory, width, scheme, variant) {
       const bytes = readFileSync(resolve(directory,'index.html'));
       assert.equal(bytes.length,286);
       assert.equal(brotliCompressSync(bytes).length,118);
+    } else if (sample === 'studio') {
+      await studio(page, id, control, capture);
     } else if (sample === 'apple-navigation') {
       assert.equal(await id('external').getAttribute('href'),'https://example.com');
       await tap('chrome');

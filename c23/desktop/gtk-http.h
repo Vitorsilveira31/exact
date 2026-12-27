@@ -2,11 +2,12 @@
 
 // The UI owns one task per resource. The worker reads a copy of the URL
 // and never touches a widget or the runtime's event-scoped strings.
-typedef enum { REMOTE, HELD, CONTROL, REJECT } Transport;
+typedef enum { REMOTE, STUDIO, HELD, CONTROL, REJECT } Transport;
 typedef struct {
     int source, token;
     Transport transport;
     bool post, oversized;
+    const char *body;
 #ifdef EX_MODERN_HOST
     bool image;
 #endif
@@ -32,9 +33,29 @@ static bool local_query(const char *url, const char *prefix, const char *second)
     return n > 0 && n <= 3 && !arg[n];
 }
 
+#ifdef EX_MODERN_HOST
+// Match the GTK Studio trial. A card name is one alphanumeric segment.
+// In particular a response cannot introduce a query or change the path.
+static bool studio_route(const char *url, bool get, bool post) {
+    static const char base[] = "http://127.0.0.1:4740/";
+    if (!g_str_has_prefix(url, base)) return false;
+    const char *path = url + sizeof base - 1;
+    if (get) return !strcmp(path, "board");
+    if (!post) return false;
+    if (!strcmp(path, "edit")) return true;
+    if (g_str_has_prefix(path, "select/")) path += strlen("select/");
+    else if (g_str_has_prefix(path, "deselect/")) path += strlen("deselect/");
+    else return false;
+    if (!*path) return false;
+    for (; *path; ++path) if (!g_ascii_isalnum(*path)) return false;
+    return true;
+}
+#endif
+
 static Transport request_type(int source, const char *url, const char *method) {
     bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
 #ifdef EX_MODERN_HOST
+    if (studio_route(url, get, post)) return STUDIO;
     if (get && !strcmp(url, "http://127.0.0.1:1/rows")) return REMOTE;
 #endif
     if (ex_request_count() != 130)
@@ -49,12 +70,18 @@ static Transport request_type(int source, const char *url, const char *method) {
     return REJECT;
 }
 
+#if defined(EX_GTK_TEST) && defined(EX_MODERN_HOST)
+bool allows_studio(const char *url, const char *method) {
+    return request_type(0, url, method) == STUDIO;
+}
+#endif
+
 static bool closing;
 static void start_requests(void);
 
 static size_t receive(char *data, size_t size, size_t count, void *output) {
     Request *request = output;
-    size_t limit = request->transport == REMOTE ? sizeof request->json - 1 : 4096;
+    size_t limit = request->transport == REMOTE || request->transport == STUDIO ? sizeof request->json - 1 : 4096;
     if (!size || count > (limit - request->length) / size) {
         request->oversized = true;
         return 0;
@@ -92,12 +119,22 @@ static long fetch(Request *request, GCancellable *cancel) {
         }
         headers = more;
     }
+    const char *body = request->body ? request->body : "";
+    if (headers && *body) {
+        struct curl_slist *more = curl_slist_append(headers, "Content-Type: application/json");
+        if (!more) {
+            curl_easy_cleanup(curl);
+            curl_slist_free_all(headers);
+            return 0;
+        }
+        headers = more;
+    }
     const char *url = request->url;
     long code = 0;
     if (headers && curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
         (!local || curl_easy_setopt(curl, CURLOPT_PROXY, "") == CURLE_OK) &&
-        (!request->post || curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "") == CURLE_OK) &&
+        (!request->post || curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body) == CURLE_OK) &&
 #if LIBCURL_VERSION_NUM >= 0x075500
         curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, local ? "http" : "https") == CURLE_OK &&
 #else
@@ -127,6 +164,12 @@ static void download(GTask *task, gpointer object, gpointer data, GCancellable *
 #ifdef EX_GTK_TEST
         extern long test_fetch(const char *, curl_write_callback, void *);
         extern long test_local(const char *, bool, curl_write_callback, void *, GCancellable *);
+#ifdef EX_MODERN_HOST
+        extern long test_studio(const char *, bool, const char *, curl_write_callback, void *);
+        if (request->transport == STUDIO)
+            code = test_studio(request->url, request->post, request->body, receive, request);
+        else
+#endif
         if (request->transport == REMOTE) code = test_fetch(request->url, receive, request);
         else code = test_local(request->url, request->post, receive, request, cancel);
 #else
@@ -154,7 +197,15 @@ static void completed(GObject *object, GAsyncResult *result, gpointer data) {
     requests[request->source] = NULL;
     if (closing) return;
     int code = g_task_propagate_int(task, NULL);
-    if (request->transport == REMOTE) {
+    if (request->transport == STUDIO) {
+        // Preserve non-2xx responses so the Contract can surface a refusal.
+        if (request->oversized || code < 0) code = 0;
+        if (ex_respond_status(request->source, request->token, code,
+                              code ? request->json : NULL, code ? (int)request->length : 0)) {
+            refresh();
+            return;
+        }
+    } else if (request->transport == REMOTE) {
         bool ok = code >= 200 && code < 300 && !request->oversized;
         if (ex_respond(request->source, request->token, ok ? request->json : NULL, ok ? request->length : 0)) {
             refresh();
@@ -198,7 +249,14 @@ static void start_requests(void) {
         if (transport == HELD) ++held_workers;
         if (transport == CONTROL) ++control_workers;
         size_t size = strlen(url) + 1;
-        Request *request = g_malloc0(sizeof *request + size);
+        const char *body = "";
+#ifdef EX_MODERN_HOST
+        if (transport == STUDIO) body = ex_request_body(i);
+#endif
+        size_t bytes = strlen(body) + 1;
+        Request *request = g_malloc0(sizeof *request + size + bytes);
+        memcpy(request->url + size, body, bytes);
+        request->body = request->url + size;
         request->source = i;
         request->transport = transport;
         request->post = !strcmp(method, "POST");

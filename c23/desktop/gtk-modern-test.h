@@ -393,6 +393,114 @@ static void check_modern_navigation(void) {
     CHECK(!ex_can_back());
 }
 
+#ifdef EX_HTTP_HOST
+extern bool allows_studio(const char *, const char *);
+extern guint active_timeout(int i);
+
+static gint studio_reads, studio_writes, studio_failed;
+static const char studio_origin[] = "http://127.0.0.1:4740";
+
+long test_studio(const char *url, bool post, const char *body, curl_write_callback write_chunk, void *target) {
+    if (!g_str_has_prefix(url, studio_origin)) return 0;
+    const char *path = url + sizeof studio_origin - 1;
+    if (!post && !strcmp(path, "/board") && !*body) {
+        int reads = g_atomic_int_add(&studio_reads, 1) + 1;
+        int writes = g_atomic_int_get(&studio_writes);
+        const char *design = writes < 3 ? "Sketch" : "indigo";
+        const char *live = writes == 1 ? "true" : "false";
+        const char *current = reads > 2 ? "true" : "false";
+        const char *refused = reads > 2 ? "\"No brush preview\"" : "null";
+        char *result = g_strdup_printf(
+            "{\"design\":\"%s\",\"bounds\":{\"live\":1,\"refreshes\":1},\"cards\":["
+            "{\"name\":\"Paper\",\"host\":\"Linux\",\"live\":%s,\"refreshing\":false,"
+                "\"preview\":{\"design\":\"%s\",\"preview\":{\"url\":\"paper.png\",\"seen\":["
+                    "{\"texts\":{\"test_id\":\"title\",\"texts\":[\"one\",\"two\"]},\"style\":null},"
+                    "{\"texts\":null,\"style\":{\"test_id\":\"note\",\"property\":\"color\",\"value\":\"%s\"}}]}},"
+                "\"current\":true,\"refused\":null},"
+            "{\"name\":\"Canvas\",\"host\":\"Linux\",\"live\":false,\"refreshing\":false,"
+                "\"preview\":null,\"current\":true,\"refused\":null},"
+            "{\"name\":\"Brush\",\"host\":\"Linux\",\"live\":false,\"refreshing\":false,"
+                "\"preview\":null,\"current\":%s,\"refused\":%s}]}",
+            design, live, design, design, current, refused);
+        size_t size = strlen(result);
+        bool sent = write_chunk(result, 1, size, target) == size;
+        g_free(result);
+        return sent ? 200 : 0;
+    }
+    int n = g_atomic_int_add(&studio_writes, 1);
+    const char *paths[] = {"/select/Paper", "/deselect/Paper", "/edit", "/select/Canvas", "/select/Brush"};
+    if (!post || n >= (int)G_N_ELEMENTS(paths) || strcmp(paths[n], path) ||
+        strcmp(body, n == 2 ? "{\"token\":\"note.ink\",\"value\":\"indigo\"}" : "")) {
+        g_atomic_int_inc(&studio_failed);
+        return 404;
+    }
+    char ok[] = "{\"accepted\":true,\"refused\":null}";
+    char refusal[] = "{\"accepted\":false,\"refused\":{\"code\":\"busy\",\"message\":\"Card busy\",\"fix\":\"Pick another\"}}";
+    char conflict[] = "{\"message\":\"Conflict\"}";
+    char *answer = n == 3 ? refusal : n == 4 ? conflict : ok;
+    size_t size = strlen(answer);
+    if (write_chunk(answer, 1, size, target) != size) return 0;
+    return n == 4 ? 409 : 200;
+}
+
+static bool card_position(const char *id, int *x, int *y) {
+    GtkWidget *card = find(window, id);
+    return card && gtk_widget_translate_coordinates(card, window, 0, 0, x, y);
+}
+
+static void check_studio(void) {
+    CHECK(!allows_studio("http://127.0.0.1:4740/select/a/b", "POST"));
+    CHECK(!allows_studio("http://127.0.0.1:4740/deselect/..", "POST"));
+    CHECK(!allows_studio("http://127.0.0.1:4740/select/", "POST"));
+    CHECK(!allows_studio("http://127.0.0.1:4740/board", "POST"));
+    CHECK(!allows_studio("http://127.0.0.1:4740/edit", "GET"));
+    CHECK(!allows_studio("http://127.0.0.1:4741/edit", "POST"));
+    CHECK(!allows_studio("http://127.0.0.1:4740/select/Paper?extra=1", "POST"));
+    drain_requests();
+    for (int n = 0; n < 150 && g_atomic_int_get(&studio_reads) < 3; n++) modern_idle(20);
+    drain_requests();
+    text("card-refused-Brush", "No brush preview");
+    CHECK(!active_timeout(0) && g_atomic_int_get(&studio_reads) == 3);
+    text("host-Canvas", "Linux");
+    text("state-Paper", "current");
+    text("made-Paper", "Sketch");
+    text("url-Paper", "paper.png");
+    CHECK(named_widget(window, "one · two"));
+    gtk_window_resize(GTK_WINDOW(window), 960, 760);
+    int x1 = 0, x2 = 0, x3 = 0, y1 = 0, y2 = 0, y3 = 0;
+    modern_idle(100);
+    CHECK(card_position("name-Paper", &x1, &y1) && card_position("name-Brush", &x3, &y3));
+    CHECK(x3 - x1 > 500 && y3 == y1);
+    tap("select-Paper");
+    drain_requests();
+    text("live-Paper", "live");
+    gtk_window_resize(GTK_WINDOW(window), 500, 760);
+    modern_idle(100);
+    CHECK(card_position("name-Paper", &x1, &y1) && card_position("name-Canvas", &x2, &y2) &&
+          card_position("name-Brush", &x3, &y3));
+    CHECK(y3 > y2 && y2 > y1 && x3 == x2 && x2 == x1);
+    tap("deselect-Paper");
+    drain_requests();
+    text("live-Paper", "not live");
+    edit("colour", "indigo", FALSE);
+    tap("edit");
+    drain_requests();
+    text("made-Paper", "indigo");
+    CHECK(named_widget(window, "color indigo"));
+    CHECK(g_atomic_int_get(&studio_reads) == 6);
+    tap("select-Canvas");
+    drain_requests();
+    text("refused-message", "Card busy");
+    text("refused-fix", "Pick another");
+    GtkWidget *alert = find(window, "refused");
+    CHECK(alert && atk_object_get_role(gtk_widget_get_accessible(alert)) == ATK_ROLE_ALERT);
+    tap("select-Brush");
+    drain_requests();
+    CHECK(named_widget(window, "409"));
+    CHECK(g_atomic_int_get(&studio_writes) == 5 && !g_atomic_int_get(&studio_failed));
+}
+#endif
+
 static void check_modern(const char *fixture) {
     if (!strcmp(fixture, "forma-starter")) {
         text("starter-count", "0 actions");
@@ -425,6 +533,8 @@ static void check_modern(const char *fixture) {
     } else if (!strcmp(fixture, "apple-list")) {
         check_apple_list();
 #endif
+    } else if (!strcmp(fixture, "studio")) {
+        check_studio();
     } else if (!strcmp(fixture, "apple-tabs")) {
         drain_requests();
         CHECK(find(window, "row-12"));

@@ -43,12 +43,59 @@ static void deliver_page(int slot, int start, int last) {
     n+=snprintf(data+n,sizeof data-n,"]}");
     CHECK(ex_respond(slot,ex_request_token(slot),data,n));
 }
+static void answer(int slot, int status, const char *data) {
+    CHECK(ex_respond_status(slot, ex_request_token(slot), status, data, (int)strlen(data)));
+}
+static void studio(void) {
+    const char *stale =
+        "{\"design\":\"d0\",\"bounds\":{\"live\":2,\"refreshes\":3},\"cards\":["
+        "{\"name\":\"Paper\",\"host\":\"web\",\"live\":false,\"refreshing\":false,\"current\":false},"
+        "{\"name\":\"Ink\",\"host\":\"linux\",\"live\":true,\"refreshing\":false,\"current\":true,"
+        "\"preview\":{\"design\":\"d0\",\"preview\":{\"url\":\"/ink\",\"seen\":["
+        "{\"texts\":{\"test_id\":\"a\",\"texts\":[\"One\",\"Two\"]}},"
+        "{\"style\":{\"test_id\":\"b\",\"property\":\"fill\",\"value\":\"red\"}}]}}}]}";
+    const char *ready =
+        "{\"design\":\"d1\",\"bounds\":{\"live\":2,\"refreshes\":3},\"cards\":["
+        "{\"name\":\"Paper\",\"host\":\"web\",\"live\":true,\"refreshing\":false,\"current\":true},"
+        "{\"name\":\"Ink\",\"host\":\"linux\",\"live\":false,\"refreshing\":false,\"current\":true}]}";
+    CHECK(ex_request_count()==4 && EQ(ex_request_method(0),"GET"));
+    CHECK(EQ(ex_request_url(0),"http://127.0.0.1:4740/board"));
+    answer(0,200,stale);
+    CHECK(text("One · Two")>=0 && text("fill red")>=0);
+    CHECK(text("no preview")>=0 && ex_timer_delay(0)==250);
+    CHECK(ex_timer_fire(0) && ex_request_token(0));
+    answer(0,200,stale);
+    CHECK(ex_timer_delay(0)==250);
+    press("deselect-Ink");
+    CHECK(EQ(ex_request_url(2),"http://127.0.0.1:4740/deselect/Ink"));
+    CHECK(EQ(ex_request_method(2),"POST") && !*ex_request_body(2));
+    answer(2,200,"{\"accepted\":true,\"refused\":null}");
+    answer(0,200,ready);
+    CHECK(!ex_timer_fire(0) && text("One · Two")<0);
+    press("select-Ink");
+    CHECK(EQ(ex_request_url(1),"http://127.0.0.1:4740/select/Ink"));
+    answer(1,200,"{\"accepted\":false,\"refused\":{\"code\":\"limit\",\"message\":\"Full\",\"fix\":\"Remove\"}}");
+    answer(0,200,ready);
+    CHECK(text("Full")>=0 && text("Remove")>=0);
+    press("select-Ink");
+    answer(1,409,"{}");
+    CHECK(text("HTTP 409")>=0 && text("Full")<0 && text("Remove")<0);
+    CHECK(!ex_request_token(0) && ex_input(find("colour"),"in\"digo"));
+    press("edit");
+    CHECK(EQ(ex_request_body(3),"{\"token\":\"note.ink\",\"value\":\"in\\\"digo\"}"));
+    CHECK(EQ(ex_request_method(3),"POST") &&
+          EQ(ex_request_url(3),"http://127.0.0.1:4740/edit"));
+    answer(3,200,"{\"accepted\":true}");
+    answer(0,200,ready);
+    CHECK(!ex_request_token(0) && !*ex_request_body(3));
+}
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     app = argv[1];
     ex_init();
     CHECK(ex_ready() && ex_modern());
-    if (EQ(app, "hello")) {
+    if (EQ(app, "studio")) studio();
+    else if (EQ(app, "hello")) {
         CHECK(ex_count() == 1 && text("Hello world") == 0);
     } else if (EQ(app, "forma-starter")) {
         CHECK(text("0 actions") >= 0);
