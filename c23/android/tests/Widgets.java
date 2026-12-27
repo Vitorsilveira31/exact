@@ -95,6 +95,8 @@ public final class Widgets {
         if (fences != null) activity.get().regions = fences;
         StormFixture storm = contract.equals("completion-storm") ? new StormFixture() : null;
         if (storm != null) activity.get().sockets = storm;
+        PeopleFixture people = contract.equals("contacts-calendar-fixture") ? new PeopleFixture() : null;
+        if (people != null) activity.get().store = people;
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         activity.get().connections = url -> new Reply(url, requests);
         activity.setup();
@@ -103,6 +105,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "contacts-calendar-fixture":
+                    people.exercise(activity, root);
+                    break;
                 case "completion-storm":
                     storm.exercise(root);
                     break;

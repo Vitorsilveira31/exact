@@ -58,6 +58,8 @@ public final class Main extends Activity {
     Fences.Service regions;
     private Fences.Controller fences;
     private Activities activities;
+    People.Store store;
+    private People people;
     private boolean refreshing;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
@@ -94,6 +96,7 @@ public final class Main extends Activity {
         if (Native.geoToken() >= 0) location = new LocationProvider(this, this::refresh, saved);
         if (Native.fenceToken() >= 0) fences = new Fences.Controller(this, this::refresh, regions, saved);
         if (Native.activityToken() >= 0) activities = new Activities(this, this::refresh, saved);
+        if (Native.serviceCount() > 0) people = new People(this, this::refresh, store, saved);
         page.setBackgroundColor(material.surface);
         page.setFillViewport(true);
         page.setOnApplyWindowInsetsListener((v, system) -> {
@@ -240,6 +243,7 @@ public final class Main extends Activity {
         if (location != null) location.resume();
         if (fences != null) fences.resume();
         if (activities != null) activities.resume();
+        if (people != null) people.resume();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -253,6 +257,7 @@ public final class Main extends Activity {
         if (location != null) location.pause();
         if (fences != null) fences.pause();
         if (activities != null) activities.pause();
+        if (people != null) people.pause();
         super.onPause();
     }
 
@@ -260,6 +265,7 @@ public final class Main extends Activity {
         if (location != null) location.save(state);
         if (fences != null) fences.save(state);
         if (activities != null) activities.save(state);
+        if (people != null) people.save(state);
         super.onSaveInstanceState(state);
     }
 
@@ -268,6 +274,12 @@ public final class Main extends Activity {
         if (location != null && requestCode == LocationProvider.REQUEST) location.answered(names, results);
         if (fences != null) fences.answered(requestCode);
         if (activities != null && requestCode == Activities.REQUEST) activities.answered();
+        if (people != null && requestCode == People.REQUEST) people.answered(names);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (people != null) people.result(requestCode, resultCode, data);
     }
 
     @Override public void onDestroy() {
@@ -277,6 +289,7 @@ public final class Main extends Activity {
         if (location != null) location.destroy();
         if (fences != null) fences.destroy();
         if (activities != null) activities.destroy();
+        if (people != null) people.destroy();
         if (network != null) {
             network.shutdownNow();
             network = null;
@@ -587,5 +600,6 @@ public final class Main extends Activity {
         if (location != null) location.sync();
         if (fences != null) fences.sync();
         if (activities != null) activities.sync();
+        if (people != null) people.sync();
     }
 }

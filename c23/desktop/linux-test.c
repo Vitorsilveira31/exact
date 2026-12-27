@@ -1125,6 +1125,20 @@ static gboolean drive(gpointer data) {
         CHECK(!find(window, "start-departure") && !find(window, "start-elapsed") && !find(window, "start-alert"));
         CHECK(!find(window, "update-first") && !find(window, "end-first") && !find(window, "end-first-kept"));
         CHECK(!find(window, "activity") && !find(window, "send"));
+    } else if (!strcmp(fixture, "contacts-calendar-fixture")) {
+        const char *actions[] = {"pick", "save", "edit", "raise"};
+        for (int i = 0; i <= 4; ++i) {
+            if (i) tap(actions[i - 1]);
+            text("contacts-status", "prompt unknown");
+            text("calendar-status", "prompt unknown");
+            text("contacts", "");
+            text("calendars", "");
+            text("events", "");
+            text("chosen", "none");
+            text("saved", "");
+            text("edited", "");
+            for (int j = 0; j < ex_service_count(); ++j) CHECK(!ex_service_token(j));
+        }
     } else if (!strcmp(fixture, "geofence-fixture")) {
         text(NULL, "Geofences");
         text("absent", "Geofencing is not available here");

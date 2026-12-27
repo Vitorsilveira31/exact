@@ -353,6 +353,8 @@ static Expr call(char *id) {
         need(")");
         return (Expr){NUMBER, format("choose(%s,%s,%d)", a, b, eq(id, "min"))};
     }
+    for(int k=0;k<shape_count;++k)
+        if(eq(id,shapes[k].name)) return construct_record((Type)(RECORD+k));
     Function *f = NULL;
     for (int i = 0; i < function_count; ++i)
         if (eq(id, functions[i].name)) f = &functions[i];
@@ -463,6 +465,13 @@ static Expr atom(void) {
             char *separator=as(expression(0),STRING);
             need(")");
             x=(Expr){STRING,format("repeat_join(%s,%s,%s,%s)",buffer(),x.code,value,separator)};
+        } else if ((x.type & ARRAY) && take("map")) {
+            x=map_join(x);
+        } else if (x.type==LIST && take("join")) {
+            need("(");
+            char *sep=as(expression(0),STRING);
+            need(")");
+            x=(Expr){STRING,format("join_strings(%s,%s,%s)",buffer(),x.code,sep)};
         } else if ((x.type & ARRAY) && take("filter")) {
             x=filter_records(x);
         } else if (x.type & ARRAY) {
@@ -966,6 +975,7 @@ static void generate(void) {
     emit_routes();
     emit_sources();
     emit_providers();
+    emit_services();
     printf("static Node nodes[%d];\n", count);
     if (template_count) {
         printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
@@ -981,6 +991,7 @@ static void generate(void) {
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
+    if(service_count) puts("ServiceCall calls[EX_SERVICES];");
     if (storm_used) puts("Storm storm;");
     if (activities_used) puts("ActivityStore activities;");
     if (clock_used) puts("double epoch;");
@@ -1002,8 +1013,10 @@ static void generate(void) {
         Expr e = derived_values[i];
         printf("static %s %s;\n", ctype_name(e.type), e.code);
     }
+    emit_maps();
     emit_filters();
     puts("static void initial(void) {");
+    init_services();
     if (storm_used) puts("storm_init();");
     if (viewport_used) puts("model.viewport=(Viewport){390,844,0,0};");
     if (geo_used) puts("geo_init(&model.geo);");

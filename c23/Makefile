@@ -11,8 +11,8 @@ all: headless
 build:
 	mkdir -p $@
 
-RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h
-build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h | build
+RUNTIME = exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h
+build/contract: contract.c exact.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
 # APP may change to an older file. Keep the generated header's timestamp
@@ -35,7 +35,7 @@ build/exact.html: build/web/index.html
 	$(BUN) web/shell.mjs --inline > $@.new
 	mv $@.new $@
 
-build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/lists.js web/streams.js web/flow.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
+build/web/index.html build/web/host.js &: build/web/app.wasm web/host.js web/lists.js web/streams.js web/services.js ../packages/contacts/web/index.js ../packages/calendar/web/index.js web/flow.js web/screens.js web/shell.mjs web/media.js ../host/web/media-glue.js \
                       ../host/web/symbol-geometry.js ../host/web/navigation/lists.js \
                       ../host/web/navigation/routes.js ../host/web/navigation/tab-bar.js \
                       ../host/web/navigation/page-scroll.js ../host/web/navigation/sheet-stack.js ../host/web/navigation/facts.js \
@@ -139,6 +139,9 @@ test: build/contract
 	build/contract ../apps/completion-storm/app.contract > build/tests/app.h && \
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/storm.c -o build/tests/storm -lm && \
 	build/tests/storm || errors=1; \
+	build/contract ../apps/contacts-calendar-fixture/app.contract > build/tests/app.h && \
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/tests exact.c tests/people.c -o build/tests/people -lm && \
+	build/tests/people || errors=1; \
 	exit $$errors
 
 # Inventory the original entry points without substituting a demo when a

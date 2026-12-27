@@ -44,7 +44,12 @@ static void provider_decl(char *binding, char *id) {
     provider_names[i]=binding;
     Type result;
     need("(");
-    if(eq(id,"settings")) {
+    if(service_type(id,false)!=NUMBER) {
+        int slot=service_call(id,-1);
+        result=provider_result();
+        if(result!=service_type(id,false)) fail("wrong service result shape");
+        provider_reads[i]=format("service_value(&services[%d])",slot);
+    } else if(eq(id,"settings")) {
         char *count=as(expression(0),STRING);
         need(",");
         char *errors=as(expression(0),STRING);

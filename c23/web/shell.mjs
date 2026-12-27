@@ -137,6 +137,7 @@ const bundle = await Bun.build({
     EXACT_WINDOWED: JSON.stringify(windowed),
     EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
     EXACT_STREAMS: JSON.stringify(ex.ex_stream_count() > 0),
+    EXACT_SERVICES: JSON.stringify(ex.ex_service_count() > 0),
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
     EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
     EXACT_RICH: JSON.stringify(nodes.some(i => ex.ex_rich_button(i))),

@@ -10,6 +10,7 @@ static Type imported_shape(Shape s) {
     shapes[shape_count] = s;
     return (Type)(RECORD + shape_count++);
 }
+#include "compile-services.h"
 static void import_local(char **names,int n);
 static void module_import(void) {
     char *names[MAX_FIELDS];
@@ -28,8 +29,19 @@ static void module_import(void) {
         "addGeofence",   "removeGeofence", "geofences",     "geofencingStatus", "geofenceenter",
         "geofenceleave", "Geofence",       "GeofenceEvent", "GeofencingStatus", NULL};
     const char *const notifications[] = {"showNotification", NULL};
+    const char *const contacts[]={"contactsStatus","queryContacts","selectContacts","ContactsStatus",
+                                   "ContactPage","ContactSelection","ContactInfo",NULL};
+    const char *const calendar[]={"calendarStatus","calendars","calendarEvents","saveEvent","showEventEditor",
+        "requestFullCalendarAccess","CalendarStatus","CalendarList","EventPage","CalendarEvent",
+        "EventEditorResult",NULL};
     const char *const *exports;
-    if (take("\"@exact/geolocation\"")) {
+    if(take("\"@exact/contacts\"")) {
+        exports=contacts;
+        import_contacts();
+    } else if(take("\"@exact/calendar\"")) {
+        exports=calendar;
+        import_calendar();
+    } else if (take("\"@exact/geolocation\"")) {
         exports = geo;
         geo_import = true;
         geo_type = imported_shape((Shape){.name = "GeolocationStatus",

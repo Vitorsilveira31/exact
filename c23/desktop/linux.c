@@ -573,8 +573,28 @@ static void update_layers(void) {
 #include "gtk-lists.h"
 #endif
 
+// The contacts and calendar packages have no Linux implementation. Their
+// Linux restrictions override availability and access, retaining the
+// default permission state. Unsupported reads and sends settle as errors.
+static void local_services(void) {
+    const char *status = "{\"available\":false,\"state\":\"prompt\",\"access\":\"unknown\",\"editor\":false}";
+    for (int i = 0; i < ex_service_count(); ++i) {
+        int token = ex_service_token(i);
+        if (token <= 0) continue;
+        const char *name = ex_service_name(i);
+        if (!strcmp(name, "contactsStatus") || !strcmp(name, "calendarStatus"))
+            ex_service_reply(i, token, status, strlen(status));
+        else if (!strcmp(name, "queryContacts") || !strcmp(name, "selectContacts") ||
+                 !strcmp(name, "calendars") || !strcmp(name, "calendarEvents") ||
+                 !strcmp(name, "saveEvent") || !strcmp(name, "showEventEditor") ||
+                 !strcmp(name, "requestFullCalendarAccess"))
+            ex_service_reply(i, token, NULL, 0);
+    }
+}
+
 static void refresh(void) {
     rendering = TRUE;
+    local_services();
 #ifdef EX_STREAM_HOST
     update_streams();
 #endif

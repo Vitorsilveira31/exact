@@ -238,6 +238,7 @@ static int offset(int v, int n) {
 #include "results.h"
 #include "activities.h"
 #include "storm.h"
+#include "services.h"
 #include "layout.h"
 typedef struct { const char *family; const unsigned char *data; int size; } Face;
 #include "coins.h"
@@ -375,7 +376,11 @@ int ex_respond(int i, int token, const char *bytes, int length) {
     return 0;
 }
 #ifdef __wasm__
+#ifdef EX_SERVICES
+char *ex_response_buffer(void) { static char response[JSON_BYTES];return response; }
+#else
 char *ex_response_buffer(void) { return NULL; }
+#endif
 #endif
 #endif
 
@@ -397,6 +402,7 @@ static int commit(void) {
 #include "exclusions.h"
 #include "fence-events.h"
 #include "live-events.h"
+#include "service-events.h"
 #include "stream.h"
 const unsigned char *ex_asset_data(int i) { return valid(i) ? nodes[i].asset : NULL; }
 int ex_asset_size(int i) { return valid(i) ? nodes[i].asset_size : 0; }

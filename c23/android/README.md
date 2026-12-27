@@ -169,6 +169,15 @@ Two workers read held data and a separate worker handles control requests
 so Inspect and Release can run during a wave. Replies are capped at 4 KiB.
 Leaving a wave closes its sockets and C ignores obsolete replies.
 
+`APP=../apps/contacts-calendar-fixture/app.contract` asks for contacts and calendar
+read access on launch. It reads up to 100 contact names and 500 occurrence
+titles in the Contract's interval, observes changes and refreshes on resume.
+The picker uses the system email picker for one contact on SDK 35. Save
+asks for write access and inserts the sample into the first visible,
+writable primary calendar. The editor opens a separate system sheet.
+Full access returns the current status, as in the Android package.
+Each projected response is bounded to 65,535 bytes.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector

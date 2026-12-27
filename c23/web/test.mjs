@@ -32,6 +32,7 @@ const samples = [
   ['geofence-fixture', 'apps/geofence-fixture/app.contract'],
   ['activity-fixture', 'apps/activity-fixture/app.contract'],
   ['completion-storm', 'apps/completion-storm/app.contract'],
+  ['contacts-calendar-fixture', 'apps/contacts-calendar-fixture/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -214,6 +215,15 @@ async function exercise(dir, sample, width, scheme, variant) {
   const weather = sample === 'weather-now' && await weatherFixture(page);
   const storm = sample === 'completion-storm' && await stormFixture(page);
   if (sample === 'module-fixture') await page.addInitScript(locationAPI);
+  if (sample === 'contacts-calendar-fixture') await page.addInitScript(available => {
+    // Exercise both browser capabilities without opening a real picker.
+    Object.defineProperty(navigator, 'contacts', { value: available ? {
+      async select(properties, options) {
+        window.picker = { properties, options, activated: navigator.userActivation.isActive };
+        return [{ name: ['Ana', 'Silva'], email: ['ana@example.invalid'] }, { name: ['Zoë'] }];
+      },
+    } : undefined });
+  }, width >= 600);
   if (sample === 'variable-type') await page.emulateMedia({ reducedMotion: 'reduce' });
   if (sample === 'stream-fixture') await page.addInitScript(streamFixture);
   if (sample === 'orientation-fixture') {
@@ -916,6 +926,31 @@ async function exercise(dir, sample, width, scheme, variant) {
       await awaitText('result-1', 'Malformed fixture JSON');
       await awaitText('result-3', 'Transport Network');
       if (lanes > 6) await awaitText('result-6', 'Invalid wave, lane or payload');
+    } else if (sample === 'contacts-calendar-fixture') {
+      for (const name of ['contacts-status', 'calendar-status'])
+        await id(name).filter({ hasText: 'unknown unknown' }).waitFor();
+      for (const name of ['contacts', 'calendars', 'events', 'saved', 'edited'])
+        assert.equal(await id(name).textContent(), '');
+      assert.equal(await id('chosen').innerText(), 'none');
+      await capture();
+      await id('pick').click();
+      if (width >= 600) {
+        await id('chosen').filter({ hasText: 'Ana Silva, Zoë' }).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.picker),
+          { properties: ['name', 'email'], options: { multiple: true }, activated: true });
+      } else assert.equal(await id('chosen').innerText(), 'none');
+      await id('save').click();
+      await id('raise').click();
+      assert.equal(await id('saved').textContent(), '');
+      const download = page.waitForEvent('download');
+      await id('edit').click();
+      const file = await download;
+      assert.equal(file.suggestedFilename(), 'Fixture event.ics');
+      const event = readFileSync(await file.path(), 'utf8');
+      for (const line of ['BEGIN:VCALENDAR', 'DTSTART:20260916T080000Z', 'DURATION:PT30M',
+        'SUMMARY:Fixture event', 'DESCRIPTION:Written by the fixture.', 'END:VCALENDAR'])
+        assert(event.split('\r\n').includes(line));
+      await id('edited').filter({ hasText: 'unknown' }).waitFor();
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {

@@ -144,6 +144,14 @@ int ex_activity_ack(int token,const char *id,int promoted);
 int ex_activity_reset(void);
 int ex_activity_restore(const char *id,int ended,int promoted);
 int ex_run_tool(const char *name);
+// Module calls are either reads at startup or one-shot user actions.
+// Names and argument objects are stable until a newer token is issued.
+EX_API(ex_service_count) int ex_service_count(void);
+EX_API(ex_service_token) int ex_service_token(int i);
+EX_API(ex_service_name) const char *ex_service_name(int i);
+EX_API(ex_service_args) const char *ex_service_args(int i);
+EX_API(ex_service_reply) int ex_service_reply(int i,int token,const char *bytes,int length);
+EX_API(ex_service_refresh) int ex_service_refresh(int i);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **22 of 60 application entry
+C for the selected screen and its actions. **23 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -51,6 +51,12 @@ source files.
   `bun apps/completion-storm/fixture.mjs --api-only` on the same loopback network.
   Android devices need forwarding for ports 4319 and 4320. The C port
   retains the original labels, including references to the Rust parser.
+* [Contacts and Calendar](../apps/contacts-calendar-fixture/app.contract)
+  sends five startup reads and four button actions through typed calls.
+  Android reads contacts and calendars with permission. Save can write
+  an event on a device. The browser uses the official package adapters,
+  including the contact picker where available and iCalendar download.
+  Linux shows the substitute statuses and unavailable actions.
 * [Update Lab](../apps/update-lab/app.contract) runs both probes in C.
   Their original labels and edit instructions stay intact. The compiler
   reads the version and multiplier literals from the original source
@@ -225,6 +231,9 @@ restoration, removal and unavailable activity kinds.
 Completion Storm checks ticket invalidation, independent control requests,
 128 results, cancellation and HTTP, JSON and payload failures. Test traffic
 uses loopback fixtures or simulated transports.
+Contacts and Calendar checks the September and October UTC bounds,
+contact names, a page of 150 events, revoked or missing access, stale
+responses, save and editor results. Tests use synthetic records only.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.

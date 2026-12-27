@@ -2,12 +2,14 @@
 // Repair links when the model is copied, before any member is read.
 typedef struct {
     Json record, cells[5];
+    const Json *external;
     Region region;
     char id[128], message[CAP];
     int failed, pending;
     int count;
 } Result;
 [[maybe_unused]] static const Json *result_view(Result *r) {
+    if(r->external) return r->external;
     if (!r->count) return NULL;
     if (r->message[0]) r->cells[r->count - 1].text = r->message;
     if (r->id[0]) r->cells[0] = (Json){.kind = J_STRING, .key = "id", .text = r->id};

@@ -13,6 +13,12 @@ final class Native {
 
     private static native void init();
     static native int count();
+    static native int serviceCount();
+    static native int serviceToken(int slot);
+    static native byte[] serviceName(int slot);
+    static native byte[] serviceArgs(int slot);
+    static native int serviceReply(int slot, int token, byte[] json);
+    static native int serviceRefresh(int slot);
     static native int requestCount();
     static native int streamCount();
     static native int streamToken(int slot);

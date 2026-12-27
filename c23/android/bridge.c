@@ -351,6 +351,37 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_requestMethod(JNIEnv *env
     return utf8(env, ex_request_method(i));
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_serviceCount(JNIEnv *, jclass) {
+    return ex_service_count();
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_serviceToken(JNIEnv *, jclass, jint i) {
+    return ex_service_token(i);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_serviceName(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_service_name(i));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_serviceArgs(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_service_args(i));
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_serviceReply(JNIEnv *env, jclass, jint i, jint token,
+                                                             jbyteArray bytes) {
+    int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    if (size <= 0 || size > 65535) return ex_service_reply(i, token, NULL, 0);
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!data) return 0;
+    int result = ex_service_reply(i, token, (const char *)data, size);
+    (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_serviceRefresh(JNIEnv *, jclass, jint i) {
+    return ex_service_refresh(i);
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_respondStatus(JNIEnv *env, jclass, jint slot, jint token,
                                                              jint status, jbyteArray bytes) {
     int size = bytes ? (*env)->GetArrayLength(env, bytes) : 0;

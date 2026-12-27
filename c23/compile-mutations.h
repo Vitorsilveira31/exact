@@ -86,7 +86,12 @@ static char *send_stmt(void) {
     char *op = name();
     need("(");
     char *call;
-    if(storm_used && eq(op,"openWave")) {
+    if(service_type(op,true)!=NUMBER) {
+        if(service_type(op,true)!=t) fail("wrong service response type");
+        int slot=service_call(op,i);
+        call=format("service_start(&pending.calls[%d],%s);pending.replies[%d]=(Result){.pending=1};",
+                    slot,services[slot].args,i);
+    } else if(storm_used && eq(op,"openWave")) {
         provider_shape(t,"Wave",3);
         provider_field(t,"id",NUMBER);
         provider_field(t,"count",NUMBER);
