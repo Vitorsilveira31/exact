@@ -6,6 +6,21 @@
 #include <stdint.h>
 static_assert(sizeof(double) == 8 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024);
 
+static char *integer_text(char *dst, int n) {
+    char digits[10];
+    unsigned u = n < 0 ? 0u - (unsigned)n : (unsigned)n;
+    int i = 0, j = 0;
+    do {
+        digits[i++] = '0' + u % 10;
+        u /= 10;
+    } while (u);
+    if (n < 0) dst[j++] = '-';
+    while (i)
+        dst[j++] = digits[--i];
+    dst[j] = 0;
+    return dst;
+}
+
 typedef union { double value; uint64_t bits; } Binary64;
 typedef struct {
     uint32_t limb[116];

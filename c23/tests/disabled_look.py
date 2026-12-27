@@ -34,6 +34,8 @@ component App:
       button "A" disabled=busy style=[Tint(busy)] color="red" testId="override"
       button "A" disabled=busy color=tint(dirty) testId="shadowed"
       button "A" disabled=busy color=tint(busy) testId="argument"
+      button "A" disabled=busy opacity=0.5 testId="half"
+      button "A" disabled=busy opacity=6e-1 testId="exponent"
       Send(email=email)
 component Send(email: string):
   derive empty = email == ""
@@ -75,6 +77,7 @@ def main(compiler):
     assert actual == {
         "shared": "1", "derived": "1", "reverse": "1", "siblings": "auto",
         "other": "auto", "literal": "auto", "opacity": "0", "style": "1",
+        "half": "0.5", "exponent": "0.6",
         "override": "auto", "component": "1", "shadowed": "auto", "argument": "1",
     }, actual
     print("disabled look: 0 failures")

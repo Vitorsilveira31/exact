@@ -1,4 +1,22 @@
 // Parse styles, control bindings, module props and event handlers.
+#include "decimal.h"
+
+// Numeric literals may be exact hexadecimal C constants. Only decimal
+// notation belongs in a style or SVG attribute. Fold literals here so
+// static styles need no runtime conversion or string buffers.
+static char *style_number(char *code, bool px) {
+    if (digit(*code)) {
+        char *end;
+        double value = strtod(code, &end);
+        if (!*end) {
+            char text[32];
+            return format("\"%s%s\"", decimal(text,value), px ? "px" : "");
+        }
+    }
+    char *value = format("decimal(%s,%s)", buffer(), code);
+    return px ? concat(value, "\"px\"") : value;
+}
+
 static void put_style(Node *n,char *key,char *value){
     if(n->style_count==64)fail("too many surface properties");
     n->styles[n->style_count].key=key;
@@ -88,10 +106,8 @@ static bool style_attr(Node *n, char *key) {
     if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         Expr x=atom();
         if (x.type==STRING) n->styles[j].value=x.code;
-        else if (x.type==NUMBER) {
-            if (digit(*x.code)) n->styles[j].value=format("\"%spx\"",x.code);
-            else n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),x.code),"\"px\"");
-        } else fail("expected a length");
+        else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,true);
+        else fail("expected a length");
     }
     else if (eq(key,"align-items") && take("\"flex-start\"")) {
         n->start=1;
@@ -99,10 +115,8 @@ static bool style_attr(Node *n, char *key) {
     } else {
         Expr x = n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         if (x.type==STRING) n->styles[j].value=x.code;
-        else if (x.type==NUMBER) {
-            if (digit(*x.code)) n->styles[j].value=format("\"%s\"",x.code);
-            else n->styles[j].value=format("decimal(%s,%s)",buffer(),x.code);
-        } else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
+        else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
+        else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
         else fail("expected a scalar style value");
     }
     return true;

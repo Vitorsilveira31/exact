@@ -91,21 +91,6 @@ static char *join(char *dst, const char *a, const char *b) {
     return dst;
 }
 [[maybe_unused]] static void copy_text(char *dst, const char *s) { join(dst, s, ""); }
-static char *integer_text(char *dst, int n) {
-    char digits[10];
-    unsigned u = n < 0 ? 0u - (unsigned)n : (unsigned)n;
-    int i = 0, j = 0;
-    do {
-        digits[i++] = '0' + u % 10;
-        u /= 10;
-    } while (u);
-    if (n < 0) dst[j++] = '-';
-    while (i)
-        dst[j++] = digits[--i];
-    dst[j] = 0;
-    return dst;
-}
-
 #include "decimal.h"
 // Intermediate expressions may print and compare non-finite values.
 // Reject them when the expression writes to state or a numeric derive.
