@@ -33,53 +33,13 @@ static Numbers sort_numbers(Numbers values) {
 }
 #endif
 #if defined(EX_SHEET) || defined(EX_FILES) || defined(EX_CHAT_HISTORY)
-[[maybe_unused]] static const Json *word_at(Json *dst,const Words *w,double position) {
-    int i = list_position(position);
-    if (i<0) i+=w->count;
-    if (i<0 || i>=w->count) return NULL;
-    *dst=(Json){.kind=J_STRING,.text=w->word[i]};
-    return dst;
-}
-[[maybe_unused]] static const Words *words_from_list(Words *w,const List *l) {
-    w->count=l->count;
-    for (int i=0;i<l->count;++i) w->word[i]=l->item[i];
-    return words_done(w);
-}
-[[maybe_unused]] static const Words *slice_words(Words *w,const Words *xs,double start,double end) {
-    w->count=0;
-    int limit=offset(end,xs->count);
-    for(int i=offset(start,xs->count);i<limit;++i) w->word[w->count++]=xs->word[i];
-    return words_done(w);
-}
-static const char *join_words(char *out,const Words *w,const char *sep) {
-    int n=0;
-    for (int i=0;i<w->count;++i) {
-        if(i)n=append_text(out,CAP,n,sep);
-        n=append_text(out,CAP,n,w->word[i]);
-        if(overflow)break;
-    }
-    out[n]=0;
-    return out;
-}
 static const char *row_word(const Json *indices,int row) {
     if (!indices || row<0 || row>=indices->count) return "";
     const Words *words=(const Words *)((const char *)indices - offsetof(Words,indices));
     return words->word[row];
 }
 #endif
-#if defined(EX_CHAT_HISTORY) || defined(EX_PLAYER)
-static int text_index(const char *s,const char *needle) {
-    int before=0;
-    while(*s) {
-        int k=0;
-        while (needle[k] && needle[k]==s[k]) ++k;
-        if (!needle[k]) return before;
-        unsigned c=(unsigned char)*s++;
-        if ((c&192)!=128) before+=1+(c>=240);
-    }
-    return *needle?-1:before;
-}
-#endif
+
 #ifdef EX_CHAT_HISTORY
 static const Json *document_history(const char *text) {
     (void)text;

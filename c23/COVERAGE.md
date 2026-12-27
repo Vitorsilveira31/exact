@@ -59,16 +59,20 @@ permissions, online services and physical hardware need separate testing.
 ## Language checks
 
 The [corpus selection](tests/corpus.py) runs the original assertions in
-66 programs from `semantics/corpus`. Both engines passed the same 222
-tests with 607 assertions in 53 programs. The C23 runner passed another
-25 tests with 96 assertions in 13 programs. The Rust CLI stops at a
+87 programs from `semantics/corpus`. Both engines passed the same 254
+tests with 687 assertions in 71 programs. The C23 runner passed another
+34 tests with 106 assertions in 16 programs. The Rust CLI stops at a
 refused initialization or event, and its text queries omit SVG tspan
-content. Those 13 programs are counted separately.
+content. Those 16 programs are counted separately.
 
 The checks include all 17 programs in `numbers/`, with sine and cosine,
 deterministic draws and nonfinite state. Other cases cover action
 ordering, expressions, UTF-16 strings, binary64 arithmetic, decimal
-formatting, list construction, records and view updates. Materialized
+formatting, list construction, structural record and option equality,
+component state, persistence and view updates. The text checks cover
+UTF-16 positions and substitutions, plus Unicode 17 default lowercase
+mapping including final sigma. The [mapping generator](lowercase-data.mjs)
+is only needed to update the checked-in tables. Materialized
 ranges are bounded by `EX_ROWS`, which defaults to 16.
 Run both engines from the repository root with
 

@@ -586,6 +586,13 @@ static Expr atom(void) {
             else fail("unsupported input field");
         } else if (x.type == NUMBERS && !chat_history && take("map")) {
             x = map_numbers(x);
+        } else if (x.type == STRING && take("replaceAll")) {
+            need("(");
+            char *pattern = as(expression(0), STRING);
+            need(",");
+            char *replacement = as(expression(0), STRING);
+            need(")");
+            x.code = format("replace_text(%s,%s,%s,%s)", buffer(), x.code, pattern, replacement);
         } else if (x.type==STRING && take("split")) {
             need("(");
             char *sep=as(expression(0),STRING);
@@ -862,16 +869,20 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
                 y = (Expr){NUMBERS, format("number_range(%s)", y.code)};
         }
         if (vocabulary(x.type)) x.type = STRING;
-        if (rank==3 && (x.type&OPTIONAL) && y.type==OPTIONAL) {
-            x=(Expr){BOOL,format("(%s%sNULL)",x.code,op)};
-            continue;
+        // NUMBER has value zero, so the type of some(1) alone cannot
+        // distinguish it from untyped none. Infer only the literal's type.
+        if (rank == 3 && (x.type & OPTIONAL) && (y.type & OPTIONAL)) {
+            if (eq(x.code, "NULL")) x.type = y.type;
+            if (eq(y.code, "NULL")) y.type = x.type;
         }
         char *a = x.code, *b = as(y, x.type);
         if (rank == 3 && (x.type == NUMBERS || x.type == BOOLS)) {
             x = (Expr){BOOL, format("(%snumbers_equal(%s,%s))", eq(op, "!=") ? "!" : "", a, b)};
             continue;
         }
-        if (rank == 3 && enum_for((Type)(x.type & ~OPTIONAL))) {
+        // Records, tagged values, arrays of records and options all use
+        // the same Json representation. Compare their contents recursively.
+        if (rank == 3 && x.type >= RECORD) {
             x = (Expr){BOOL, format("(%sjson_equal(%s,%s))", eq(op, "!=") ? "!" : "", a, b)};
             continue;
         }

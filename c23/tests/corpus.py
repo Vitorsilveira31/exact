@@ -21,17 +21,24 @@ CORPUS = C23.parent / "semantics/corpus"
 SHARED = {
     "actions": "else-if if-else input-change last-write-wins let params swap",
     "actions/calls": "chain child-same record record-locals sequence shadow",
+    "components": ("action-prop-curried child-derive-nonfinite curried-capture "
+                   "deep-derive nonfinite-prop-action own-state props tail-call"),
     "derives": "chain types",
+    "edge": "tostring-shortest-tie typed-controls",
     "logic": "bool-equality bool-ops compare-numbers compare-strings short-circuit",
     "fns": "basic in-actions",
-    "lists": "construct",
+    "lists": "construct positions",
     "format": "format-decimal to-fixed",
     "numbers": ("arith ceil-round compare-special fmod-extreme magnitudes modulo negzero nonfinite "
                 "print-stress random-draws sin-branch sin-cos-sum"),
-    "records": "build-copy",
-    "typescript": "operators",
-    "views": "testid-dynamic when-else",
-    "text": "combining compare concat controls length parse-number search slice template-escapes templates tostring trim",
+    "options": "compare",
+    "persist": "records",
+    "records": "build-copy equality",
+    "routes": "tabs",
+    "typescript": "lowercase operators",
+    "views": "nested-regions testid-dynamic when-else",
+    "text": ("combining compare concat controls length parse-number replace-all search "
+             "slice template-escapes templates tostring trim"),
 }
 
 # The differential corpus can inspect the result of a refused boot or
@@ -43,8 +50,11 @@ INLINE = {
     "actions": "refused-taps",
     "actions/calls": "trap",
     "derives": "root-derive-nonfinite",
+    "edge": "input-attrs",
     "lists": "range",
     "numbers": "floor-max-min print refuse-boot refuse-derive refuse-nonfinite",
+    "persist": "settings",
+    "properties": "value-refusals",
     "views": "button-without-press press-on-child text-positional",
 }
 

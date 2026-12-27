@@ -49,10 +49,6 @@ static const Json *files_preview(int slot,int active,const char *id) {
     file_request(slot,id,&(Json){.key="id",.kind=J_STRING,.text=id},1);
     return r->result;
 }
-static int word_index(const Words *w,const char *term) {
-    for(int i=0;i<w->count;++i)if(equal(w->word[i],term))return i;
-    return -1;
-}
 static const Words *filter_names(Words *dst,const Words *src,const char *term) {
     static char lower[CAP];
     dst->count=0;
