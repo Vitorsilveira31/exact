@@ -33,6 +33,8 @@ static void check_caltrain(void) {
     tap("sky-toggle");
     tap("scheme-light");
     tap("deck-toggle");
+    // Refresh the departures before the newly visible deck is allocated.
+    train_test_minute();
     GtkWidget *one = find(window, "card-mv-north-131");
     GtkWidget *two = find(window, "card-mv-north-207");
     GtkWidget *deck = find(window, "deck");

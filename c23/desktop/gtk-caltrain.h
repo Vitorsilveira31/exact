@@ -201,16 +201,14 @@ typedef struct {
     TrainCard cards[TRAIN_FAN];
 } TrainDeck;
 
-static void train_target(TrainDeck *deck, TrainCard *card, double h) {
+static void train_target(TrainDeck *deck, TrainCard *card) {
     const char *focus = property(deck->node, "focus");
     const char *id = ex_id(card->node);
     bool selected = g_str_has_prefix(id, "card-") && !strcmp(id + 5, focus);
-    card->target[0] = 8 + (TRAIN_FAN - 1 - card->index) * h * .56;
     card->target[1] = -34 * card->index + (selected ? 120 : 0);
     card->target[2] = selected ? 0 : -.3;
     card->target[3] = selected ? 1.04 : 1;
     card->target[4] = !selected && *focus ? .82 : 1;
-    if (train_view.reduced || card->pose[3] == 0) memcpy(card->pose, card->target, sizeof card->pose);
 }
 
 static gboolean train_fan(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
@@ -247,7 +245,11 @@ static gboolean train_place(GtkOverlay *layer, GtkWidget *child, GdkRectangle *r
     if (w < 10 || h < 10) return FALSE;
     int height = 0;
     gtk_widget_get_preferred_height_for_width(child, w, NULL, &height);
-    train_target(deck, card, MAX(height, 1));
+    // A board refresh can arrive before GTK's first allocation, while
+    // the layer is one pixel wide. Measure the fan only at layout time.
+    train_target(deck, card);
+    card->target[0] = 8 + (TRAIN_FAN - 1 - card->index) * MAX(height, 1) * .56;
+    if (!deck->tick || card->pose[3] == 0) memcpy(card->pose, card->target, sizeof card->pose);
     const double *p = card->pose;
     double half = height * .5, x0 = w, x1 = 0, y0 = h, y1 = 0;
     for (int side = -1; side <= 1; side += 2) {
@@ -292,11 +294,9 @@ static void train_retarget(GtkWidget *layer) {
             gtk_overlay_reorder_overlay(GTK_OVERLAY(layer), child, -1);
             continue;
         }
-        int height;
-        gtk_widget_get_preferred_height_for_width(child, MAX(1, gtk_widget_get_allocated_width(layer)), NULL, &height);
-        train_target(deck, c, MAX(height, 1));
+        train_target(deck, c);
         if (c->target[2] == 0) selected = c->node;
-        if (c->pose[1] != c->target[1] || c->pose[4] != c->target[4]) transition = true;
+        if (c->pose[3] != 0 && (c->pose[1] != c->target[1] || c->pose[4] != c->target[4])) transition = true;
         gtk_overlay_reorder_overlay(GTK_OVERLAY(layer), child, -1);
     }
     if (selected) gtk_overlay_reorder_overlay(GTK_OVERLAY(layer), widgets[selected], -1);
