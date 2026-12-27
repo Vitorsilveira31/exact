@@ -39,6 +39,7 @@ export function describe(ex, read, i, roles) {
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
+  if (tag==='dl') attrs['data-exact-layout']='d';
   let stops, viewport, markup, transfer, scrollTop, scrollLeft;
   const put = (key, value) => { if (value) attrs[key] = value; };
   const px = (key,value) => { if (value) style[key] = value+'px'; };
@@ -117,6 +118,8 @@ export function describe(ex, read, i, roles) {
     let value=token(read(ex.ex_style_value(i,j)));
     if (roles && (key.endsWith('-color') || ['background','fill','stroke','color'].includes(key)))
       value=ink(value);
+    if ((tag==='dd' || tag==='dl') && key.startsWith('margin-') && (!value || value==='unset'))
+      value='revert-layer';
     if (key==='-exact-tint-color') {
       // Exact symbols follow the computed ink. Inheriting the tint must
       // leave an explicit text color intact (web/src/styles.rs).
@@ -139,7 +142,7 @@ export function describe(ex, read, i, roles) {
     if (name==='select' && key==='option-lines') continue;
     if (name==='optgroup' && key==='label') attrs.label=value;
     else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
-      'enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
+      'rowspan','colspan','enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','closedby','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
     else if (key==='retainFocus') { if (value==='true') attrs['data-exact-retain-focus']=''; }
     else if (key === 'contextPopover') attrs['data-context']=value;
@@ -211,7 +214,7 @@ export function describe(ex, read, i, roles) {
   if (name==='button' && !bare && !style.display && parent>=0) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];
-    if (block) style.display=sized ? 'block' : 'flex';
+    if (block || parentTag==='view') style.display=sized ? 'block' : 'flex';
     else if (!sized && !parentTag && ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
   }
   return { name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };

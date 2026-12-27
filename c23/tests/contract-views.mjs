@@ -64,6 +64,33 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await steps(),'0');
   },'web/tests');
+  await check('descriptions',async (get,page)=>{
+    async function boxes() {
+      return get('page').evaluate(root=>{
+        const base=root.getBoundingClientRect();
+        return Object.fromEntries([...root.querySelectorAll('[data-testid]')].map(el=>{
+          const box=el.getBoundingClientRect();
+          return [el.dataset.testid,[box.x-base.x,box.y-base.y,box.width,box.height]];
+        }));
+      });
+    }
+    for (let i=0;i<3;i++) {
+      if (i) await page.getByRole('button',{name:'Change'}).click();
+      const frame=await boxes(), days=i ? 3 : 2;
+      assert.equal(frame.outer[3],64);
+      assert.equal(frame['cleared-description'][0],48);
+      assert.equal(frame['bound-description'][0],i===1 ? 48 : 20);
+      assert.equal(frame['rtl-description'][2],392);
+      assert.equal(frame.groups[1]-frame.rows[1],days*32+16);
+      assert.deepEqual(frame['grouped-Mon'],[90,frame.groups[1],50,16]);
+      assert.equal(await get('wide').getAttribute('colspan'),i===1 ? '1' : '2');
+      assert.equal(await get('tall').getAttribute('rowspan'),i===1 ? '2' : '0');
+      assert.equal(await get('cell-Mon').getAttribute('colspan'),'2');
+      assert.equal(await get('cell-Tue').getAttribute('colspan'),'1');
+    }
+    await page.setViewportSize({width:1200,height:810});
+    await page.waitForFunction(()=>document.querySelector('[data-testid=rtl-description]').offsetWidth===360);
+  },'web/tests');
   await geometry(check);
   await pointerRows(check);
   await rangeViews(check);

@@ -159,7 +159,7 @@ static bool style_attr(Node *n, char *key) {
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = eq(key,"padding-inline") || eq(key,"border-top-left-radius") ||
+    bool length_value = (web_target && eq(key,"margin-block")) || eq(key,"padding-inline") || eq(key,"border-top-left-radius") ||
                         eq(key,"border-top-right-radius") || eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
                         eq(key,"scroll-padding-right") || eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
@@ -168,7 +168,9 @@ static bool style_attr(Node *n, char *key) {
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
     bool dialog_policy=web_target && n->tag && eq(n->tag,"dialog") && eq(key,"closedby");
-    if (!length_value && !geometry && !names[k] && !dialog_policy && !(web_target && eq(key,"rotate"))) return false;
+    bool span=web_target && n->tag && (eq(n->tag,"td") || eq(n->tag,"th")) &&
+              (eq(key,"colspan") || eq(key,"rowspan"));
+    if (!span && !length_value && !geometry && !names[k] && !dialog_policy && !(web_target && eq(key,"rotate"))) return false;
     if (eq(key,"-exact-return-presses")) default_button=true;
     if(duo && eq(key,"navigationPresentation"))n->layer="1";
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
@@ -184,7 +186,8 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
+    if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
+    else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         length_expression = true;
         Expr x=atom();
         length_expression = false;
@@ -736,7 +739,7 @@ static void attrs(Node *n) {
                 if(n->style_count==64)fail("too many styles");
                 n->styles[n->style_count].key=k;
                 n->styles[n->style_count++].value="\"auto\"";
-            } else if (*p=='-' || *p=='(') {
+            } else if (*p=='-' || *p=='(' || (web_target && *p=='"')) {
                 length_expression=true;
                 Expr value=atom();
                 length_expression=false;

@@ -107,6 +107,7 @@ const dynamic = lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_o
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const stacked = routed && indices.some(i=>read(ex.ex_nav_back(i)) && !read(ex.ex_nav_key(i)));
 if (stacked) css += '[data-route-frame]{pointer-events:none}[data-route-frame]>*{pointer-events:auto}';
+if (indices.some(i=>tag(i)==='dl')) css+='@layer{[data-exact-layout=d]{margin-block:1em}}';
 if (defaultLinks) css += (sdui?'a[href]':'a')+'{color:var(--exact-linktext,var(--exact-accent,light-dark(#0b66d6ff,#68a5feff)))}';
 if (indices.some(i=>tag(i)==='fieldset')) {
   css+='fieldset,legend{border:0;margin:0;padding:0;min-inline-size:0}';
