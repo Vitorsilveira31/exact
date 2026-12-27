@@ -228,14 +228,56 @@ module. It reports failed builds separately from failed initializations.
 
 ~~~sh
 make -C c23 audit-contract-web WASM_OPT=-O0
+make -C c23 audit-contract-web WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
 ~~~
 
-* [Browser checks](tests/contract-views.mjs) use the original files for
+The second command also runs the original `exact check web` on a copy
+of each file named `app.contract` with just an app name, an identifier
+and the relative import where required. No `.ts` handlers, test responses
+or custom renderers are supplied. C23 published **all 35 roots accepted
+by the Rust check**. One of those is a deliberate boot refusal.
+
+| Result for the same 65 files | Count |
+| --- | ---: |
+| Accepted by Rust, C23 emitted HTML and initialized a Wasm tree | 34 |
+| Accepted by Rust, C23 emitted HTML and correctly stopped with `CallLimit` | 1 |
+| Refused by Rust, C23 emitted HTML and initialized a Wasm tree | 5 |
+| Refused by both | 25 |
+| Accepted by Rust, C23 failed to publish | 0 |
+
+The five C23-only builds give no assurance of a working replacement.
+`grouped-touch` needs portable symbols and `inline-image` asks for
+unbundled `app:/` images and inline alignment. The Rust checker also
+refuses a dynamic not-found route in `lazy-derive`, a swipe handler in
+`precedence` and shared element motion in `shared-elements`.
+
+The two publishers do not necessarily give the same error for the 25
+refusals. The Rust diagnostics fall into these groups.
+
+| Missing requirement for publishing the standalone file | Files |
+| --- | --- |
+| Data provider or action implementation | `document`, `empty-list`, `instance`, `instance-args`, `list-construction`, `lists`, `now-screen`, `placeholder`, `records`, `routes`, `search`, `use/app` |
+| Drawing surface and host | `canvas`, `surface`, `surface-empty`, `surface-named`, `surface-short` |
+| Host capabilities or extra configuration | `browser-shell`, `delivery`, `file-pickers`, `iframe`, `share` |
+| Origin collection support | `origin-collection`, `origin-collection-set` |
+| A root component without required props | `use/row` is an imported component |
+
+The next checks exercise behavior beyond the decision to publish.
+
+* [Browser checks](tests/contract-views.mjs) use 16 original files for
   conditional styles and dimensions, nested scroll offsets, responsive
   widths, accessibility, keyboard focus, inline image layout, stacking,
-  popovers, dialogs and per-tab navigation history. They do not compare
-  screenshots. The inline image test verifies attributes and layout,
+  popovers, dialogs, per-tab navigation history, action geometry, viewport
+  segments and CSS animation timing. [Focus changes](tests/focus-bubble.mjs)
+  replay 11 original steps plus three extra checks against Rust's event log.
+  The browser assertions are independent of screenshot comparisons. The inline image test verifies attributes and layout,
   without loading the unbundled `app:/` images.
+* [Range tests](tests/derive_limits.py) check the boundary at 65,535
+  and 65,536 items, guarded reads and shared budgets for repeated reads
+  within one text binding. C23 reports `CallLimit` without the Rust VM's
+  program counter. This covers component range projections in text.
+* [Empty lists](tests/empty_list.c) use the upstream runner's injected
+  Tick data source. A real app still needs a provider.
 * [Both forms](tests/derive.c) exercise 19 sections and 152 records.
   The test checks the visible labels after each of 100 edits per form.
 * [Selection counts](tests/selection.c) cover a 256-item page with empty,
