@@ -5,7 +5,7 @@ each top-level `app.contract` in `apps/` and `examples/` with the headless
 C23 host. The command reports failures together and exits nonzero until
 every entry point launches. It leaves the selected platform build alone.
 
-The current result is **10 of 60 entry points**. A launch means compilation
+The current result is **11 of 60 entry points**. A launch means compilation
 and initial tree construction. It does not count embedded stub projects,
 imported files, or individual control and semantics fixtures as apps.
 The first unsupported construct is a starting point for the next change.
@@ -60,11 +60,11 @@ returning from a detail page. The app inventory still exits nonzero.
 | [apps/recorder](../apps/recorder/app.contract) | Line 14 · `use … from "@exact/media-capture"` |
 | [apps/reflow](../apps/reflow/app.contract) | Line 14 · `font "Exposure Sans"` |
 | [apps/select-walk-fixture](../apps/select-walk-fixture/app.contract) | Shows the nested components and forwarded slot contents |
-| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 37 · `keyframes fade-in` |
+| [apps/shared-elements](../apps/shared-elements/app.contract) | Line 46 · `style Fades` |
 | [apps/shelf](../apps/shelf/app.contract) | Line 42 · `use … from "@exact/barcode-detection"` |
 | [apps/spark](../apps/spark/app.contract) | Line 53 · `style Brand` |
-| [apps/sparkline](../apps/sparkline/app.contract) | Line 28 · `keyframes draw` |
-| [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 8 · `keyframes turn` |
+| [apps/sparkline](../apps/sparkline/app.contract) | 40 market rows, chart geometry, Freeze, Run and Tick |
+| [apps/stream-fixture](../apps/stream-fixture/app.contract) | Line 19 · `resource a = screen(first, "a") as shape Feed else empty()` |
 | [apps/svg-gallery](../apps/svg-gallery/app.contract) | Line 12 · `style Tile` |
 | [apps/textflow](../apps/textflow/app.contract) | Line 18 · `resource viewport = exactViewport() as shape Viewport` |
 | [apps/theme-fixture](../apps/theme-fixture/app.contract) | App modes, light and dark previews, swap and reset |

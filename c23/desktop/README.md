@@ -51,7 +51,14 @@ GTK_THEME=Adwaita:dark c23/build/exact-linux
 In the dark scheme, Dim and Black change the page, card, text, shadows,
 gradient and SVG circle. Swap pins exchanges the two dark previews in
 either scheme. GTK uses a rounded box shadow for the gradient's drop
-shadow. The SVG support here covers circles with solid fills and strokes.
+shadow. GTK paints SVG circles and polylines with Cairo.
+
+With `APP=../apps/sparkline/app.contract`, scroll the 40 market rows,
+click Freeze, Tick and Run. Tick changes selected prices and paths.
+Run restarts the stroke reveal and pulsing rings. The GTK frame clock
+drives visible charts. All 40 rows stay mounted while scrolling.
+The light and dark tests sample the badges, labels and charts, compare
+rasterized paths across Tick and check repainting after scrolling.
 
 The original `APP=../apps/forma-host/app.contract` has an Apple swatch
 and an Android hatch. Linux leaves their slots empty and both message
@@ -152,7 +159,7 @@ only Apple hosts, and the semantics corpus has no Linux app shells.
       $(pkg-config --libs gtk+-3.0) -lm -o "$out/test" &&
     G_DEBUG=fatal-warnings xvfb-run -a "$out/test" "$name" || errors=1
   done
-  for name in theme-fixture forma-host
+  for name in theme-fixture forma-host sparkline
   do
     build/contract "../apps/$name/app.contract" > "$out/app.h" &&
     cc -std=c23 -I"$out" exact.c "$out/linux.o" "$out/test.o" \

@@ -61,7 +61,8 @@ import static org.junit.Assert.*;
 public final class Widgets {
     @Test public void originalContract() throws Exception {
         String contract = System.getProperty("contract");
-        if (contract.equals("theme-fixture") || contract.equals("forma-host") || contract.equals("module-fixture")) {
+        if (contract.equals("theme-fixture") || contract.equals("forma-host") ||
+                contract.equals("module-fixture") || contract.equals("sparkline")) {
             // Start a second Activity under the other OS scheme. The C
             // document keeps its state, as it does after a configuration change.
             RuntimeEnvironment.setQualifiers("+notnight");
@@ -81,6 +82,9 @@ public final class Widgets {
             ScrollView scroll = (ScrollView) content.getChildAt(0);
             View root = scroll.getChildAt(0);
             switch (contract) {
+                case "sparkline":
+                    sparkline(root, night);
+                    break;
                 case "module-fixture":
                     if (night) moduleDenied(activity.get(), root);
                     else moduleFixture(activity, root);
@@ -176,6 +180,97 @@ public final class Widgets {
         } finally {
             activity.pause().stop().destroy();
         }
+    }
+
+    // The original Sparkline test freezes a 420 x 900 market page and checks
+    // six rows in both schemes. Android supplies its own Material roles.
+    private static void sparkline(View root, boolean night) {
+        int width = dp(root, 420), height = dp(root, 900);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, width, height);
+        Material palette = new Material(root.getContext(), night);
+        assertEquals(palette.surface, ground(root));
+        ViewGroup bar = (ViewGroup) ((ViewGroup) root).getChildAt(0);
+        assertEquals(palette.outline, ((Forma.Surface) bar.getBackground()).divider.getColor());
+        assertEquals(dp(root, 16), bar.getPaddingLeft());
+        assertEquals(dp(root, 10), bar.getPaddingBottom());
+        Material.RichButton freeze = root.findViewWithTag("freeze");
+        assertEquals(palette.field, ground(freeze));
+        assertEquals(palette.field, ground(root.findViewWithTag("tick")));
+        TextView title = (TextView) freeze.getChildAt(0);
+        assertEquals("Freeze", title.getText());
+        assertEquals(palette.ink, title.getCurrentTextColor());
+        Charts.Rows rows = root.findViewWithTag("rows");
+        assertEquals(40, rows.getCount());
+        assertTrue(rows.getChildCount() >= 6 && rows.getChildCount() < 40);
+        assertEquals(height, rows.getBottom());
+        Charts.Polyline first = root.findViewWithTag("line-c0");
+        Charts.Circle pulse = root.findViewWithTag("ring-c0");
+        assertEquals(0, first.fraction(0), .001f);
+        assertTrue(first.fraction(300) > .5f);
+        assertEquals(1, first.fraction(600), .001f);
+        assertEquals(0, pulse.opacity(599), .001f);
+        assertEquals(.5f, pulse.opacity(600), .001f);
+        assertEquals(.5f, pulse.opacity(1800), .001f);
+        tap(root, "freeze");
+        assertEquals("Run", title.getText());
+        int[] colors = {0xfff59e0b, 0xff6366f1, 0xff10b981, 0xffef4444, 0xff0ea5e9, 0xffa855f7};
+        int upCount = 0;
+        String[] points = new String[6];
+        for (int i = 0; i < 6; i++) {
+            ViewGroup row = root.findViewWithTag("row-c" + i);
+            assertEquals(dp(root, 64), row.getHeight());
+            ViewGroup avatar = (ViewGroup) row.getChildAt(0);
+            assertEquals(colors[i], ground(avatar));
+            assertEquals(Color.BLACK, ((TextView) avatar.getChildAt(0)).getCurrentTextColor());
+            TextView ticker = (TextView) ((ViewGroup) row.getChildAt(1)).getChildAt(1);
+            assertEquals(palette.variant, ticker.getCurrentTextColor());
+            ViewGroup quote = (ViewGroup) row.getChildAt(3);
+            assertEquals(dp(root, 104), quote.getWidth());
+            TextView change = (TextView) quote.getChildAt(1);
+            boolean up = change.getText().toString().startsWith("+");
+            if (up) upCount++;
+            assertEquals(night ? Color.BLACK : Color.WHITE, change.getCurrentTextColor());
+            assertEquals(night ? (up ? 0xff4ade80 : 0xfff87171) : (up ? 0xff15803d : 0xffb91c1c), ground(change));
+            Charts.Svg svg = root.findViewWithTag("chart-c" + i);
+            assertEquals(dp(root, 96), svg.getWidth());
+            assertEquals(dp(root, 32), svg.getHeight());
+            assertFalse(svg.getClipChildren());
+            Charts.Polyline line = root.findViewWithTag("line-c" + i);
+            Charts.Circle ring = root.findViewWithTag("ring-c" + i);
+            points[i] = line.points;
+            String[] pairs = line.points.split(" ");
+            assertEquals(48, pairs.length);
+            assertEquals(96, ring.x, .01f);
+            assertEquals(Float.parseFloat(pairs[47].split(",")[1]), ring.y, .01f);
+            assertEquals(line.stroke, ring.stroke);
+            assertEquals(up ? 0xff16a34a : 0xffdc2626, line.stroke);
+            assertEquals(1.5f, ring.strokeWidth, .001f);
+            assertEquals(1, line.fraction(0), .001f);
+            assertEquals(5.269f, ring.sample("r", ring.radius, 0), .01f);
+            assertEquals(.311f, ring.opacity(0), .001f);
+            assertEquals(ring.opacity(0), ring.opacity(600), .001f);
+            svg.draw(new Canvas());
+        }
+        assertTrue(upCount > 0 && upCount < 6);
+        tap(root, "tick");
+        for (int i = 0; i < points.length; i++) {
+            Charts.Polyline line = root.findViewWithTag("line-c" + i);
+            assertEquals(i % 3 != 0, points[i].equals(line.points));
+        }
+        tap(root, "freeze");
+        assertEquals("Freeze", title.getText());
+        assertEquals(0, first.fraction(0), .001f);
+        assertEquals(0, pulse.opacity(599), .001f);
+        long start = first.started;
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+        tap(root, "tick");
+        assertEquals(start, first.started);
+        for (int i = 0; i < 40; i++) rows.scrollListBy(dp(root, 64));
+        assertEquals(39, rows.getLastVisiblePosition());
+        assertNotNull(root.findViewWithTag("row-c39"));
+        assertNull(root.findViewWithTag("row-c0"));
     }
 
     private static Location fix(String provider, double lat, double lon, long age) {
@@ -409,7 +504,7 @@ public final class Widgets {
         ShadowPaint glow = Shadow.extract(gradient.shadow);
         assertEquals(dp(root, 4), glow.getShadowRadius(), 0.51f);
         assertEquals(night ? 0xff1a5c8a : 0xff8ecdf8, glow.getShadowColor());
-        Forma.Circle circle = (Forma.Circle) ((ViewGroup) card.getChildAt(3)).getChildAt(0);
+        Charts.Circle circle = (Charts.Circle) ((ViewGroup) card.getChildAt(3)).getChildAt(0);
         assertEquals(dp(root, 24), circle.getWidth());
         assertEquals(dp(root, 24), circle.getHeight());
         assertEquals(10, circle.radius, 0);

@@ -21,6 +21,11 @@ final class Native {
     static native int geoStatus(int available, int state, int accuracy);
     static native int geoReply(int token, double latitude, double longitude, String error);
     static native int takeFocus();
+    static native int frameCount();
+    static native int framePercent(int index);
+    static native byte[] frameName(int index);
+    static native byte[] frameKey(int index);
+    static native byte[] frameValue(int index);
     static native int canBack();
     static native int back();
     static native int dialog();

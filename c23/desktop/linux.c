@@ -5,6 +5,7 @@
 #include <gtk/gtk.h>
 #include <string.h>
 #include "gtk-theme.h"
+#include "gtk-charts.h"
 
 static GtkWidget **widgets;
 static gboolean rendering;
@@ -413,7 +414,8 @@ static void refresh(void) {
         const char *label = ex_label(i);
         const char *text = ex_text(i);
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
-        if (ex_token_count() || ex_style_count(i)) apply_theme(w, i);
+        if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
+        if (!strcmp(ex_tag(i), "svg")) update_svg(w);
         switch (ex_kind(i)) {
         case EX_COLUMN:
             if (GTK_IS_COMBO_BOX_TEXT(w)) update_options(GTK_COMBO_BOX_TEXT(w), i);
@@ -703,9 +705,7 @@ static GtkWidget *make_widget(int i) {
     case EX_ROW:
     case EX_COLUMN: {
         if (!strcmp(ex_tag(i), "svg")) {
-            w = gtk_drawing_area_new();
-            atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
-            g_signal_connect(w, "draw", G_CALLBACK(draw_svg), GINT_TO_POINTER(i));
+            w = svg_widget(i);
             break;
         }
         if (ex_kind(i) == EX_ROW && !strcmp(property(i, "flex-wrap"), "wrap")) {
@@ -817,7 +817,10 @@ static GtkWidget *make_widget(int i) {
         break;
     case EX_TEXT: {
         w = gtk_label_new(NULL);
-        gtk_label_set_line_wrap(GTK_LABEL(w), TRUE);
+        bool nowrap = !strcmp(property(i, "white-space"), "nowrap");
+        gtk_label_set_line_wrap(GTK_LABEL(w), !nowrap);
+        if (nowrap && (ex_min_zero(ex_parent(i)) & 1))
+            gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
         gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
         gtk_label_set_xalign(GTK_LABEL(w), 0);
         gtk_label_set_yalign(GTK_LABEL(w), 0);
@@ -854,7 +857,7 @@ static GtkWidget *make_widget(int i) {
 }
 
 static GtkWidget *layout_widget(int i, GtkWidget *w) {
-    if (ex_parent(i) >= 0 && !strcmp(ex_tag(i), "scroll")) {
+    if (ex_parent(i) >= 0 && (!strcmp(ex_tag(i), "scroll") || !strcmp(property(i, "virtualized"), "true"))) {
         GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         gtk_container_add(GTK_CONTAINER(scroll), w);
@@ -873,6 +876,14 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : -1, ex_height(i) ? ex_height(i) : -1);
     if (ex_width(i)) gtk_widget_set_halign(w, GTK_ALIGN_START);
     if (ex_margin_top(i)) gtk_widget_set_margin_top(w, ex_margin_top(i));
+    if (parent >= 0) {
+        const char *align = property(parent, "align-items");
+        if (!strcmp(align, "center") || !strcmp(align, "flex-end")) {
+            GtkAlign value = !strcmp(align, "center") ? GTK_ALIGN_CENTER : GTK_ALIGN_END;
+            if (ex_kind(parent) == EX_ROW) gtk_widget_set_valign(w, value);
+            else gtk_widget_set_halign(w, value);
+        }
+    }
     if (parent >= 0 && ex_start(parent)) {
         if (ex_kind(parent) == EX_ROW)
             gtk_widget_set_valign(w, GTK_ALIGN_START);
@@ -936,7 +947,7 @@ int main(int argc, char **argv) {
     gtk_container_add(GTK_CONTAINER(window), root);
     widgets = g_new0(GtkWidget *, ex_count());
     for (int i = 0; i < ex_count(); ++i) {
-        if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle")) continue;
+        if (!strcmp(ex_tag(i), "option") || !strcmp(ex_tag(i), "circle") || !strcmp(ex_tag(i), "polyline")) continue;
         int parent = ex_parent(i);
         widgets[i] = make_widget(i);
         GtkWidget *item = layout_widget(i, widgets[i]);
@@ -953,7 +964,10 @@ int main(int argc, char **argv) {
             // other routes and panels hidden until selected.
             GtkWidget *box = widgets[parent];
             if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
-            gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
+            if (!strcmp(property(parent, "justify-content"), "center") && !gtk_box_get_center_widget(GTK_BOX(box)))
+                gtk_box_set_center_widget(GTK_BOX(box), item);
+            else
+                gtk_box_pack_start(GTK_BOX(box), item, ex_flex(i) > 0 || ex_absolute(i), TRUE, 0);
         }
     }
     gtk_widget_show_all(root);

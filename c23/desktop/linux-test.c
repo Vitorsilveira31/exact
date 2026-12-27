@@ -707,6 +707,126 @@ static void check_weather(void) {
 }
 #endif
 
+// Rasterize the actual GTK widget, including any overflow at its edges.
+static GBytes *sample(GtkWidget *w) {
+    int width = gtk_widget_get_allocated_width(w) + 24;
+    int height = gtk_widget_get_allocated_height(w) + 24;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    cairo_t *cr = cairo_create(surface);
+    cairo_translate(cr, 12, 12);
+    gtk_widget_draw(w, cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    GBytes *pixels = g_bytes_new(cairo_image_surface_get_data(surface),
+                                 cairo_image_surface_get_stride(surface) * height);
+    cairo_surface_destroy(surface);
+    return pixels;
+}
+
+static bool same_sample(GtkWidget *w, GBytes *before) {
+    GBytes *after = sample(w);
+    bool same = g_bytes_equal(before, after);
+    g_bytes_unref(after);
+    return same;
+}
+
+static gboolean count_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
+    (void)w;
+    (void)cr;
+    ++*(int *)data;
+    return FALSE;
+}
+
+static gboolean expire(gpointer data) {
+    *(bool *)data = true;
+    return G_SOURCE_REMOVE;
+}
+
+static void wait_for_draws(GtkWidget *w, int count) {
+    int draws = 0;
+    bool expired = false;
+    gulong handler = g_signal_connect(w, "draw", G_CALLBACK(count_draw), &draws);
+    guint deadline = g_timeout_add_seconds(4, expire, &expired);
+    while (!expired && draws < count) g_main_context_iteration(NULL, TRUE);
+    if (!expired) g_source_remove(deadline);
+    g_signal_handler_disconnect(w, handler);
+    CHECK(draws == count);
+}
+
+static void ink(GtkWidget *w, const char *hex) {
+    GdkRGBA expected, actual;
+    CHECK(gdk_rgba_parse(&expected, hex));
+    gtk_style_context_get_color(gtk_widget_get_style_context(w), GTK_STATE_FLAG_NORMAL, &actual);
+    CHECK(gdk_rgba_equal(&actual, &expected));
+}
+
+static GtkWidget *child_at(GtkWidget *w, int index) {
+    GList *children = gtk_container_get_children(GTK_CONTAINER(w));
+    GtkWidget *child = g_list_nth_data(children, index);
+    g_list_free(children);
+    return child;
+}
+
+static void check_sparkline(bool dark) {
+    const unsigned avatars[] = {0xf59e0b, 0x6366f1, 0x10b981, 0xef4444, 0x0ea5e9, 0xa855f7};
+    GtkWidget *page = find(window, "sparkline"), *rows = find(window, "rows");
+    GtkWidget *a = find(window, "chart-c0"), *b = find(window, "chart-c1");
+    GtkWidget *last = find(window, "chart-c39"), *freeze = find(window, "freeze");
+    CHECK(page && rows && a && b && last && freeze);
+    if (!page || !rows || !a || !b || !last || !freeze) return;
+    CHECK(!strcmp(gtk_label_get_text(GTK_LABEL(find(freeze, NULL))), "Freeze"));
+    tap("freeze");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(!strcmp(gtk_label_get_text(GTK_LABEL(find(freeze, NULL))), "Run"));
+    CHECK(pixel(page, 1, 1) == (dark ? 0x121212 : 0xffffff));
+    CHECK(gtk_widget_get_allocated_height(rows) == 40 * 64);
+    for (int i = 0; i < 6; ++i) {
+        char id[32];
+        g_snprintf(id, sizeof id, "row-c%d", i);
+        GtkWidget *row = find(rows, id);
+        GtkWidget *avatar = child_at(row, 0), *chart = child_at(row, 2);
+        GtkWidget *pill = child_at(child_at(row, 3), 1);
+        bool up = gtk_label_get_text(GTK_LABEL(pill))[0] == '+';
+        CHECK(up == (i >= 3));
+        CHECK(gtk_widget_get_allocated_height(row) == 64);
+        CHECK(gtk_widget_get_allocated_width(chart) == 96);
+        CHECK(gtk_widget_get_allocated_height(chart) == 32);
+        int x, y;
+        CHECK(gtk_widget_translate_coordinates(avatar, row, 0, 0, &x, &y));
+        CHECK(x == 16 && y == 16);
+        CHECK(pixel(avatar, 5, 16) == avatars[i]);
+        CHECK(pixel(pill, 3, 10) == (up ? (dark ? 0x4ade80 : 0x15803d) : (dark ? 0xf87171 : 0xb91c1c)));
+        ink(find(avatar, NULL), "#000");
+        ink(child_at(child_at(row, 1), 1), dark ? "#bdbdbd" : "#474747");
+        ink(chart, up ? "#16a34a" : "#dc2626");
+        ink(pill, dark ? "#000" : "#fff");
+    }
+    GBytes *first = sample(a), *second = sample(b);
+    CHECK(same_sample(a, first));
+    tap("tick");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(!same_sample(a, first));
+    CHECK(same_sample(b, second));
+    g_bytes_unref(first);
+    g_bytes_unref(second);
+
+    tap("freeze");
+    gtk_container_check_resize(GTK_CONTAINER(window));
+    CHECK(!strcmp(gtk_label_get_text(GTK_LABEL(find(freeze, NULL))), "Freeze"));
+    first = sample(a);
+    wait_for_draws(a, 3);
+    CHECK(!same_sample(a, first));
+    g_bytes_unref(first);
+    GtkWidget *scroll = gtk_widget_get_ancestor(rows, GTK_TYPE_SCROLLED_WINDOW);
+    GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
+    gtk_adjustment_set_value(adj, gtk_adjustment_get_upper(adj));
+    wait_for_draws(last, 3);
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(last, page, 0, 0, &x, &y));
+    CHECK(y + 32 <= gtk_widget_get_allocated_height(page));
+    CHECK(gtk_widget_translate_coordinates(freeze, page, 0, 0, &x, &y) && y == 10);
+}
+
 static gboolean drive(gpointer data) {
     const char *fixture = data;
     GtkWidget *specimen = find(window, "specimen");
@@ -730,6 +850,8 @@ static gboolean drive(gpointer data) {
     } else if (!strcmp(fixture, "listen-fixture")) {
         check_listener();
 #endif
+    } else if (!strcmp(fixture, "sparkline") || !strcmp(fixture, "sparkline-dark")) {
+        check_sparkline(g_str_has_suffix(fixture, "-dark"));
     } else if (!strcmp(fixture, "theme-fixture") || !strcmp(fixture, "theme-fixture-dark")) {
         check_theme(g_str_has_suffix(fixture, "-dark"));
     } else if (!strcmp(fixture, "forma-host") || !strcmp(fixture, "forma-host-dark")) {

@@ -35,7 +35,7 @@ endif
 
 compiler = xcrun --sdk $(sdk) clang -target $(triple) -I.. -I../build -Wall -Wextra -Oz
 
-$(out)/core.o: ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../build/app.h Makefile
+$(out)/core.o: ../exact.c ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../build/app.h Makefile
 	mkdir -p $(@D)
 	$(compiler) -std=$(CSTD) -c $< -o $@
 

@@ -5,6 +5,7 @@
 
 enum { CAP = 1024 };
 typedef struct { const char *key, *value; } Style;
+typedef struct { const char *name, *key, *value; int percent; } Frame;
 typedef struct { const char *name, *initial; int scheme; } ThemeAxis;
 typedef struct { const char *name, *light, *dark; } Token;
 typedef struct { int token, axis; const char *variant, *light, *dark; } Override;
@@ -221,6 +222,7 @@ static int offset(int v, int n) {
 #include "navigation.h"
 #include "sources.h"
 #include "providers.h"
+#include "coins.h"
 [[maybe_unused]] static void project_layers(Node *tree, int count, int *dialog);
 #include <app.h>
 
@@ -240,6 +242,19 @@ int ex_ready(void) { return !overflow; }
 int ex_count(void) { return overflow ? 1 : (int)(sizeof nodes / sizeof nodes[0]); }
 static int valid(int i) { return i >= 0 && i < ex_count(); }
 #include "forma.h"
+#ifdef EX_FRAMES
+int ex_frame_count(void) { return EX_FRAMES; }
+int ex_frame_percent(int j) { return j>=0 && j<EX_FRAMES ? frames[j].percent : -1; }
+const char *ex_frame_name(int j) { return j>=0 && j<EX_FRAMES ? frames[j].name : ""; }
+const char *ex_frame_key(int j) { return j>=0 && j<EX_FRAMES ? frames[j].key : ""; }
+const char *ex_frame_value(int j) { return j>=0 && j<EX_FRAMES ? frames[j].value : ""; }
+#else
+int ex_frame_count(void) { return 0; }
+int ex_frame_percent(int j) { (void)j; return -1; }
+const char *ex_frame_name(int j) { (void)j; return ""; }
+const char *ex_frame_key(int j) { (void)j; return ""; }
+const char *ex_frame_value(int j) { (void)j; return ""; }
+#endif
 int ex_parent(int i) { return valid(i) ? nodes[i].parent : -1; }
 int ex_kind(int i) { return valid(i) ? nodes[i].kind : -1; }
 int ex_commit_only(int i) { return valid(i) && nodes[i].commit; }

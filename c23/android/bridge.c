@@ -26,6 +26,10 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_takeFocus(JNIEnv *, jclass) {
     return ex_take_focus();
 }
 
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_frameCount(JNIEnv *, jclass) {
+    return ex_frame_count();
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_geoStatus(JNIEnv *, jclass, jint available, jint state,
                                                           jint accuracy) {
     return ex_geo_status(available, state, accuracy);
@@ -115,6 +119,7 @@ INT_AS(paddingTop, padding_top)
 INT_AS(paddingX, padding_x)
 INT_AS(richButton, rich_button)
 INT_METHOD(tabular)
+INT_AS(framePercent, frame_percent)
 INT_AS(listRows, list_rows)
 INT_AS(requestToken, request_token)
 INT_AS(styleCount, style_count)
@@ -140,6 +145,18 @@ STRING_METHOD(icon)
 STRING_METHOD(tag)
 STRING_METHOD(font)
 STRING_METHOD(color)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_frameName(JNIEnv *env, jclass, jint j) {
+    return utf8(env, ex_frame_name(j));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_frameKey(JNIEnv *env, jclass, jint j) {
+    return utf8(env, ex_frame_key(j));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_frameValue(JNIEnv *env, jclass, jint j) {
+    return utf8(env, ex_frame_value(j));
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_styleKey(JNIEnv *env, jclass, jint i, jint j) {
     return utf8(env, ex_style_key(i, j));

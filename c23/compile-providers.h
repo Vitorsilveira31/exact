@@ -68,6 +68,21 @@ static void provider_decl(char *binding, char *id) {
         provider_field(result, "text", STRING);
         geo_used = true;
         provider_reads[i] = format("geo_position_record(&model.geo,%s)", asked);
+    } else if (eq(id, "coins")) {
+        char *version=as(expression(0),NUMBER);
+        result=provider_result();
+        need("[");
+        need("]");
+        provider_shape(result,"Coin",11);
+        const char *fields[]={"id","name","ticker","letter","color","price","change","points"};
+        for (int k=0; k<8; ++k) provider_field(result,fields[k],STRING);
+        provider_field(result,"up",BOOL);
+        provider_field(result,"lastX",NUMBER);
+        provider_field(result,"lastY",NUMBER);
+        if (shapes[result-RECORD].rows) fail("expected a single market series");
+        shapes[result-RECORD].rows=EX_COINS;
+        result=(Type)(result|ARRAY);
+        provider_reads[i]=format("coins_record(%s)",version);
     } else if (eq(id, "echo")) {
         if (listen_used) fail("only one local listener supported");
         char *path = as(expression(0), STRING);
@@ -87,6 +102,7 @@ static void provider_decl(char *binding, char *id) {
         if (!(row & ARRAY) || (row & OPTIONAL) || (row & ~ARRAY) < RECORD) fail("expected echo lines");
         row = (Type)(row & ~ARRAY);
         provider_shape(row, "Line", 2);
+        shapes[row-RECORD].rows=EX_ECHO_ROWS;
         provider_field(row, "key", STRING);
         provider_field(row, "text", STRING);
         listen_used = true;

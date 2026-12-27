@@ -13,7 +13,13 @@ static const char *property(int i, const char *key) {
 
 static bool parse_color(int i, const char *name, GdkRGBA *color) {
     bool dark = ex_dark(i, system_dark);
+    char light_value[32], dark_value[32];
+    if (sscanf(name, "light-dark(%31[^,], %31[^)])", light_value, dark_value) == 2)
+        name = dark ? dark_value : light_value;
     if (!strcmp(name, "-exact-label")) name = dark ? "#fff" : "#000";
+    if (!strcmp(name, "-exact-background")) name = dark ? "#121212" : "#fff";
+    if (!strcmp(name, "-exact-separator")) name = dark ? "#ffffff29" : "#0000001f";
+    if (!strcmp(name, "-exact-fill")) name = dark ? "#ffffff29" : "#00000024";
     if (!strcmp(name, "-exact-secondary-label")) name = dark ? "#bdbdbd" : "#474747";
     if (*name == '#' && strlen(name) == 9) {
         char rgb[8] = {0};
@@ -112,10 +118,6 @@ static void add_gradient(GString *css, int i) {
 }
 
 static void apply_theme(GtkWidget *w, int i) {
-    if (GTK_IS_DRAWING_AREA(w)) {
-        gtk_widget_queue_draw(w);
-        return;
-    }
     GString *css = g_string_new(NULL);
     if (*property(i, "hatch") || g_str_has_prefix(ex_tag(i), "exact-")) add_palette(css, i);
     g_string_append(css, "* {");
@@ -132,9 +134,23 @@ static void apply_theme(GtkWidget *w, int i) {
     if (paint_color(i, property(i, "background-color"), &color)) add_color(css, "background-color", &color);
     if (paint_color(i, property(i, "border-color"), &color)) add_color(css, "border-color", &color);
     int width = pixels(property(i, "border-width")), radius = pixels(property(i, "border-radius"));
+    int bottom = pixels(property(i, "border-bottom-width"));
+    if (bottom > 0 && !strcmp(property(i, "border-bottom-style"), "solid"))
+        g_string_append_printf(css, "border-bottom-width: %dpx; border-bottom-style: solid;", bottom);
     if (width > 0 && !strcmp(property(i, "border-style"), "solid"))
         g_string_append_printf(css, "border-width: %dpx; border-style: solid;", width);
     if (radius > 0) g_string_append_printf(css, "border-radius: %dpx;", radius);
+    if (*property(i, "padding-left") || *property(i, "padding-right") || *property(i, "padding-bottom")) {
+        int left = pixels(property(i, "padding-left")), right = pixels(property(i, "padding-right"));
+        int foot = pixels(property(i, "padding-bottom"));
+        g_string_append_printf(css, "padding: %dpx %dpx %dpx %dpx;", ex_padding_top(i),
+                               MAX(0, right), MAX(0, foot), MAX(0, left));
+        if (ex_rich_button(i) && !ex_explicit_style(i))
+            g_string_append(css, "min-height: 0; border: none; font-weight: normal;");
+    }
+    int weight = pixels(property(i, "font-weight"));
+    if (weight >= 100 && weight <= 900 && weight % 100 == 0)
+        g_string_append_printf(css, "font-weight: %d;", weight);
     int ms;
     if (sscanf(property(i, "transition"), "background-color %6dms", &ms) == 1 && ms > 0)
         g_string_append_printf(css, "transition: background-color %dms;", ms);
@@ -155,36 +171,4 @@ static void apply_theme(GtkWidget *w, int i) {
     }
     gtk_css_provider_load_from_data(sheet, css->str, -1, NULL);
     g_object_set_data_full(G_OBJECT(w), "theme-css", g_string_free(css, FALSE), g_free);
-}
-
-// A circle lives in the SVG's coordinate system and takes no layout slot.
-static gboolean draw_svg(GtkWidget *w, cairo_t *cr, gpointer data) {
-    int i = GPOINTER_TO_INT(data);
-    double width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
-    double x, y, vw, vh;
-    if (sscanf(property(i, "viewBox"), "%lf %lf %lf %lf", &x, &y, &vw, &vh) == 4 &&
-        vw > 0 && vh > 0 && isfinite(x) && isfinite(y) && isfinite(vw) && isfinite(vh)) {
-        double scale = MIN(width / vw, height / vh);
-        cairo_translate(cr, (width - vw * scale) / 2., (height - vh * scale) / 2.);
-        cairo_scale(cr, scale, scale);
-        cairo_translate(cr, -x, -y);
-    }
-    for (int j = i + 1; j < ex_count() && ex_parent(j) == i; ++j) {
-        if (strcmp(ex_tag(j), "circle") || !ex_visible(j)) continue;
-        int r = pixels(property(j, "r"));
-        if (r <= 0) continue;
-        cairo_arc(cr, pixels(property(j, "cx")), pixels(property(j, "cy")), r, 0, 2 * G_PI);
-        GdkRGBA ink;
-        if (paint_color(j, property(j, "fill"), &ink)) {
-            gdk_cairo_set_source_rgba(cr, &ink);
-            cairo_fill_preserve(cr);
-        }
-        if (paint_color(j, property(j, "stroke"), &ink)) {
-            gdk_cairo_set_source_rgba(cr, &ink);
-            cairo_set_line_width(cr, 1);
-            cairo_stroke(cr);
-        }
-        cairo_new_path(cr);
-    }
-    return TRUE;
 }

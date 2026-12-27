@@ -16,7 +16,7 @@ done
 
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
-All 38 Contracts come directly from this checkout, including the 24 Material
+All 39 Contracts come directly from this checkout, including the 24 Material
 specimens. The navigation tests change tabs, open the detail screen and
 exercise both the app bar's Up button and the Activity's Back handler.
 The Weather Now case replaces the connection factory before Activity startup.
@@ -31,6 +31,9 @@ orientations, dialog cancellation, wake flags, nested sheets and conflicts.
 Module Fixture uses Robolectric's simulated permissions, providers and
 positions. No test reads the device's location. Listen Fixture checks its
 unsupported status and buttons without opening a socket.
+Sparkline follows the original market test in both schemes. It also checks
+the chart geometry, draw-in and pulse timing, scrolling to the last coin,
+and Tick while animations are running.
 
 ```sh
 make build/contract
@@ -42,7 +45,7 @@ javac --release 11 -encoding UTF-8 -cp "$deps/*" -proc:none -d "$out" -h "$out" 
 
 run_widget_test() {
     case "$1" in
-        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture)
+        hello|material-specimens|select-walk-fixture|weather-now|windows-desk|theme-fixture|forma-host|orientation-fixture|module-fixture|listen-fixture|sparkline)
             source="../apps/$1/app.contract" ;;
         input-change) source=../semantics/corpus/actions/input-change.contract ;;
         counter) source=../semantics/corpus/counter.contract ;;
@@ -60,7 +63,7 @@ run_widget_test() {
 }
 errors=0
 for name in hello counter input-change testid-dynamic when-else select-walk-fixture windows-desk \
-            weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture \
+            weather-now theme-fixture forma-host orientation-fixture module-fixture listen-fixture sparkline \
             material-specimens navigation-bar top-app-bar top-app-bar-up \
             checkbox-checked checkbox-unchecked \
             text-field-disabled text-field-empty text-field-filled text-field-focused \

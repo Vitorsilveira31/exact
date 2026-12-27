@@ -32,6 +32,34 @@ const screens = tags.has('dialog') || nodes.some(i => {
     if (['navigationPresentation', 'orientationlock', 'wakelock'].includes(read(ex.ex_style_key(i, j)))) return true;
   return false;
 });
+const windowed = nodes.some(i => {
+  for (let j = 0; j < ex.ex_style_count(i); ++j)
+    if (read(ex.ex_style_key(i, j)) === 'virtualized') return true;
+  return false;
+});
+// The compiler preserves source order. Multiple properties at the same
+// stop share a block so that easing applies to the whole interval.
+const frames = new Map();
+for (let j = 0; j < ex.ex_frame_count(); ++j) {
+  const name = read(ex.ex_frame_name(j)), key = read(ex.ex_frame_key(j));
+  const at = ex.ex_frame_percent(j);
+  let value = read(ex.ex_frame_value(j)).trim();
+  if (!/^[\w-]+$/.test(name) || !/^[\w-]+$/.test(key) || !/^[\w., ()%#+-]+$/.test(value) ||
+      /(?:url|src|image)\s*\(/i.test(value)) throw Error('Unsupported animation property');
+  if (/^-?[\d.]+$/.test(value)) {
+    if (['cx', 'cy', 'r'].includes(key)) value += 'px';
+    if (key === 'rotate') value += 'deg';
+  }
+  if (!frames.has(name)) frames.set(name, new Map());
+  const stops = frames.get(name);
+  stops.set(at, (stops.get(at) || '') + key + ':' + value + ';');
+}
+let animations = '';
+for (const [name, stops] of frames) {
+  animations += '@keyframes ' + name + '{';
+  for (const [at, rules] of stops) animations += at + '%{' + rules + '}';
+  animations += '}';
+}
 const body = textStyleBodies.indexOf(16);
 let typography = '';
 for (let i = 0; i < ex.ex_token_count(); ++i) {
@@ -78,6 +106,7 @@ const bundle = await Bun.build({
     EXACT_WASM_SRC: JSON.stringify(inline ? 'data:application/wasm;base64,' + wasm.toString('base64') : './app.wasm'),
     EXACT_ICONS: names.size ? JSON.stringify(icons) : 'null',
     EXACT_LIST: JSON.stringify(tags.has('list')),
+    EXACT_WINDOWED: JSON.stringify(windowed),
     EXACT_SOURCES: JSON.stringify(ex.ex_request_count() > 0),
     EXACT_GEO: JSON.stringify(ex.ex_geo_token() >= 0),
     EXACT_PROGRESS: JSON.stringify(tags.has('progress')),
@@ -111,6 +140,8 @@ if (screens) elements += '<html data-exact-scroll-locked><dialog open><button co
   '<main data-exact-scrim><div navigationpresentation data-exact-covered data-exact-dialog tabindex aria-modal inert ' +
   'data-exact-sheet-geometry data-exact-sheet-step data-exact-under-sheet data-exact-sheet-stacked>';
 if (tags.has('svg')) elements += '<svg viewBox><circle cx cy r fill stroke>';
+if (tags.has('polyline')) elements += '<polyline pathLength points><circle data-exact-opacity>';
+if (windowed) elements += '<div data-virtualized data-estimateditemheight><div data-listitemkey data-view aria-posinset aria-setsize>';
 if (tags.has('exact-swatch')) elements += '<exact-swatch data-nativeviewmodulename data-exact-on data-nativeviewprops><div data-hatch>';
 if (nodes.some(i => ex.ex_list_rows(i))) elements += '<div data-listrows>';
 if (tags.has('progress')) elements += '<div data-exact-progress aria-busy aria-label>';
@@ -118,7 +149,7 @@ if (fonts.size) elements += '<div data-fontshorthand>';
 if (tags.has('select')) elements += '<select data-exact-said><option value>';
 if (tags.has('textarea')) elements += '<textarea data-native data-exact-on>';
 if (kinds.has(4) || kinds.has(5)) elements += '<input data-native data-exact-control aria-checked type placeholder checked disabled switch>';
-const css = select(analyze(base), tokens(elements)) + headings + typography;
+const css = select(analyze(base), tokens(elements)) + headings + typography + animations;
 const adapter = inline
   ? 'data:text/javascript;base64,' + Buffer.from(await bundle.outputs[0].arrayBuffer()).toString('base64')
   : './host.js';

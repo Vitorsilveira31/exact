@@ -123,7 +123,7 @@ public final class Main extends Activity {
             if (view instanceof TextView && Native.fontSize(i) > 0)
                 ((TextView) view).setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
             int height = Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
-            if (view instanceof Forma.Circle) height = MATCH_PARENT;
+            if (view instanceof Charts.Shape) height = MATCH_PARENT;
             if (Native.height(i) > 0) height = dp(Native.height(i));
             // Dialogs and sheets attach to their own window when active.
             if (view instanceof Orientation.Panel) continue;
@@ -132,15 +132,19 @@ public final class Main extends Activity {
                 page.addView(view, width, height);
             } else if (Native.absolute(i) != 0) {
                 ((FrameLayout) views[parent]).addView(view, MATCH_PARENT, MATCH_PARENT);
+            } else if (views[parent] instanceof Charts.Rows) {
+                ((Charts.Rows) views[parent]).addRow(view, height);
             } else {
                 LinearLayout container = flow[parent];
                 boolean row = container.getOrientation() == LinearLayout.HORIZONTAL;
                 int grow = Native.flex(i);
-                int w = row || Native.start(parent) != 0 ? WRAP_CONTENT : MATCH_PARENT;
+                boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
+                int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (row && grow > 0) w = 0;
+                if (view instanceof Charts.Rows && grow > 0 && !row) height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
-                if (row && Native.start(parent) == 0 && height == WRAP_CONTENT
+                if (row && !aligned && height == WRAP_CONTENT
                         && !(container instanceof Orientation.Wrap)) height = MATCH_PARENT;
                 if (container instanceof RadioGroup) {
                     container.addView(view, new RadioGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1));
@@ -414,7 +418,8 @@ public final class Main extends Activity {
             view.setTag(id.isEmpty() ? null : id);
             if (!shown) continue;
             int parent = Native.parent(i);
-            if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)) {
+            if (parent >= 0 && Native.absolute(i) == 0 && !(view instanceof Orientation.Panel)
+                    && !(views[parent] instanceof Charts.Rows)) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
                 if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
                 if (hasChild[parent] && view instanceof Material.Tab && gap == 0) gap = dp(8);
@@ -435,6 +440,7 @@ public final class Main extends Activity {
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
+            if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof TextView) {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));

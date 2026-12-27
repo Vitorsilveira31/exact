@@ -33,8 +33,8 @@ final class Material {
     private final Context context;
     private final boolean dark;
     final int surface, ink;
-    final int variant;
-    private final int primary, onPrimary, secondary, onSecondary, outline, edge, field;
+    final int variant, outline, field;
+    private final int primary, onPrimary, secondary, onSecondary, edge;
 
     Material(Context context, boolean dark) {
         this.context = context;

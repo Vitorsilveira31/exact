@@ -6,14 +6,17 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,6 +34,7 @@ final class Forma {
     private final HashMap<String, Integer> tokens = new HashMap<>();
     private final ArrayList<HashMap<String, Integer>> styles = new ArrayList<>();
     private final String[] foreground;
+    private final Charts charts = new Charts();
 
     Forma(Context context, Material material, boolean dark) {
         this.context = context;
@@ -59,7 +63,8 @@ final class Forma {
         return index == null ? name : decode(Native.tokenValue(node, index, night));
     }
 
-    private static float number(String raw) {
+    static float number(String raw) {
+        raw = raw.trim();
         if (raw.endsWith("px")) raw = raw.substring(0, raw.length() - 2);
         if (raw.isEmpty()) return 0;
         try {
@@ -88,8 +93,14 @@ final class Forma {
         return (int) Math.round(out * 255);
     }
 
-    private int color(int node, String name) {
+    int color(int node, String name) {
+        if (name.equalsIgnoreCase("currentcolor")) name = foreground[node];
+        if (name == null || name.equals("none")) return Color.TRANSPARENT;
         String value = resolve(node, name);
+        if (value.startsWith("light-dark(") && value.endsWith(")")) {
+            String[] pair = value.substring(11, value.length() - 1).split(",");
+            if (pair.length == 2) value = pair[Native.dark(node, night)].trim();
+        }
         if (value.startsWith("color-mix(") && value.endsWith(")")) {
             String[] parts = value.substring(10, value.length() - 1).split(",");
             if (parts.length != 3) return Color.TRANSPARENT;
@@ -108,10 +119,17 @@ final class Forma {
     }
 
     private int solid(int node, String value) {
-        if (value.equals("-exact-label") || value.equals("-exact-secondary-label")) {
+        if (value.startsWith("-exact-")) {
             int dark = Native.dark(node, night);
             if (palettes[dark] == null) palettes[dark] = new Material(context, dark != 0);
-            return value.equals("-exact-label") ? palettes[dark].ink : palettes[dark].variant;
+            Material palette = palettes[dark];
+            switch (value) {
+                case "-exact-label": return palette.ink;
+                case "-exact-secondary-label": return palette.variant;
+                case "-exact-background": return palette.surface;
+                case "-exact-fill": return palette.field;
+                case "-exact-separator": return palette.outline;
+            }
         }
         if (value.isEmpty()) return Color.TRANSPARENT;
         try {
@@ -123,12 +141,19 @@ final class Forma {
 
     View element(int node) {
         if (prop(node, "hatch").equals("swatch")) return new Swatch(context, node);
-        if (decode(Native.tag(node)).equals("circle")) return new Circle(context);
+        switch (decode(Native.tag(node))) {
+            case "svg": return new Charts.Svg(context, prop(node, "overflow").equals("visible"));
+            case "circle": return new Charts.Circle(context);
+            case "polyline": return new Charts.Polyline(context);
+            case "list":
+                if (prop(node, "virtualized").equals("true"))
+                    return new Charts.Rows(context, Math.round(px(prop(node, "estimated-item-height"))));
+                break;
+        }
         return null;
     }
 
     void apply(int node, View view) {
-        if (tokens.isEmpty() && styles.get(node) == null) return;
         int parent = Native.parent(node);
         String name = decode(Native.color(node));
         if (name.isEmpty() && parent >= 0) name = foreground[parent];
@@ -149,10 +174,39 @@ final class Forma {
         if (view instanceof Swatch) {
             ((Swatch) view).update(color(node, "swatch.fill"), px(resolve(node, "swatch.inset")),
                     color(node, "Swatch.ring"), px(resolve(node, "Swatch.ringWidth")));
-        } else if (view instanceof Circle) {
-            ((Circle) view).update(this, node, prop(parent, "viewBox"));
+        } else if (view instanceof Charts.Shape) {
+            ((Charts.Shape) view).update(charts, this, node, prop(parent, "viewBox"));
         } else if (styles.get(node) != null) {
+            layout(node, view);
             background(node, view);
+        }
+    }
+
+    private void layout(int node, View view) {
+        String left = prop(node, "padding-left"), right = prop(node, "padding-right");
+        String bottom = prop(node, "padding-bottom");
+        if (!left.isEmpty() || !right.isEmpty() || !bottom.isEmpty()) {
+            view.setPadding(left.isEmpty() ? view.getPaddingLeft() : Math.round(px(left)), view.getPaddingTop(),
+                    right.isEmpty() ? view.getPaddingRight() : Math.round(px(right)),
+                    bottom.isEmpty() ? view.getPaddingBottom() : Math.round(px(bottom)));
+        }
+        if (view instanceof Material.RichButton && !prop(node, "background-color").isEmpty()) {
+            view.setMinimumHeight(0);
+            if (view.getBackground() instanceof RippleDrawable) view.setForeground(view.getBackground());
+        }
+        if (view instanceof LinearLayout) {
+            LinearLayout box = (LinearLayout) view;
+            String align = prop(node, "align-items"), justify = prop(node, "justify-content");
+            if (align.equals("center")) box.setVerticalGravity(Gravity.CENTER_VERTICAL);
+            if (align.equals("flex-end")) box.setHorizontalGravity(Gravity.END);
+            if (justify.equals("center")) box.setHorizontalGravity(Gravity.CENTER_HORIZONTAL);
+        }
+        if (view instanceof TextView) {
+            TextView text = (TextView) view;
+            int weight = (int) number(prop(node, "font-weight"));
+            if (weight >= 1 && weight <= 1000)
+                text.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
+            if (prop(node, "white-space").equals("nowrap")) text.setSingleLine();
         }
     }
 
@@ -162,7 +216,14 @@ final class Forma {
         if (fill.isEmpty() && image.isEmpty() && line.isEmpty()) return;
         Surface surface = view.getBackground() instanceof Surface ? (Surface) view.getBackground() : new Surface();
         surface.setCornerRadius(px(prop(node, "border-radius")));
-        if (!line.isEmpty()) surface.setStroke(Math.round(px(prop(node, "border-width"))), color(node, line));
+        if (!line.isEmpty()) {
+            float bottom = px(prop(node, "border-bottom-width"));
+            if (bottom > 0) {
+                if (surface.divider == null) surface.divider = new Paint();
+                surface.divider.setColor(color(node, line));
+                surface.divider.setStrokeWidth(bottom);
+            } else surface.setStroke(Math.round(px(prop(node, "border-width"))), color(node, line));
+        }
         if (image.startsWith("linear-gradient(") && image.endsWith(")")) {
             String[] parts = image.substring(16, image.length() - 1).split(",");
             if (parts.length == 3 && parts[0].trim().equals("90deg")) {
@@ -195,7 +256,7 @@ final class Forma {
     }
 
     static final class Surface extends GradientDrawable {
-        Paint shadow;
+        Paint shadow, divider;
         private ValueAnimator transition;
         private int target;
 
@@ -219,53 +280,13 @@ final class Forma {
                 canvas.drawRoundRect(r.left, r.top, r.right, r.bottom, getCornerRadius(), getCornerRadius(), shadow);
             }
             super.draw(canvas);
+            if (divider != null) {
+                Rect box = getBounds();
+                canvas.drawRect(box.left, box.bottom - divider.getStrokeWidth(), box.right, box.bottom, divider);
+            }
         }
     }
 
-    static final class Circle extends View {
-        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float x, y, radius, left, top, width, height, strokeWidth;
-        int fill, stroke;
-
-        Circle(Context context) { super(context); }
-
-        void update(Forma forma, int node, String box) {
-            String[] bounds = box.trim().split("[,\\s]+");
-            if (bounds.length == 4) {
-                left = number(bounds[0]);
-                top = number(bounds[1]);
-                width = number(bounds[2]);
-                height = number(bounds[3]);
-            }
-            x = number(forma.prop(node, "cx"));
-            y = number(forma.prop(node, "cy"));
-            radius = number(forma.prop(node, "r"));
-            fill = forma.color(node, forma.prop(node, "fill"));
-            stroke = forma.color(node, forma.prop(node, "stroke"));
-            String line = forma.prop(node, "stroke-width");
-            strokeWidth = line.isEmpty() ? 1 : number(line);
-            invalidate();
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            if (width <= 0 || height <= 0 || radius <= 0) return;
-            float scale = Math.min(getWidth() / width, getHeight() / height);
-            int save = canvas.save();
-            canvas.translate((getWidth() - scale * width) / 2, (getHeight() - scale * height) / 2);
-            canvas.scale(scale, scale);
-            canvas.translate(-left, -top);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(fill);
-            canvas.drawCircle(x, y, radius, paint);
-            if (strokeWidth > 0 && stroke != Color.TRANSPARENT) {
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setColor(stroke);
-                paint.setStrokeWidth(strokeWidth);
-                canvas.drawCircle(x, y, radius, paint);
-            }
-            canvas.restoreToCount(save);
-        }
-    }
 
     // Android's hatch in apps/forma-host/modules/android/Hatches.kt draws
     // and logs its resolved inputs. The Apple module alone sends messages.

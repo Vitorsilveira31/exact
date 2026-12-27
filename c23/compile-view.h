@@ -18,6 +18,11 @@ typedef struct {
 } Node;
 static Node nodes[MAX_NODES];
 static bool presentation;
+// Noninteractive record rows share generated instructions. Give each row
+// independent node storage, scratch buffers and styles.
+typedef struct { int first, size, rows, buffers; } Repeat;
+static Repeat repeats[MAX_NODES];
+static bool in_repeat;
 static int count;
 static int length(void) {
     bool quoted = take("\"");
@@ -43,9 +48,15 @@ static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "color-scheme", "-exact-mode", "background-color", "background-image", "border-style",
         "border-color", "box-shadow", "filter", "transition", "viewBox", "fill", "stroke", "hatch", "flex-wrap",
-        "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock", NULL
+        "command", "commandfor", "navigationPresentation", "orientationlock", "wakelock",
+        "font-family", "font-weight", "flex-shrink", "justify-content", "align-items", "white-space",
+        "border-bottom-style", "overflow", "overflow-x", "overflow-y", "virtualized", "estimated-item-height",
+        "points", "stroke-width", "stroke-linejoin", "stroke-linecap", "pathLength", "stroke-dasharray",
+        "animation", "opacity", NULL
     };
-    bool length_value = eq(key, "border-radius") || eq(key, "border-width");
+    bool length_value = eq(key, "border-radius") || eq(key, "border-width") ||
+                        eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
+                        eq(key,"border-bottom-width");
     bool svg_number = eq(key, "cx") || eq(key, "cy") || eq(key, "r");
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
@@ -58,8 +69,19 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    n->styles[j].value = length_value ? format("\"%dpx\"", length())
-                          : svg_number ? format("\"%d\"", integer()) : as(atom(), STRING);
+    if (length_value) n->styles[j].value = format("\"%dpx\"",length());
+    else if (eq(key,"align-items") && take("\"flex-start\"")) {
+        n->start=1;
+        n->styles[j].value="\"flex-start\"";
+    } else {
+        Expr x=atom();
+        if (x.type==STRING) n->styles[j].value=x.code;
+        else if (x.type==NUMBER) {
+            if (digit(*x.code)) n->styles[j].value=format("\"%s\"",x.code);
+            else n->styles[j].value=format("decimal(%s,%s)",buffer(),x.code);
+        } else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
+        else fail("expected a scalar style value");
+    }
     return true;
 }
 static void attrs(Node *n) {
@@ -148,9 +170,6 @@ static void attrs(Node *n) {
             if (!n->tag || !eq(n->tag, "list")) fail("appearance only supported on lists");
             n->list_rows = false;
             need("\"none\"");
-        } else if (eq(k, "align-items")) {
-            need("\"flex-start\"");
-            n->start = 1;
         } else if (eq(k, "width")) {
             if (take("\"100%\""))
                 n->full_width = 1;
@@ -465,7 +484,27 @@ static void view(int parent, int level, char *visible) {
                 int child = block(level);
                 Position first = position();
                 int before = bound;
-                int rows = listen_used && eq(s->name,"Line") ? EX_ECHO_ROWS : EX_ROWS;
+                int rows = s->rows ? s->rows : EX_ROWS;
+                if (rows>EX_ECHO_ROWS) {
+                    if (in_repeat) fail("nested large record lists are unsupported");
+                    int start=count, initial_buffers=buffers, initial_lists=lists;
+                    in_repeat=true;
+                    bind(item,(Expr){element,format("json_item(%s,row)",list)},false);
+                    if (index) bind(index,(Expr){NUMBER,"row"},false);
+                    view(parent,child,format("(%s&&row<json_count(%s))",visible,list));
+                    bound=before;
+                    in_repeat=false;
+                    if (lists!=initial_lists) fail("unsupported list allocation in row");
+                    for (int m=start;m<count;++m)
+                        if (nodes[m].call) fail("large record list requires read-only rows");
+                    int size=count-start;
+                    if (!size || size>(MAX_NODES-start)/rows) fail("too many row nodes");
+                    repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
+                    count=start+size*rows;
+                    buffers+=(rows-1)*(buffers-initial_buffers);
+                    if (buffers>2048) fail("too many string operations");
+                    continue;
+                }
                 for (int j = 0; j < rows; ++j) {
                     restore(first);
                     bind(item, (Expr){element, format("json_item(%s,%d)", list, j)}, false);
@@ -563,7 +602,7 @@ static void view(int parent, int level, char *visible) {
         if (parent >= 0 && nodes[parent].tag && eq(nodes[parent].tag, "select") && !eq(tag, "option"))
             fail("expected an option");
         if (eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"progress") ||
-            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag, "exact-swatch") ||
+            eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "svg") || eq(tag, "circle") || eq(tag,"polyline") || eq(tag, "exact-swatch") ||
             eq(tag, "view") || (router && eq(tag, "main"))) {
             n->kind = EX_COLUMN;
             n->tag = tag;
@@ -635,8 +674,16 @@ static void view(int parent, int level, char *visible) {
                 if (indent <= level) continue;
                 if (indent != child) fail("expected a title beside the image");
             }
+            Position title=position();
             need("text");
             n->text = as(expression(0), STRING);
+            if (!end() && strncmp(p,"testId",6)) {
+                n->text=NULL;
+                n->rich=true;
+                restore(title);
+                view(index,child,"1");
+                continue;
+            }
             if (take("testId")) {
                 need("=");
                 n->label_id = string();

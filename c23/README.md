@@ -1,7 +1,7 @@
 # Exact in C23 · experiment
 
 The experimental compiler reads the original Contract source and generates
-C for the selected screen and its actions. **10 of 60 application entry
+C for the selected screen and its actions. **11 of 60 application entry
 points** currently build an initial tree. See the [app inventory](COVERAGE.md)
 for the first failure in each remaining app. All examples use their original
 source files.
@@ -9,6 +9,11 @@ source files.
 * [Hello](../apps/hello/app.contract) displays “Hello world”.
 * [Select Walk](../apps/select-walk-fixture/app.contract) exercises nested
   components, padding, props and forwarded slots.
+* [Sparkline](../apps/sparkline/app.contract) renders the 40 deterministic
+  series computed by the [C data port](coins.h). Freeze pauses the ring
+  and finishes the line. Tick advances every third series. The compiler
+  shares one rendering loop across these read-only rows. The C model
+  retains all 40 rows even when only part of the list is visible.
 * [Module Fixture](../apps/module-fixture/app.contract) calls a C port of
   the original location source. Only the Locate action requests a position.
   Linux uses the package substitute. Automated tests use synthetic inputs.
@@ -114,7 +119,7 @@ a fallback.
 * One model per process. All assignments read the pre-event state and
   commit together. Invalid arithmetic and capacity overflow cancel the
   event. Strings hold at most 1,023 UTF-8 bytes. Lists hold up to 16 items
-  of 255 bytes each. The tree has at most 512 nodes, including hidden rows.
+  of 255 bytes each. The tree has at most 1,024 nodes, including hidden rows.
   State precedes derives, then actions and the view.
 * The generated header in `c23/build/app.h` contains only the selected
   program. It is private to this build. The C path does not consume Rust
@@ -139,7 +144,8 @@ the original Weather Now app against deterministic JSON responses and checks
 theme changes in both Forma examples. The orientation checks follow the
 interactions from the original app's drive script. The provider tests
 exercise permission changes, stale positions, echo, delayed replies,
-disconnects and the message history limit without opening a socket.
+disconnects and the message history limit without opening a socket. The chart test checks the 48
+points in each row and which series move on Tick.
 The browser suite builds each original source and saves screenshots for
 390 px light and 1024 px dark viewports under `build/screens/`. Pass
 sample names to limit the run, e.g. `bun web/test.mjs hello windows-desk`.
@@ -161,8 +167,14 @@ bun web/test.mjs hello windows-desk
 The first run stages a copy of each Contract beside a minimal manifest
 and calls the original `host/web-js/build.mjs --render none --production`.
 Set `EXACT_REFERENCE_ROOT` to use a separate checkout for that step.
-The second run only reads the existing references. Omit sample names in
-both commands to compare all cases. Each test runs the same interactions
+The second run reads the existing references. Specify the desired sample
+names. Two cases need special handling. Module Fixture has no standalone
+Rust data binding on Web, so only its C interaction test runs. For Sparkline,
+provide a prebuilt reference under `$EXACT_REFERENCE/sparkline` with the
+original coin data for versions 0 and 1. The comparison here used values
+from the original `coin` function via a temporary data provider.
+Forma Host uses the original development build because its Apple swatch
+has no Web implementation. Each test runs the same interactions
 and compares PNG bytes from Chromium. This comparison isolates the
 Contract view. App manifests, data providers and OS integrations need
 separate tests.

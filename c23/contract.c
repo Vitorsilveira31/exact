@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 512, MAX_DEPTH = 64, MAX_ARGS = 8 };
+enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 1024, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path;
 static int line, indent;
 static char *p;
@@ -269,6 +269,7 @@ static int function_count;
 
 #include "compile-sources.h"
 #include "compile-forma.h"
+#include "compile-animation.h"
 static void function(void) {
     if (function_count == 256) fail("too many functions");
     Function *f = &functions[function_count];
@@ -752,7 +753,8 @@ static void parse(void) {
     while (!indent && take("use")) module_import();
     if (take("routes")) parse_routes();
     while (indent == 0) {
-        if (take("shape")) shape_decl();
+        if (take("keyframes")) keyframes_decl();
+        else if (take("shape")) shape_decl();
         else if (take("source")) source_decl();
         else if (take("fn")) function();
         else break;
@@ -828,6 +830,7 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 static void generate(void) {
     if (presentation) puts("#define EX_PRESENTATION 1");
+    emit_frames();
     emit_design();
     emit_routes();
     emit_sources();
@@ -868,13 +871,25 @@ static void generate(void) {
     for (int i = 0; i < resource_count; ++i) puts(resources[i].prepare);
     for (int i = 0; i < derives; ++i)
         puts(derive[i]);
+    Repeat loop={0};
     for (int i = 0; i < count; ++i) {
+        if (repeats[i].rows) {
+            loop=repeats[i];
+            puts("{ Node *tree=nodes;");
+            if (loop.buffers) puts("char (*strings)[CAP]=buf;");
+            printf("for(int row=0;row<%d;++row) { Node *nodes=tree+row*%d;\n",loop.rows,loop.size);
+            if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
+        }
         Node n = nodes[i];
         printf(
             "nodes[%d]=(Node){.parent=%d,.kind=%d,.padding=%d,.gap=%d,.flex=%d,.heading=%d,.id=%s};\n",
             i, n.parent, n.kind, n.padding, n.gap, n.flex, n.heading, text_or_empty(n.id));
+        if (loop.rows && n.parent>=loop.first)
+            printf("nodes[%d].parent+=row*%d;\n",i,loop.size);
         if (n.style_count) {
-            printf("static Style styles%d[%d];\n", i, n.style_count);
+            if (loop.rows)
+                printf("static Style table%d[%d][%d];Style *styles%d=table%d[row];\n",i,loop.rows,n.style_count,i,i);
+            else printf("static Style styles%d[%d];\n", i, n.style_count);
             printf("nodes[%d].styles=styles%d;nodes[%d].style_count=%d;\n", i, i, i, n.style_count);
             for (int j = 0; j < n.style_count; ++j)
                 printf("styles%d[%d]=(Style){\"%s\",%s};\n", i, j, n.styles[j].key, n.styles[j].value);
@@ -912,7 +927,8 @@ static void generate(void) {
         if (n.width) printf("nodes[%d].width=%d;\n", i, n.width);
         if (n.button_style) printf("nodes[%d].button_style=%s;\n", i, n.button_style);
         if (n.label_id) printf("nodes[%d].label_id=%s;\n", i, n.label_id);
-        printf("if (%s && %s) {\n", n.parent < 0 ? "1" : format("nodes[%d].visible", n.parent),
+        printf("if (%s && %s) {\n", n.parent < 0 ? "1" :
+               format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
                n.visible);
         printf("nodes[%d].visible=1;\n", i);
         if (n.text) printf("nodes[%d].text=%s;\n", i, n.text);
@@ -922,6 +938,11 @@ static void generate(void) {
         if (n.pressed) printf("nodes[%d].pressed=1+!!(%s);\n", i, n.pressed);
         if (n.checked) printf("nodes[%d].checked=%s;\n", i, n.checked);
         puts("}");
+        if (loop.rows && i==loop.first+loop.size-1) {
+            puts("}}");
+            i+=(loop.rows-1)*loop.size;
+            loop=(Repeat){0};
+        }
     }
     if (presentation) puts("project_layers(nodes,sizeof nodes/sizeof nodes[0],&model.dialog);");
     if (resource_count)

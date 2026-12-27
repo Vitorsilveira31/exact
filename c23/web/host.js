@@ -55,7 +55,7 @@ function mount(ex) {
     const tag = read(ex.ex_tag(i));
     const base = inline ? 'span' : ex.ex_heading(i) ? 'h' + ex.ex_heading(i)
       : ['div', 'div', 'div', 'button', 'input', 'input'][kind];
-    const svg = EXACT_SVG && (tag === 'svg' || tag === 'circle');
+    const svg = EXACT_SVG && ['svg', 'circle', 'polyline'].includes(tag);
     const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag)
       : document.createElement(!tag || ['list', 'search', 'progress', 'scroll', 'view'].includes(tag) ? base : tag);
     const role = read(ex.ex_role(i));
@@ -132,8 +132,12 @@ function mount(ex) {
       else if (!rich) el.dataset.native = '';
       if (rich) {
         el.type = 'button';
-        el.style.display = 'flex';
-        el.style.textAlign = 'start';
+        if (ex.ex_kind(i + 1) === text) {
+          el.style.textAlign = 'center';
+        } else {
+          el.style.display = 'flex';
+          el.style.textAlign = 'start';
+        }
         el.style.appearance = 'none';
         el.dataset.exactOn = 'press';
         content = null;
@@ -291,11 +295,41 @@ function mount(ex) {
     if (ex.ex_take_focus()) window.focus();
   }
   refresh();
+  if (EXACT_WINDOWED) windowLists();
   if (EXACT_ICONS) icons();
   if (EXACT_TABS) wide.addEventListener('change', () => {
     refresh();
     if (EXACT_ICONS) icons();
   });
+}
+
+// Keep the fixed-height slots in flow for a stable scroll range. Only the
+// rows within one extra viewport participate in layout and animation.
+function windowLists() {
+  for (const list of app.querySelectorAll('[data-virtualized="true"]')) {
+    list.style.overflowAnchor = 'none';
+    const rows = [...list.children];
+    const cells = new Map();
+    const observer = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const cell = cells.get(target);
+        if (!isIntersecting) cell.remove();
+        else if (!cell.parentElement) target.append(cell);
+      }
+    }, { root: list, rootMargin: '100% 0px' });
+    rows.forEach((row, i) => {
+      delete row.dataset.exactListItem;
+      row.dataset.listitemkey = String(i);
+      row.setAttribute('aria-posinset', i + 1);
+      row.setAttribute('aria-setsize', rows.length);
+      Object.assign(row.style, {
+        display: 'flex', flexDirection: 'column', flexShrink: '0', minWidth: '0', width: '100%',
+        boxSizing: 'border-box', height: Number(list.dataset.estimateditemheight) + 'px',
+      });
+      cells.set(row, row.firstElementChild);
+      observer.observe(row);
+    });
+  }
 }
 
 // Resolve both schemes in C at each mode boundary. The browser chooses the
@@ -341,8 +375,12 @@ function design(ex, read) {
       else if (EXACT_SCREENS && ['navigationPresentation', 'command', 'commandfor'].includes(key))
         el.setAttribute(key, value);
       else if (key === 'hatch') el.dataset.hatch = value;
-      else if (['viewBox', 'cx', 'cy', 'r'].includes(key)) el.setAttribute(key, value);
+      else if (EXACT_WINDOWED && key === 'virtualized') el.dataset.virtualized = value;
+      else if (EXACT_WINDOWED && key === 'estimated-item-height') el.dataset.estimateditemheight = value;
+      else if (['viewBox', 'cx', 'cy', 'r', 'points', 'pathLength'].includes(key)) el.setAttribute(key, value);
       else {
+        if (key === 'opacity') el.dataset.exactOpacity = '';
+        if (key === 'background-color' && el.localName === 'button') el.dataset.exactSaid = key;
         if (key === 'color-scheme') boundary = true;
         if (!parent && key === 'background-color') root.setProperty('--exact-root-background', css(value));
         el.style.setProperty(key, css(value));

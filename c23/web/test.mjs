@@ -20,6 +20,7 @@ const samples = [
   ['orientation-fixture', 'apps/orientation-fixture/app.contract'],
   ['module-fixture', 'apps/module-fixture/app.contract'],
   ['listen-fixture', 'apps/listen-fixture/app.contract'],
+  ['sparkline', 'apps/sparkline/app.contract'],
   ['material', 'apps/material-specimens/app.contract'],
   ['disabled', 'apps/material-specimens/specimens/text-field-disabled.contract'],
   ['filled', 'apps/material-specimens/specimens/filled-button.contract'],
@@ -127,7 +128,12 @@ async function exercise(dir, sample, width, scheme, variant) {
   const frames = [];
   async function capture() {
     await page.mouse.move(width - 1, 710);
-    const frame = await page.screenshot({ animations: 'disabled', caret: 'hide' });
+    // Disabling animations restarts even the explicitly paused ring. Let
+    // the toolbar finish its hover transition without changing its phase.
+    const frozen = sample === 'sparkline';
+    if (frozen) await id('freeze').evaluate(el => Promise.all(
+      el.parentElement.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))));
+    const frame = await page.screenshot({ animations: frozen ? 'allow' : 'disabled', caret: 'hide' });
     const folder = 'build/screens/' + sample + '/' + width + '-' + scheme;
     mkdirSync(folder, { recursive: true });
     writeFileSync(folder + '/' + variant + '-' + frames.length + '.png', frame);
@@ -380,6 +386,38 @@ async function exercise(dir, sample, width, scheme, variant) {
       assert.equal(await id('answer').innerText(), 'Answer later (0)');
       await id('focus').click();
       assert.equal(await id('status').innerText(), 'unsupported');
+    } else if (sample === 'sparkline') {
+      const line = n => id('line-c' + n);
+      const points = n => line(n).getAttribute('points');
+      const ring = id('ring-c0');
+      await id('row-c0').waitFor();
+      assert.equal((await id('row-c0').boundingBox()).height, 64);
+      assert.equal((await id('chart-c0').boundingBox()).width, 96);
+      assert.equal(await line(0).getAttribute('pathLength'), '1');
+      assert.equal(await line(0).evaluate(el => getComputedStyle(el).animationName), 'draw');
+      const before = await points(0), other = await points(1);
+      assert.equal(before.split(' ').length, 48);
+      assert.equal(await id('chart-c0').evaluate(el => getComputedStyle(el).color), 'rgb(220, 38, 38)');
+      assert((await id('row-c0').innerText()).includes('Voltaris0'));
+      await id('freeze').click();
+      assert.equal(await id('freeze').innerText(), 'Run');
+      assert.equal(await line(0).evaluate(el => getComputedStyle(el).animationName), 'none');
+      const radius = await ring.evaluate(el => parseFloat(getComputedStyle(el).r));
+      assert(radius > 5 && radius < 6);
+      await capture();
+      await id('tick').click();
+      await page.waitForFunction(before => document.querySelector('[data-testid="line-c0"]')?.getAttribute('points') !== before, before);
+      assert.equal(await points(1), other);
+      assert.notEqual(await points(0), before);
+      assert.equal(await ring.evaluate(el => parseFloat(getComputedStyle(el).r)), radius);
+      await capture();
+      await id('rows').evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await id('row-c39').waitFor();
+      assert((await id('row-c39').textContent()).includes('Kalypt4'));
+      await id('freeze').click();
+      assert.equal(await id('ring-c39').evaluate(el => getComputedStyle(el).animationPlayState), 'running');
+      await id('freeze').click();
+      await id('row-c39').waitFor();
     } else if (sample === 'material') {
       assert.equal(await page.locator('#exact-root').innerText(), "Launch with x_plan naming a specimen's plan.");
     } else if (sample === 'navigation-bar') {
@@ -479,7 +517,9 @@ try {
     try {
       // Module Fixture's original data binding only ships on native hosts.
       const comparable = sample !== 'module-fixture';
-      if (comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
+      // Sparkline's Rust data lives outside the plan. Its comparison needs
+      // a prebuilt reference with the original coin data for versions 0 and 1.
+      if (sample !== 'sparkline' && comparable && process.env.EXACT_BUILD_REFERENCE === '1') {
         if (!reference) throw new Error('Set EXACT_REFERENCE to a dedicated test directory');
         // Keep the production Rust compiler strictly on the reference side.
         // Minimal manifests isolate the screen from unrelated app data and shells.

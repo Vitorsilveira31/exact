@@ -12,7 +12,7 @@ EX_API(ex_response_buffer) char *ex_response_buffer(void);
 // The generated app.h is included by exact.c. One document per process.
 // Node indices are stable and in preorder. All strings are UTF-8 and
 // valid until the next event. No query returns a null string.
-enum { EX_ROWS = 16, EX_ECHO_ROWS = 20 };
+enum { EX_ROWS = 16, EX_ECHO_ROWS = 20, EX_COINS = 40 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
 EX_API(ex_init) void ex_init(void);
 EX_API(ex_ready) int ex_ready(void);
@@ -48,6 +48,12 @@ void ex_listen_status(const char *status);
 const char *ex_listen_line(int id, const char *line);
 void ex_listen_end(int id, const char *reason);
 int ex_take_answer(void);
+// Each frame entry describes one property at one keyframe stop.
+EX_API(ex_frame_count) int ex_frame_count(void);
+EX_API(ex_frame_percent) int ex_frame_percent(int j);
+EX_API(ex_frame_name) const char *ex_frame_name(int j);
+EX_API(ex_frame_key) const char *ex_frame_key(int j);
+EX_API(ex_frame_value) const char *ex_frame_value(int j);
 EX_API(ex_count) int ex_count(void);
 EX_API(ex_parent) int ex_parent(int i); // -1 at the root
 EX_API(ex_kind) int ex_kind(int i);

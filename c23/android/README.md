@@ -71,6 +71,12 @@ The app shows the coordinates or the module error on screen.
 The buttons can change state and focus the page. Android does not host
 the desktop Unix socket listener.
 
+`APP=../apps/sparkline/app.contract` loads the 40 original market rows.
+The ListView keeps a view tree per row, attaching the visible rows to
+the window. The charts draw their paths and circles on Android canvases.
+Freeze shows completed paths and holds the rings at the Contract's paused
+phase. Tick updates every third series in place. Run resumes the animation.
+
 The original `APP=../apps/windows-desk/app.contract` is easiest to operate on
 a tablet or in landscape. The sample actions, multiline editor, document
 title, dirty state, pin state and New action run in C. The font selector
@@ -115,5 +121,6 @@ Back progress.
 
 [Run the widget tests](tests/README.md) for actions, UTF-8 input, computed
 IDs, offline Weather Now responses, theme changes, orientation locks,
-simulated location permissions, listener controls and the Material specimens.
+simulated location permissions, listener controls, SVG charts and the
+Material specimens.
 These checks do not establish pixel parity.
