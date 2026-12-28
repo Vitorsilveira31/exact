@@ -505,6 +505,7 @@ test-linux-account: test-account-model
 
 test-linux-account-accessibility: test-linux-account
 	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
+	$(if $(RUST_IDP),G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check "$(RUST_IDP)")
 
 test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin
 	@set -e; for name in $(APPS); do \

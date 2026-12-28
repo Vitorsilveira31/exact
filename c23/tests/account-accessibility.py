@@ -16,18 +16,24 @@ def load(path):
 fixture = load(Path(__file__).with_name('account-gtk.py'))
 
 
-def exercise(exe, _data, server):
+def trial_module():
     for name in ('NO_AT_BRIDGE', 'GTK_A11Y'):
         os.environ.pop(name, None)
     trials = fixture.root / 'host/linux/trials/gtk'
     sys.path.insert(0, str(trials))
-    trial = load(trials / 'account_test.py')
+    return load(trials / 'account_test.py')
+
+
+def exercise(exe, _data, server):
+    trial = trial_module()
     from gi.repository import GLib
-    with server.lock:
-        server.pending = fixture.login('alice') + fixture.login('bob') + fixture.login('alice')
+    if server:
+        with server.lock:
+            server.pending = fixture.login('alice') + fixture.login('bob') + fixture.login('alice')
     # The C test entry point handles authorization on loopback without installing
     # a browser, URI handler or application. Keep the upstream interactions intact.
-    with subprocess.Popen([exe, 'accessibility'], stdout=subprocess.DEVNULL,
+    mode = 'accessibility' if server else 'upstream-issuer'
+    with subprocess.Popen([exe, mode], stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL) as app:
         try:
             _, click, send = trial.interaction(app)
@@ -62,5 +68,13 @@ def exercise(exe, _data, server):
 
 
 if __name__ == '__main__':
-    fixture.harness(Path(sys.argv[1]).resolve(), exercise)
+    exe = Path(sys.argv[1]).resolve()
+    if len(sys.argv) == 3:
+        data = fixture.require_session()
+        os.environ.update(GDK_BACKEND='x11', GIO_USE_VFS='local')
+        with trial_module().provider(Path(sys.argv[2]).resolve(), os.environ):
+            exercise(exe, data, None)
+        print('Verified the original Exact test issuer with the C23 client')
+    else:
+        fixture.harness(exe, exercise)
     print('GTK Notes passed the upstream account interaction and keyring lock tests via AT-SPI')

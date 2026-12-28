@@ -30,12 +30,20 @@ static void deliver(const char *uri) {
     g_object_unref(p);
 }
 
+static bool upstream;
+static unsigned visits;
+
 bool test_account_launch(GApplication *app,const char *uri) {
     g_assert_false(g_application_get_is_remote(app));
     g_assert_true(g_str_has_prefix(uri,EX_ACCOUNT_ISSUER "/oauth/authorize?"));
     CURL *request=curl_easy_init();
     g_assert_nonnull(request);
-    curl_easy_setopt(request,CURLOPT_URL,uri);
+    // Match the choices made by browser() in the upstream Linux trial.
+    const char *choices[]={"alice","bob","alice"};
+    if (upstream) g_assert_cmpuint(visits,<,G_N_ELEMENTS(choices));
+    char *selected=upstream?g_strconcat(uri,"&account=",choices[visits++],NULL):NULL;
+    curl_easy_setopt(request,CURLOPT_URL,selected?selected:uri);
+    g_free(selected);
     curl_easy_setopt(request,CURLOPT_PROXY,"");
     curl_easy_setopt(request,CURLOPT_TIMEOUT,5L);
     g_assert_cmpint(curl_easy_perform(request),==,CURLE_OK);
@@ -133,8 +141,10 @@ static void logout(GtkWidget *window) {
 }
 
 int test_window(GtkWidget *window,const char *phase) {
-    if (!strcmp(phase,"accessibility")) {
+    upstream=!strcmp(phase,"upstream-issuer");
+    if (upstream || !strcmp(phase,"accessibility")) {
         gtk_main();
+        if (upstream) g_assert_cmpuint(visits,==,3);
         return 0;
     }
     if (!strcmp(phase,"add")) {

@@ -537,6 +537,8 @@ make -C c23 test-linux-account-accessibility
 
 The last command includes the preceding two. Set `RUST_EXACT` to the
 absolute path of a Rust Exact 3 CLI to compare the manifest checks.
+Set `RUST_IDP` to the absolute path of the upstream `exact-auth-idp`
+test server to repeat the accessibility flow with that issuer.
 The isolated GTK driver replaces the installed-path check and browser
 launch, then forwards the callback over the real session bus. See
 [coverage](../COVERAGE.md#account-notes-on-linux) for the tested flows.

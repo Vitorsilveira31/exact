@@ -221,7 +221,9 @@ verification, saving and reopening a note, offline startup, refreshing
 after a 401 and switching between two accounts. The [AT-SPI test](tests/account-accessibility.py)
 runs the original Linux trial's `drive` and `lock_account` functions,
 including Back, Alt+Left and removal of private data from the accessibility
-tree. These checks use a private GNOME keyring. They substitute a test
+tree. The same trial passed again with the original
+[Exact test issuer](../auth/test-idp/src/bin/exact-auth-idp.rs)
+as a separate process. These checks use a private GNOME keyring. They substitute a test
 browser and installation check. They measure behavior, without a paired
 Rust image comparison.
 
