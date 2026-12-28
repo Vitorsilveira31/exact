@@ -17,6 +17,7 @@ typedef struct {
     bool in_address[MAX_ARGS], in_header[MAX_ARGS], templated;
     Type types[MAX_ARGS], result;
     bool post, json, patch, compound, payload, local, serving, accept_json, live, has_timeout;
+    bool explicit_json;
     unsigned timeout;
     char *graphql;
     char *headers[8], *values[8], *normalized[8];
@@ -31,7 +32,7 @@ typedef struct {
     unsigned refresh;
     bool family, conditional;
 } ResourceDecl;
-static bool http_members, http_payload;
+static bool http_members, http_payload, linux_local_resource;
 static int post_reads, template_headers;
 static char *remote_name, *remote_section, *remote_active;
 static bool fieldbook, files_app;
@@ -453,6 +454,7 @@ static void source_at(int parent,const char *api,const char *origin) {
                 // The Linux account host supplies this header at dispatch only.
             } else if (linux_json_header(&content_type)) {
                 // The body directive can follow its header.
+                s->explicit_json=true;
             } else if (!accept && take("\"Accept\"")) {
                 need("\"application/json\"");
                 s->accept_json=true;
@@ -868,7 +870,7 @@ static void emit_sources(void) {
         }
         puts("};");
     }
-    if (emit_samples()) remote = false;
+    if (!linux_local_resource && emit_samples()) remote = false;
     puts(remote?"#define EX_HTTP_SOURCES 1":"#define EX_LOCAL_ONLY 1");
     printf("#define EX_SOURCES %d\nstatic Resource resources[EX_SOURCES];\nstatic int sequence;\n", resource_count);
     emit_pagination();

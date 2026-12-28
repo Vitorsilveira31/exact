@@ -19,81 +19,15 @@ static struct {
 #ifdef EX_ACCOUNT
 #include "gtk-account-store.h"
 #else
-static bool origin_sync(int fd) {
-    int result;
-    do result = fsync(fd); while (result < 0 && errno == EINTR);
-    return result == 0;
-}
-
-// Walk a component at a time using directory descriptors. NOFOLLOW on
-// the final file alone would allow symlinks higher up in the path.
-static int origin_descend(int parent, const char *name, bool private) {
-    if (!*name || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) return -1;
-    int flags = O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC;
-    int fd = openat(parent, name, flags);
-    if (fd < 0 && errno == ENOENT) {
-        if (mkdirat(parent, name, 0700) && errno != EEXIST) return -1;
-        if (!origin_sync(parent)) return -1;
-        fd = openat(parent, name, flags);
-    }
-    if (fd >= 0 && private) {
-        struct stat st;
-        if (fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 07777) != 0700) {
-            close(fd);
-            return -1;
-        }
-    }
-    return fd;
-}
+#include "gtk-private-record.h"
 
 static int origin_directory(void) {
-    const char *base = g_get_user_data_dir();
-    if (!base || !g_path_is_absolute(base)) return -1;
-    int dir = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    char **parts = g_strsplit(base, "/", -1);
-    for (char **p = parts; dir >= 0 && *p; ++p) {
-        if (!**p) continue;
-        int child = origin_descend(dir, *p, false);
-        close(dir);
-        dir = child;
-    }
-    g_strfreev(parts);
     const char *path[] = {"exact-c23", "apps", EX_ORIGIN_APP, "Origin", EX_ORIGIN_NAME};
-    for (guint i = 0; dir >= 0 && i < G_N_ELEMENTS(path); ++i) {
-        int child = origin_descend(dir, path[i], true);
-        close(dir);
-        dir = child;
-    }
-    return dir;
+    return private_directory(path, G_N_ELEMENTS(path));
 }
 
-// Zero bytes represent a missing selector only. An existing empty file
-// is a failed read, as are a partial read and a file that grew in flight.
 static GBytes *origin_read(int dir) {
-    int fd = openat(dir, "selector", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return errno == ENOENT ? g_bytes_new(NULL, 0) : NULL;
-    struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid() ||
-        (st.st_mode & 07777) != 0600 || st.st_size <= 0 || st.st_size >= EX_ORIGIN_BYTES) {
-        close(fd);
-        return NULL;
-    }
-    char *bytes = g_malloc(st.st_size + 1);
-    ssize_t used = 0;
-    while (used <= st.st_size) {
-        ssize_t n = read(fd, bytes + used, st.st_size + 1 - used);
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0) used = -1;
-        if (n <= 0) break;
-        used += n;
-    }
-    close(fd);
-    if (used != st.st_size || memchr(bytes, 0, used)) {
-        g_free(bytes);
-        return NULL;
-    }
-    bytes[used] = 0;
-    return g_bytes_new_take(bytes, used);
+    return private_read(dir, EX_ORIGIN_BYTES);
 }
 
 #endif
@@ -127,41 +61,8 @@ static bool origin_store_snapshot(const char *id, const char *json) {
 }
 #else
 static bool origin_store_snapshot(const char *id, const char *json) {
-    int dir = origin_store.directory;
-    size_t size = json ? strnlen(json, EX_ORIGIN_BYTES) : 0;
-    if (!size || size >= EX_ORIGIN_BYTES) return false;
-    char tmp[48];
-    g_snprintf(tmp, sizeof tmp, ".selector-%s", id);
-    int fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return false;
-    size_t used = 0;
-    while (used < size) {
-        ssize_t n = write(fd, json + used, size - used);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        used += n;
-    }
-    bool ok = used == size && !fchmod(fd, 0600) && origin_sync(fd);
-    if (close(fd)) ok = false;
-    // Reject outside edits even when the writer ignores our advisory lock.
-    GBytes *old = ok ? origin_read(dir) : NULL;
-    ok = old && g_bytes_equal(old, origin_store.snapshot);
-    g_clear_pointer(&old, g_bytes_unref);
-    if (!ok || renameat(dir, tmp, dir, "selector")) {
-        unlinkat(dir, tmp, 0);
-        return false;
-    }
-    if (!origin_sync(dir)) {
-        // The new name may already be visible. Never publish a second
-        // write from a model that still believes the old snapshot won.
-        origin_store.uncertain = true;
-        g_printerr("Collection %s was replaced but its durability is uncertain. "
-                   "Reopen the app before saving again.\n", EX_ORIGIN_NAME);
-        return false;
-    }
-    g_bytes_unref(origin_store.snapshot);
-    origin_store.snapshot = g_bytes_new(json, size);
-    return true;
+    return private_replace(origin_store.directory, EX_ORIGIN_NAME, id, json, EX_ORIGIN_BYTES,
+                           &origin_store.snapshot, &origin_store.uncertain);
 }
 #endif
 

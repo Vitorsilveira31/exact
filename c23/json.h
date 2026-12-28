@@ -20,7 +20,14 @@ enum { JSON_BYTES = 65536, JSON_VALUES = 1024, JSON_DEPTH = 32 };
 enum { J_NULL, J_STRING, J_NUMBER, J_BOOL, J_OBJECT, J_ARRAY };
 typedef struct Json Json;
 struct Json {
+#ifdef EX_JSON_READER
+    // Typed manifests and records distinguish u32 from 1.0 or 1e0.
+    unsigned char kind;
+    bool u32;
+    int count;
+#else
     int kind, count;
+#endif
     const char *key, *text;
     double number;
     Json *first, *next;
@@ -109,7 +116,8 @@ static bool json_digit(char c) { return c >= '0' && c <= '9'; }
 #ifndef EX_JSON_READER
 static bool parse_decimal(const char *s, double *out);
 #endif
-static bool json_number(JsonReader *d, double *result) {
+static bool json_number(JsonReader *d, Json *value) {
+    double *result = &value->number;
     char *p = d->p;
     bool negative = *p == '-';
     if (negative) ++p;
@@ -117,9 +125,7 @@ static bool json_number(JsonReader *d, double *result) {
     double n = 0;
     if (*p == '0') ++p;
     else while (json_digit(*p)) n = n * 10 + (*p++ - '0');
-#ifndef EX_JSON_READER
     char *integer_end=p;
-#endif
     if (*p == '.') {
         ++p;
         if (!json_digit(*p)) return false;
@@ -141,7 +147,9 @@ static bool json_number(JsonReader *d, double *result) {
         }
         while (exp--) n = down ? n / 10 : n * 10;
     }
-#ifndef EX_JSON_READER
+#ifdef EX_JSON_READER
+    value->u32 = !negative && p == integer_end && n <= 4294967295.0;
+#else
     // Repeated binary rounding of fractions or exponents can change the
     // final digit. Use the same conversion as parseNumber after validating
     // JSON's stricter grammar. Keep common integer fields on the fast path.
@@ -204,7 +212,7 @@ static Json *json_value(JsonReader *d, int depth) {
         }
     } else {
         v->kind = J_NUMBER;
-        if (!json_number(d, &v->number)) return NULL;
+        if (!json_number(d, v)) return NULL;
     }
     return v;
 }

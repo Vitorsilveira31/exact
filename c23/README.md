@@ -179,6 +179,10 @@ scope and paths to older values. Linux stores private files under the
 user data directory. Android uses SharedPreferences. The experimental
 Apple and Windows adapters use NSUserDefaults and the user registry.
 
+On Linux, [Notes](desktop/README.md#notes) loads the seed declared in
+`host.linux.local` and saves edited titles in a private C23 record.
+No server is required. The Rust database is separate.
+
 Linux also runs the unchanged [local Notebook](../apps/notes/fixtures/local/app.contract)
 with a device collection, virtualized keyed rows and atomic batches
 of `add`, `put`, `set` and `remove`. The C23 snapshots live separately
@@ -300,7 +304,8 @@ relay control follows the unavailable path from the macOS provider.
 
 ## Offline sample data
 
-Use the opt-in build setting for Notes, Apple List and Apple Tabs.
+Use the opt-in setting for Apple List and Apple Tabs. It also applies
+to Notes on Web and Android. On Linux, the Notes manifest takes priority.
 
 ~~~sh
 make -C c23 web APP=../apps/notes/app.contract SAMPLE_DATA=1

@@ -394,12 +394,40 @@ The packing feed adds one row per second until it reaches five.
 
 ## Notes
 
-The network transport uses the example's reserved HTTPS origin
-`https://notes.example`. It accepts GET on `/notes`, GET or PATCH on
-`/notes/<numeric ID>` and no redirects. The GTK test substitutes the
-responses from the Notes fixtures and checks failed reads and saves,
-including Back during a delayed detail request. It never contacts the
-reserved host.
+The [Notes manifest](../../apps/notes/app.json) declares
+`host.linux.local` version 1. The compiler reads the declared JSON seed
+at build time. The GTK app serves the list, individual notes and title
+changes from one persistent local record. The base URL and item URLs
+identify the requests. This build has no HTTP transport for those sources.
+A successful PATCH refreshes the list. Closing and reopening the app
+keeps the edits.
+
+```sh
+make -C c23 linux APP=../apps/notes/app.contract
+c23/build/exact-linux
+xvfb-run -a make -C c23 test-linux-local-resource
+```
+
+The C23 host keeps a private file at
+`$XDG_DATA_HOME/exact-c23/apps/com.exact.notes/Local/selector` with
+`~/.local/share` as the default data root. It uses the Rust v1 schema
+fingerprint over the URL and ordered IDs. A new seed can change titles
+without replacing saved titles. A changed URL or ID sequence, a corrupt
+record or a second writer prevents opening. Writes use a temporary file,
+sync and atomic replacement before reporting success. The Rust database
+and the C23 file are independent. Switching builds does not migrate data.
+
+This binding requires a POSIX build host. The C23 limits are 16 distinct
+positive 32-bit IDs, 1,023 UTF-8 bytes per single-line title and 65,535
+bytes per seed or serialized record including JSON escapes. The Linux
+app uses the manifest even when `SAMPLE_DATA=1` is set.
+
+`test-linux-local-resource` checks locking and failed writes, then runs
+the actual GTK controls and reads the edited title in a second process.
+The separate transport tests in `test-linux` inject responses from the
+Notes fixtures for retries, pinned notes and Back during a delayed read.
+The compiler tests compare 72 manifest, source and seed cases with
+`exact check linux` when `RUST_EXACT` is set.
 
 ### Local Notebook
 

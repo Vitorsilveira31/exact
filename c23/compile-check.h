@@ -233,6 +233,8 @@ static void check_target_node(const Node *n, int node_line) {
 // carrying headers must have only stream readers and no mutation site.
 static void check_target_request(const SourceDecl *s, const char *reader) {
     if (!eq(target,"linux") || !s->url_literal) return;
+    // Local v1 binds requests by exact address and method, without a network transport.
+    if (json_member(json_member(json_member(manifest,"host"),"linux"),"local")) return;
     if (reader && s->post) {
         bool query=false;
         for (int i=0; i<s->count; ++i) query|=eq(s->params[i],"query");

@@ -46,6 +46,28 @@
 #endif
 
 #include "gtk-input-events.h"
+#ifdef EX_LOCAL_RESOURCE_HOST
+#include "gtk-local-resource.h"
+
+// A successful edit can enqueue a list refresh in an earlier slot.
+// Recheck tokens after every reply, with a bound on chains of requests.
+static void local_dispatch(void) {
+    int n = ex_request_count();
+    for (int round = 0; round <= n; ++round) {
+        bool pending = false;
+        for (int i = 0; i < n; ++i) {
+            int token = ex_request_token(i);
+            if (token <= 0) continue;
+            g_autoptr(GString) reply = g_string_new(NULL);
+            int code = local_fetch(&store, ex_request_method(i), ex_request_url(i),
+                                   ex_request_body(i), reply);
+            ex_respond_status(i, token, code, reply->str, reply->len);
+            pending = true;
+        }
+        if (!pending) break;
+    }
+}
+#endif
 #ifdef EX_ORIGIN
 #include "gtk-origin.h"
 #endif
@@ -100,6 +122,9 @@ static bool module_attach(GtkWidget *item, int i, int parent) {
 static bool module_boot(int argc, char **argv) {
     (void)argc;
     (void)argv;
+#ifdef EX_LOCAL_RESOURCE_HOST
+    if (!local_boot()) return false;
+#endif
 #ifdef EX_ACCOUNT
     if (!account_boot(argc, argv)) return false;
 #elif defined(EX_ORIGIN)
@@ -121,6 +146,9 @@ static bool module_boot(int argc, char **argv) {
 }
 
 static void module_actions(void) {
+#ifdef EX_LOCAL_RESOURCE_HOST
+    local_dispatch();
+#endif
 #ifdef EX_ACCOUNT
     if (ex_account_request() == EX_SIGN_OUT) {
         // Cancel before exposing the next Sign in control. A second click
@@ -180,6 +208,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_LOCAL_RESOURCE_HOST
+    local_close();
+#endif
 #ifdef EX_ORIGIN
     origin_close();
 #endif

@@ -23,7 +23,7 @@ build/contract: compile-ids.h compile-inference.h compile-list-state.h
 build/contract: compile-control-input.h compile-fragments.h
 build/contract: compile-origin.h compile-account.h compile-identity.h compile-check.h
 build/contract: compile-package-target.h compile-check-android.h
-build/contract: compile-bake-inputs.h
+build/contract: compile-bake-inputs.h compile-local-resource.h
 build/contract: compile-ts-worker.h compile-worker-exports.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h
@@ -114,7 +114,9 @@ test-linux-account-package: linux
 	python3 -B tests/account-package.py build/app.h build/exact-linux
 
 build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
-	@set -e; http=''; if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
+	@set -e; http=''; if grep -q '^#define EX_LOCAL_RESOURCE ' build/app.h; then \
+		http="-D_GNU_SOURCE -DEX_LOCAL_RESOURCE_HOST"; \
+	elif grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_PERSIST ' build/app.h; then http="$$http -DEX_PERSIST_HOST"; fi; \
 	if grep -q '^#define EX_ORIGIN ' build/app.h; then http="$$http -D_GNU_SOURCE"; fi; \
@@ -215,6 +217,7 @@ test-account-model: build/contract
 	build/gtk/account/outcomes/model
 
 test-compiler: build/contract test-android-images test-account-model
+	python3 -B tests/local_resource.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -470,6 +473,21 @@ test-linux-editor: build/contract
 		desktop/linux.c tests/editor-gtk.c exact.c -o build/gtk/editor/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	G_DEBUG=fatal-criticals build/gtk/editor/check
 
+.PHONY: test-linux-local-resource
+test-linux-local-resource: build/contract
+	mkdir -p build/gtk/local-resource
+	build/contract --target linux ../apps/notes/app.contract > build/gtk/local-resource/app.h
+	$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. -Ibuild/gtk/local-resource tests/gtk-local-resource.c \
+		-o build/gtk/local-resource/store $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. -Ibuild/gtk/local-resource -DEX_MODERN_HOST \
+		-DEX_LOCAL_RESOURCE_HOST -DEX_GTK_TEST desktop/linux.c tests/local-resource-gtk.c exact.c \
+		-o build/gtk/local-resource/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	@set -e; data=$$(mktemp -d); trap 'rm -rf -- "$$data"' EXIT; \
+		G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data/unit" build/gtk/local-resource/store; \
+		for phase in save reopen; do \
+			G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data/ui" build/gtk/local-resource/check $$phase; \
+		done
+
 .PHONY: test-linux-origin
 test-linux-origin: build/contract
 	mkdir -p build/gtk/origin
@@ -522,7 +540,7 @@ test-linux-account-accessibility: test-linux-account
 	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
 	$(if $(RUST_IDP),G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check "$(RUST_IDP)")
 
-test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin
+test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin test-linux-local-resource
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

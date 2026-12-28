@@ -17,6 +17,7 @@ static void emit_row_match(RowSet *r) {
 #include "compile-cldr.h"
 #include "compile-event-streams.h"
 #include "compile-hints.h"
+#include "compile-local-resource.h"
 // Forward references are legal. Only check a literal target after all
 // views have expanded. Dynamic IDs are resolved by the host at delivery.
 static bool scroll_target(ScrollTarget target) {
@@ -224,6 +225,7 @@ static void emit_guard(bool derived) {
 }
 
 static void generate(void) {
+    if (target && eq(target,"linux")) emit_local_resource();
     check_account(origin.account);
     if (origin.account) {
         if (!account_binding || !mutation_count || !account_commands || resource_count ||
