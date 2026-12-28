@@ -731,6 +731,14 @@ static Expr call(char *id) {
         }
         p=saved;
     }
+    if (android_worker() && eq(id,"current")) {
+        char *saved=p,*key=name();
+        for (int i=provider_count-1;i>=0;--i) if (worker_read_slot[i] && eq(provider_names[i],key)) {
+            need(")");
+            return (Expr){BOOL,format("(provider%d!=NULL)",i)};
+        }
+        p=saved;
+    }
     if (test_oracle && eq(id,"current")) {
         char *saved=p;
         int slot=oracle_index(name());

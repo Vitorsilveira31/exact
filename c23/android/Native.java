@@ -13,6 +13,23 @@ final class Native {
     static final int COLUMN = 0, ROW = 1, TEXT = 2, BUTTON = 3, INPUT = 4, TOGGLE = 5;
     static final int MAX_RESPONSE = 65535;
 
+    private static ContractWorker worker;
+    static void bindWorker(android.app.Application app) {
+        ContractWorker next = app instanceof ContractWorker ? (ContractWorker)app : null;
+        if (worker != next) {
+            worker = next;
+            init();
+        }
+    }
+    // The JNI boundary uses standard UTF-8 for all strings, including
+    // supplementary characters that cannot pass through NewStringUTF.
+    private static byte[] invokeWorker(byte[] name, byte[] args, boolean mutation) {
+        if (worker == null) return null;
+        String reply = worker.invoke(new String(name, StandardCharsets.UTF_8),
+                new String(args, StandardCharsets.UTF_8), mutation);
+        return reply == null ? null : reply.getBytes(StandardCharsets.UTF_8);
+    }
+
     private static void init() {
         initLanguage(java.util.Locale.getDefault().toLanguageTag());
     }
@@ -63,6 +80,12 @@ final class Native {
     static native double meterFraction(int i);
     static native int meterPinch(int i, double scale);
     static native int meterTap(int i);
+    static native byte[] surfaceName(int node);
+    static native int surfaceCount(int node);
+    static native byte[] surfaceArgName(int node, int index);
+    static native byte[] surfaceArgType(int node, int index);
+    static native byte[] surfaceArgJson(int node, int index);
+    static native boolean surfacePost(int node, boolean publish, byte[] payload);
     static native int count();
     static native int persistCount();
     static native byte[] persistKey(int index);

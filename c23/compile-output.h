@@ -534,6 +534,8 @@ static void generate(void) {
     if (template_headers) printf("#define EX_HEADER_TEMPLATES %d\n",template_headers);
     if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);
     if (oracle_mutations) printf("#define EX_ORACLE_MUTATIONS %d\n", mutation_count);
+    if (worker_slots || worker_sends) printf("#define EX_WORKER_READS %d\n",worker_slots);
+    if (worker_sends) printf("#define EX_WORKER_SENDS %d\n",mutation_count);
     if (panel_count) printf("#define EX_TAB_PANELS %d\n",panel_count);
     bool generic_host=uses_generic_host();
     if (scroll_rows && generic_host) puts("#define EX_SCROLL_KEYS 1");
@@ -544,6 +546,8 @@ static void generate(void) {
                (int)read_frame+2*(int)read_measure);
     }
     if (transparency_used) puts("#define EX_TRANSPARENCY 1");
+    if (canvas_bindings) puts("#define EX_SURFACE_CALLS 1");
+    if (surface_slots) printf("#define EX_SURFACE_RECORDS %d\n",surface_slots);
     puts("#ifndef EX_CONFIG");
     emit_languages();
     emit_cldr();
@@ -578,6 +582,7 @@ static void generate(void) {
     if (hover_styles && !router) fail("hover styles require static routes");
     emit_routes();
     emit_sources();
+    emit_surface_reads();
     if (failure_handlers) puts("[[maybe_unused]] static Result *parallel_failure;");
     if (http_queues) printf("static Document http_answers[%d][2];\n", http_queues);
     emit_providers();
@@ -602,6 +607,7 @@ static void generate(void) {
     if (property_callbacks())
         puts("#define EX_PROPERTY_CLOCK 1\ntypedef struct { double *prior; int *checked; int at; } TestProbe;");
     puts("static struct Model { unsigned char reserved;");
+    if (surface_slots) puts("const Json *surface[EX_SURFACE_RECORDS];");
     if (origin.name) puts("OriginWrite origin;");
     if (origin.account) puts("AccountRequest account;");
     if (property_callbacks()) puts("TestProbe probe;");
@@ -614,6 +620,7 @@ static void generate(void) {
     if (mutation_count) printf("#define EX_MUTATIONS %d\nResult replies[EX_MUTATIONS];\n",mutation_count);
     if (observed_writes) puts("bool observing[EX_MUTATIONS];");
     if (oracle_mutations) puts("TestSend sends[EX_ORACLE_MUTATIONS]; unsigned long long requests;");
+    if (worker_sends) puts("WorkerSend worker[EX_WORKER_SENDS];");
     if (task_count) puts("Timer timers[EX_TIMERS];");
     if (targets) puts("#define EX_TARGETS 1\nconst char *screen_request,*focus_request;");
     if (focus_used) puts("int focus;");
@@ -1035,6 +1042,7 @@ static void generate(void) {
                format("%s[%d].visible", loop.rows && n.parent<loop.first ? "tree" : "nodes", n.parent),
                n.visible);
         printf("nodes[%d].visible=1;\n", i);
+        emit_canvas_arguments(i,loop.rows);
         // Empty slots have no path parameters. Only resolve a link after
         // its parent and row have both become visible.
         for (int j=0;j<n.style_count;++j) if (eq(n.styles[j].key,"href"))

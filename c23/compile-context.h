@@ -1,3 +1,30 @@
+// Resource arguments see the root component's state, including declarations
+// below the resource. State initializers run in declaration order before
+// sources answer (contract/types/src/component.rs). Keep nested states local.
+static int state_end_line[MAX_LINES];
+static void bind_resource_states(int level) {
+    static bool indexed;
+    if (indexed || !modern || !native_model_target || !uses_generic_host()) return;
+    indexed = true;
+    Position start = position();
+    skip_line();
+    while (indent >= level) {
+        if (indent == level && take("view")) break;
+        if (indent == level && take("state")) {
+            int first = line;
+            state_decl();
+            state_end_line[first - 1] = line;
+        } else skip_line();
+    }
+    restore(start);
+}
+
+static void root_state(void) {
+    int after = state_end_line[line - 1];
+    if (!after) state_decl();
+    else do skip_line(); while (indent >= 0 && line < after);
+}
+
 // Resolve providers in their declaring component before entering its view.
 // The nearest one shadows outer providers only for this subtree.
 static struct {
@@ -151,7 +178,13 @@ static Expr prop_type(Type *t) {
         *t=def->type;
         return def->fallback;
     }
-    *t=type();
+    // A stack row is one built-in Entry. Its list and a user-declared
+    // record named Entry still go through the ordinary type parser.
+    if (router && !entry_shape && take("Entry") && !take("[")) *t=ENTRY;
+    else {
+        p=start;
+        *t=type();
+    }
     if (take("?")) *t|=OPTIONAL;
     Action signature={.name=""};
     if (*t==CALLBACK) callback_signature(&signature);

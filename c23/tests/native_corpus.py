@@ -45,8 +45,8 @@ def compare(compiler, rust):
         print(host, 'both accepted and C compiled', counts[host, True, True],
               'both refused', counts[host, False, False],
               'Rust only', counts[host, True, False], 'C23 only', counts[host, False, True])
-    if any(n for (_, expected, checked), n in counts.items() if checked and not expected):
-        raise SystemExit('C23 --check accepted an unsupported native input')
+    if any(n for (_, expected, checked), n in counts.items() if checked != expected):
+        raise SystemExit('A native Contract check disagreed with the original Exact CLI')
 
 
 if __name__ == '__main__':

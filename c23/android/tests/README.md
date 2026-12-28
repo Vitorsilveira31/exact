@@ -82,14 +82,22 @@ The editor tests also load `c23/tests/input-hints.contract` and the original
 keyboard flags and selection when the same field switches between a password
 and a visible phone number.
 
-The Make target runs the persistence, input, logical spacing, action and
-Web fixture tests followed by all 39 original apps. Koma runs twice to
+The Make target runs the persistence, input, logical spacing, action,
+worker, surface and Web fixtures followed by all 39 original apps. Koma runs twice to
 cover both entry points. Set `APPS` to select specific examples. The
 fixtures still run, including all five [logical spacing cases](../../README.md#logical-spacing).
 The [action tests](ActionsFixture.java) mount two original Contracts.
 `let` reads the measured height of the parent and exercises child state.
 `insets` checks the editing label while focus moves from the field to the
 dismiss button. This test does not simulate a software keyboard.
+
+[WorkerFixture](WorkerFixture.java) supplies data to ten unchanged
+Contracts through an Android Application. It checks arguments and replies
+with nested data, quotes, accents and supplementary Unicode characters.
+[SurfaceFixture](SurfaceFixture.java) exercises five original canvas
+Contracts using a native view supplied by the Application. The tests cover
+the view lifecycle, rendering below Contract children, messages and updates
+to multiple readers of the same surface.
 
 ```sh
 make test-android

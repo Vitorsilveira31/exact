@@ -19,10 +19,11 @@ combinations of source and platform and rejected 63. Use
 an app against the target rules. The experimental build also runs
 some examples that the upstream host rejects.
 
-The [65 standalone Contracts](#standalone-contracts) are a separate
-compatibility check. The compilers agreed on 65 files on Web, 65 on
-Linux and 50 on Android. Rust accepts 15 Android inputs that C23
-cannot yet compile.
+The compilers also agreed on all 195 checks of the
+[65 standalone Contracts](#standalone-contracts) across the three hosts.
+These 501 decisions cover compilation. They do not measure UI or provider
+behavior. For Android apps with custom operations or drawing, see
+[app-provided Android code](android/README.md#app-provided-android-code).
 
 | Pixel comparison | Original apps | Matching states |
 | --- | ---: | ---: |
@@ -58,10 +59,10 @@ An agreement can mean that both reject the file.
 | --- | ---: | ---: | ---: | ---: |
 | Web | 35 | 30 | 0 | 0 |
 | Linux | 29 | 36 | 0 | 0 |
-| Android | 36 | 14 | 15 | 0 |
+| Android | 51 | 14 | 0 | 0 |
 
 The [native audit](tests/native_corpus.py) also compiled the C model for
-all 29 Linux and 36 Android acceptances. It prints each disagreement.
+all 29 Linux and 51 Android acceptances. It fails on a disagreement.
 The [Web publication tests](COVERAGE.md#standalone-compiler-fixtures)
 cover startup separately. Five additional experimental Web builds
 remain outside the accepted set.
@@ -72,19 +73,22 @@ make -C c23 audit-contract-native RUST_EXACT=/absolute/path/to/exact
 make -C c23 test-native-corpus
 ```
 
-The remaining Android cases are listed here without the `.contract`
-extension. Their sources illustrate two separate gaps.
+The Android suites supply local implementations to the original
+Contracts below. They exercise both the C model and Android widgets.
+These tests do not compare pixels with Rust.
 
 * **Data and actions.** `empty-list`, `instance-args`, `instance`,
   `list-construction`, `lists`, `now-screen`, `records`, `routes`, `search`
-  and `use/app` call external providers. Some also require additional
-  argument types or record operations. A Rust check can accept a provider
-  call before the application supplies its implementation.
+  and `use/app` call [app operations](android/tests/WorkerFixture.java).
+  Tests check list reordering, action parameters, nested records, mutation
+  results and changes to route arguments.
 * **Drawing.** `canvas`, `surface-empty`, `surface-named`, `surface-short`
-  and `surface` need custom surfaces or bindings between their renderers
-  and the application.
+  and `surface` use [app-supplied views](android/tests/SurfaceFixture.java).
+  Tests check arguments, messages, data updates, drawing and teardown.
+  The [row test](tests/surface_rows.py) also checks arguments inside a
+  repeated component using the engine's original test source.
 
-The seven [model checks](Makefile) cover `let` and `segments` on both native
+Seven further [model checks](Makefile) cover `let` and `segments` on both native
 hosts and `accessibility`, `tabs` and `insets` on Android. GTK and Android
 also exercise the `read` button against actual widget dimensions. The GTK
 test changes the allocation before the second press. The tests cover

@@ -283,6 +283,19 @@ static const Json *json_member(const Json *obj, const char *field) {
 #endif
 }
 
+#if defined(EX_SURFACE_RECORDS) || defined(EX_WORKER_READS)
+// A callback may not publish two values for the same member, including
+// when their JSON spellings use different escapes.
+static bool unique_reply_keys(const Json *value) {
+    for (const Json *item=value->first;item;item=item->next) {
+        if (item->key) for (const Json *other=item->next;other;other=other->next)
+            if (equal(item->key,other->key)) return false;
+        if (!unique_reply_keys(item)) return false;
+    }
+    return true;
+}
+#endif
+
 // Checking the declared projection before publishing a response keeps absent
 // required fields distinct from a present zero, false or empty string.
 typedef struct Schema Schema;

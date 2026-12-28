@@ -825,8 +825,32 @@ static bool emit_samples(void) {
     return true;
 }
 
+static void emit_schemas(void) {
+    for (int i = 0; i < shape_count; ++i) {
+        Shape *s = &shapes[i];
+        printf("[[maybe_unused]] static const Schema shape%d[]={\n", i);
+        for (int j = 0; j < s->count; ++j) {
+            Type t = numeric_id(s->types[j]) ? NUMBER | (s->types[j]&OPTIONAL) : s->types[j];
+            int base = t & ~(ARRAY | OPTIONAL);
+            if (base==MATRIX || base==NUMBER_OPTIONS || base==NUMBERS || base==BOOLS) {
+                printf("{\"%s\",%s,%d,%d,NULL},\n",s->fields[j],base==BOOLS?"J_BOOL":"J_NUMBER",
+                       !!(t&OPTIONAL),s->editor[j] ? EDITOR_ROWS : base==MATRIX ? 2 : base==NUMBER_OPTIONS ? -1 : 1);
+                continue;
+            }
+            const char *kind = numeric_id_list(base) ? "J_NUMBER" :
+                               stored_text((Type)base) || text_list(base) ? "J_STRING" :
+                               base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
+            printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL) || s->default_false[j],
+                   text_list(base) || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");
+        }
+        puts("{0}};");
+    }
+}
 static void emit_sources(void) {
-    if (!resource_count) return;
+    if (!resource_count) {
+        if (surface_projections || worker_slots || worker_sends) emit_schemas();
+        return;
+    }
     bool remote=false;
     for(int i=0;i<resource_count;++i)
         if(resources[i].source->url_literal)remote=true;
@@ -875,25 +899,7 @@ static void emit_sources(void) {
     printf("#define EX_SOURCES %d\nstatic Resource resources[EX_SOURCES];\nstatic int sequence;\n", resource_count);
     emit_pagination();
     emit_request_policy();
-    for (int i = 0; i < shape_count; ++i) {
-        Shape *s = &shapes[i];
-        printf("[[maybe_unused]] static const Schema shape%d[]={\n", i);
-        for (int j = 0; j < s->count; ++j) {
-            Type t = numeric_id(s->types[j]) ? NUMBER | (s->types[j]&OPTIONAL) : s->types[j];
-            int base = t & ~(ARRAY | OPTIONAL);
-            if (base==MATRIX || base==NUMBER_OPTIONS || base==NUMBERS || base==BOOLS) {
-                printf("{\"%s\",%s,%d,%d,NULL},\n",s->fields[j],base==BOOLS?"J_BOOL":"J_NUMBER",
-                       !!(t&OPTIONAL),s->editor[j] ? EDITOR_ROWS : base==MATRIX ? 2 : base==NUMBER_OPTIONS ? -1 : 1);
-                continue;
-            }
-            const char *kind = numeric_id_list(base) ? "J_NUMBER" :
-                               stored_text((Type)base) || text_list(base) ? "J_STRING" :
-                               base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
-            printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL) || s->default_false[j],
-                   text_list(base) || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");
-        }
-        puts("{0}};");
-    }
+    emit_schemas();
     puts("static const Source sources[EX_SOURCES]={");
     for (int i = 0; i < resource_count; ++i) {
         SourceDecl *s = resources[i].source;

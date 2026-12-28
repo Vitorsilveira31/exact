@@ -23,6 +23,17 @@ run_widget_test() {
     fi
     if test "$1" = input-hints; then source=tests/input-hints.contract; suite=InputHintsFixture; fi
     if test "$1" = password; then source=../host/windows/tests/password.contract; suite=InputHintsFixture; fi
+    case "$1" in worker-use|worker-empty-list|worker-instance|worker-instance-args|worker-list-construction|worker-lists|worker-now-screen|worker-records|worker-routes|worker-search)
+        source="../contract/corpus/${1#worker-}.contract"
+        if test "$1" = worker-use; then source=../contract/corpus/use/app.contract; fi
+        suite=WorkerFixture
+        ;;
+    esac
+    case "$1" in surface-empty|surface-short|surface-named|surface|canvas)
+        source="../contract/corpus/$1.contract"
+        suite=SurfaceFixture
+        ;;
+    esac
     case "$1" in corpus-let|corpus-insets)
         source="../contract/corpus/${1#corpus-}.contract"
         suite=ActionsFixture
@@ -33,6 +44,7 @@ run_widget_test() {
     case "$1" in web-fixture/nodes|web-fixture/wprops) suite=ImageSourcesFixture ;; esac
     dir="$out/$1"
     graphics=LEGACY
+    if [[ "$suite" = SurfaceFixture ]]; then graphics=NATIVE; fi
     extra=
     if test "$1" = stocktake; then
         echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $ZXING" | shasum -a 256 -c - || return 1

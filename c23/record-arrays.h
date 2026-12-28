@@ -17,7 +17,7 @@
     *slot=(Json){.kind=J_STRING,.text=decimal(out,v->number)};
     return slot;
 }
-#if defined(EX_HTTP_PAYLOAD) || defined(EX_PERSIST_ID)
+#if defined(EX_HTTP_PAYLOAD) || defined(EX_PERSIST_ID) || defined(EX_SURFACE_CALLS) || defined(EX_WORKER_READS)
 // Rebuild a typed JSON number. Even a malformed stored value cannot
 // contribute literal JSON to the body. Reject noncanonical spellings
 // (including padded string IDs) before a request or persisted write.

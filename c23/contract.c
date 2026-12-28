@@ -1336,6 +1336,7 @@ static void parse(void) {
             continue;
         }
         if (take("resource")) {
+            bind_resource_states(level);
             int old_providers=provider_count, old_resources=resource_count;
             if (!modern || fieldbook || files_app || sheet_app) for (int j=0;j<declared;++j) resolve(decls[j].id);
             resource_decl();
@@ -1380,7 +1381,7 @@ static void parse(void) {
             continue;
         }
         if (take("state")) {
-            state_decl();
+            root_state();
             continue;
         }
         if (declared>derives)

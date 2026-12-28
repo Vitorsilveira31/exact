@@ -26,6 +26,45 @@ The NDK uses `-Oz` for size. Duo Lab defaults to `-O0` to speed up compilation
 of the generated code for its thousands of nodes. To prioritize APK size for
 that example, run `make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=-Oz`.
 
+## App-provided Android code
+
+To supply a canvas renderer or local data operations, pass one Java 11 source
+file by absolute path. Declare a public `dev.exact.c23.ExactApplication` that
+extends `android.app.Application` and has a public no-argument constructor.
+
+```sh
+make -C c23 android APP=../contract/corpus/canvas.contract \
+    APPLICATION_SOURCE=/absolute/path/to/ExactApplication.java
+```
+
+Implement [`ContractSurface.Provider`](ContractSurface.java) to supply a native
+view under a canvas's Contract children. Return `null` for unhandled names.
+For local operations implement [`ContractWorker`](ContractWorker.java) and
+return JSON from `invoke(String operation, String arguments, boolean mutation)`.
+The arguments form a JSON array. Return `null` on failure. Both interfaces
+can share the same Application. Omit `APPLICATION_SOURCE` to build the default
+APK again without cleaning the build directory.
+
+The C model calls the worker synchronously on the UI thread. Keep operations
+short and local. A resource reuses its response while the argument array
+stays the same. A changed argument or a reopened condition triggers a new
+call. A mutation captures its arguments during the action. Queued sends,
+parallel sends and chained completions are outside this adapter's scope.
+The adapter does not compile an app's TypeScript or Rust implementations.
+The [worker tests](tests/WorkerFixture.java) show how to supply operations.
+
+The [surface tests](tests/SurfaceFixture.java) show how to receive a
+canvas's ordered arguments and send messages to the Contract. The channel
+delivers updates on the main thread and stops when the canvas closes.
+Omitting a renderer leaves the drawing area empty and preserves its
+Contract children. The C23 host does not load third-party GPU modules.
+
+The standard model limits each worker argument array to 4,095 UTF-8 bytes.
+Worker replies and surface updates use the model's bounded JSON reader,
+normally 65,535 bytes and 1,024 values. The host checks record fields and
+rejects duplicate keys. A missing or invalid response fails the resource
+or mutation. A rejected surface update keeps the previous projection.
+
 ## Exact 3 examples
 
 Android masks password fields even when the contract requests a phone or
@@ -51,16 +90,16 @@ the platform's button colors and icon size through its Forma dials.
 With NDK r28c, `-Oz`, ARM64 and debug signing, the five APKs below
 passed signature verification and requested no permissions. All use
 the same application ID, so installing another example replaces the
-current one. Each includes the same uncompressed DEX of 562,104 bytes.
+current one. Each includes the same uncompressed DEX of 566,368 bytes.
 The APK size includes alignment and signing.
 
 | Example | APK bytes | `libexact.so` bytes |
 | --- | ---: | ---: |
-| Product Tabs | 639,498 | 57,376 |
-| Apple Appearance | 651,786 | 70,992 |
-| Apple Vectors | 647,690 | 63,728 |
-| Apple Text | 643,594 | 62,576 |
-| Forma Starter | 643,594 | 63,392 |
+| Product Tabs | 639,498 | 58,928 |
+| Apple Appearance | 655,882 | 72,528 |
+| Apple Vectors | 647,690 | 65,280 |
+| Apple Text | 647,690 | 64,128 |
+| Forma Starter | 647,690 | 64,928 |
 
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog

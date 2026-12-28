@@ -343,6 +343,12 @@ static char *send_stmt(void) {
         }
         return format("test_send(&pending.sends[%d],oracle_key(\"%s\",%s),%d);",
                       i, op, oracle_args(), m->queue);
+    } else if (android_worker()) {
+        if (mutations[i].queue || mutations[i].parallel || refresh_after[i] || then_action[i])
+            fail("unsupported worker mutation modifier");
+        worker_sends=true;
+        return format("worker_stage(&pending.worker[%d],\"%s\",%s,%s);",
+                      i,op,worker_shape(t),worker_args(""));
     } else
         fail("unsupported mutation provider '%s'", op);
     need(")");

@@ -68,34 +68,7 @@ static bool first_legend(int parent, int child) {
         if (nodes[j].parent==parent && nodes[j].tag && eq(nodes[j].tag,"legend")) return false;
     return true;
 }
-// The headless test host records arguments without invoking a renderer.
-// Surface names do not resolve as expression bindings, even inside rows.
-static void observe_surface(Node *n) {
-    if (!take("(") || take(")")) return;
-    int count=0;
-    do {
-        space();
-        char *before=p;
-        char *key=alpha(*p) ? name() : NULL;
-        space();
-        bool named=key && *p=='=' && p[1]!='=';
-        if (named) ++p;
-        else {
-            if (count) fail("expected a named surface argument");
-            p=before;
-            key="step";
-        }
-        for (int j=0;j<n->style_count;++j)
-            if (eq(n->styles[j].key,key)) fail("duplicate surface argument");
-        Expr x=expression(0);
-        if (x.type==NUMBER) put_style(n,key,style_number(x.code,false));
-        else if (x.type==BOOL) put_style(n,key,format("(%s?\"true\":\"false\")",x.code));
-        else put_style(n,key,as(x,STRING));
-        ++count;
-        if (!named) break;
-    } while (take(","));
-    need(")");
-}
+#include "compile-surfaces.h"
 static void train_surface(Node *n) {
     need("=");
     if(take("glass")) {
@@ -722,6 +695,7 @@ static void attrs(Node *n) {
             continue;
         }
         if(n->tag && eq(n->tag,"canvas") && eq(k,"surface")) {
+            if (android_canvas()) { canvas_surface(n); continue; }
             if(n->style_count>62)fail("too many attributes");
             need("=");
             int j=n->style_count++;
@@ -870,7 +844,9 @@ static void attrs(Node *n) {
                 need(")");
             } else n->class_name=name();
         } else if (eq(k, "message")) {
-            if (!n->tag || !(eq(n->tag,"exact-swatch") || ((meter_used || terminal_surface) && eq(n->tag,"canvas"))) || n->call) fail("expected a native message target");
+            bool canvas=n->tag && eq(n->tag,"canvas") && (meter_used || terminal_surface || android_canvas());
+            if (!n->tag || (!eq(n->tag,"exact-swatch") && !canvas) || n->call) fail("expected a native message target");
+            if (canvas && android_canvas()) n->event=INPUT;
             n->message = true;
             n->call = handler(INPUT);
         } else if (eq(k, "testId"))

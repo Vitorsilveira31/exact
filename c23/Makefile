@@ -24,7 +24,8 @@ build/contract: compile-control-input.h compile-fragments.h
 build/contract: compile-origin.h compile-account.h compile-identity.h compile-check.h
 build/contract: compile-package-target.h compile-check-android.h
 build/contract: compile-bake-inputs.h compile-local-resource.h
-build/contract: compile-ts-worker.h compile-worker-exports.h
+build/contract: compile-ts-worker.h compile-worker-exports.h compile-worker.h compile-surfaces.h
+RUNTIME += worker.h surfaces.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h logical-box.h
 build/contract: compile-hints.h compile-dialog-names.h
@@ -184,7 +185,8 @@ WIDGET_DEPS ?= $(CURDIR)/build/widget-deps
 test-jni-text: build/contract
 	mkdir -p build/jni-text
 	build/contract --target android ../semantics/corpus/routes/location-values.contract > build/jni-text/app.h
-	"$(JAVA_HOME)/bin/javac" --release 11 -proc:none -encoding UTF-8 -cp "$(ANDROID_HOME)/platforms/android-35/android.jar:$(WIDGET_DEPS)/*" -d build/jni-text -h build/jni-text android/Native.java android/tests/LocationText.java
+	"$(JAVA_HOME)/bin/javac" --release 11 -proc:none -encoding UTF-8 -cp "$(ANDROID_HOME)/platforms/android-35/android.jar:$(WIDGET_DEPS)/*" \
+		-d build/jni-text -h build/jni-text android/ContractWorker.java android/Native.java android/tests/LocationText.java
 	$(HOSTCC) $(CFLAGS) -fPIC -shared -I. -Ibuild/jni-text -I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/linux" \
 		exact.c android/bridge.c -lm -o build/jni-text/libexact.so
 	"$(JAVA_HOME)/bin/java" -cp "build/jni-text:$(WIDGET_DEPS)/*" -Djava.library.path=build/jni-text \
@@ -201,6 +203,9 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
 test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
 		persist editor editor-multiline logical-box corpus-let corpus-insets \
+		worker-use worker-instance worker-instance-args worker-list-construction worker-lists \
+		worker-empty-list worker-records worker-now-screen worker-search worker-routes \
+		surface-empty surface-short surface-named surface canvas \
 		web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
 
 .PHONY: test-android-images
@@ -225,16 +230,25 @@ test-account-model: build/contract
 .PHONY: test-native-corpus audit-contract-native
 test-native-corpus: build/contract
 	@set -e; dir=build/native-corpus; mkdir -p "$$dir"; \
+	python3 -B tests/surface_rows.py > "$$dir/rows.contract"; \
 	for host in linux android; do \
 		cases="let segments"; \
-		if [ "$$host" = android ]; then cases="$$cases accessibility tabs insets"; fi; \
+		if [ "$$host" = android ]; then \
+			cases="$$cases accessibility tabs insets use/app instance instance-args list-construction lists"; \
+			cases="$$cases empty-list records now-screen search routes canvas surface surface-empty surface-short surface-named rows"; \
+		fi; \
 		for name in $$cases; do \
+			source="../contract/corpus/$$name.contract"; \
 			case "$$name" in \
 				accessibility|tabs) test=native-button-images ;; \
 				segments) test=segments ;; \
-				*) test=native-$$name ;; \
+				let|insets) test=native-$$name ;; \
+				instance-args) test=worker-instance ;; \
+				rows) test=native-surface; source="$$dir/rows.contract" ;; \
+				surface*|canvas) test=native-surface ;; \
+				*) test=worker ;; \
 			esac; \
-			build/contract --target "$$host" "../contract/corpus/$$name.contract" > "$$dir/app.h"; \
+			build/contract --target "$$host" "$$source" > "$$dir/app.h"; \
 			$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c "tests/$$test.c" -o "$$dir/check" -lm; \
 			"$$dir/check" "$$name"; \
 		done; \

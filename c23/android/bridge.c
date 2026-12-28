@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdlib.h>
 #include "dev_exact_c23_Native.h"
 #include "exact.h"
 #define EX_CONFIG
@@ -23,7 +24,37 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fieldFocus(JNIEnv *, jclass, ji
     return ex_field_focus(node, related, entering);
 }
 
+#ifdef EX_WORKER_READS
+static JavaVM *worker_vm;
+static jbyteArray utf8(JNIEnv *env, const char *s);
+
+static int android_worker(const char *name, const char *args, int mutation, char *reply, int cap) {
+    JNIEnv *env;
+    if ((*worker_vm)->GetEnv(worker_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK ||
+        (*env)->ExceptionCheck(env) || (*env)->PushLocalFrame(env, 5) < 0) return -1;
+    int length = -1;
+    jclass host = (*env)->FindClass(env, "dev/exact/c23/Native");
+    jmethodID method = host ? (*env)->GetStaticMethodID(env, host, "invokeWorker", "([B[BZ)[B") : NULL;
+    jbyteArray op = method ? utf8(env, name) : NULL;
+    jbyteArray input = op ? utf8(env, args) : NULL;
+    if (input) {
+        jbyteArray bytes = (*env)->CallStaticObjectMethod(env, host, method, op, input, (jboolean)mutation);
+        if (!(*env)->ExceptionCheck(env) && bytes) {
+            length = (*env)->GetArrayLength(env, bytes);
+            if (length > 0 && length < cap)
+                (*env)->GetByteArrayRegion(env, bytes, 0, length, (jbyte *)reply);
+        }
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return length;
+}
+#endif
+
 JNIEXPORT void JNICALL Java_dev_exact_c23_Native_initLanguage(JNIEnv *env, jclass, jstring tag) {
+#ifdef EX_WORKER_READS
+    if ((*env)->GetJavaVM(env, &worker_vm) != JNI_OK) return;
+    ex_set_worker(android_worker);
+#endif
 #ifdef EX_LANGUAGES
     const char *language = (*env)->GetStringUTFChars(env, tag, NULL);
     if (!language) return;
@@ -318,6 +349,7 @@ INT_METHOD(padding)
 INT_METHOD(flex)
 INT_METHOD(heading)
 INT_METHOD(visible)
+INT_AS(surfaceCount, surface_count)
 INT_METHOD(disabled)
 INT_METHOD(checked)
 INT_METHOD(selected)
@@ -944,6 +976,41 @@ STRING_METHOD(tag)
 STRING_METHOD(font)
 STRING_METHOD(color)
 STRING_METHOD(option)
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_surfaceName(JNIEnv *env, jclass, jint i) {
+    return utf8(env, ex_surface_name(i));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_surfaceArgName(JNIEnv *env, jclass, jint i, jint j) {
+    return utf8(env, ex_surface_arg_name(i, j));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_surfaceArgType(JNIEnv *env, jclass, jint i, jint j) {
+    return utf8(env, ex_surface_arg_type(i, j));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_surfaceArgJson(JNIEnv *env, jclass, jint i, jint j) {
+    return utf8(env, ex_surface_arg_json(i, j));
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_surfacePost(JNIEnv *env, jclass, jint i,
+                                                                jboolean publish, jbyteArray payload) {
+    if (!ex_visible(i)) return JNI_FALSE;
+    const char *name = ex_surface_name(i);
+    if (!*name) return JNI_FALSE;
+    if (!payload) return publish && ex_surface_update(name, NULL);
+    jsize n = (*env)->GetArrayLength(env, payload);
+    if (n > (publish ? dev_exact_c23_Native_MAX_RESPONSE : 1023)) return JNI_FALSE;
+    char *data = malloc((size_t)n + 1);
+    if (!data) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env, payload, 0, n, (jbyte *)data);
+    data[n] = 0;
+    int accepted = 0;
+    if (!(*env)->ExceptionCheck(env) && !memchr(data, 0, n))
+        accepted = publish ? ex_surface_update(name, data) : ex_message(i, data);
+    free(data);
+    return accepted != 0;
+}
 
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_streamUrl(JNIEnv *env, jclass, jint i) {
     return utf8(env, ex_stream_url(i));

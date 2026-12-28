@@ -15,7 +15,7 @@ else
 $(error Set ABI to arm64-v8a or x86_64)
 endif
 clang := $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/$(host)/bin/$(target)30-clang
-sources := $(wildcard *.java)
+sources := $(filter-out ExactApplication.java,$(wildcard *.java))
 # Duo Lab expands to thousands of nodes. Keep its Android build responsive
 # by skipping costly LLVM optimization of the generated render functions.
 NDK_OPT ?= $(if $(shell grep -s '^.define EX_DUO ' ../build/app.h),-O0,-Oz)
@@ -55,14 +55,46 @@ ndkflags := $(out)/$(ABI)/ndk-flags
 $(ndkflags): check-flags
 	@mkdir -p $(@D)
 	@if ! printf '%s\n' '$(NDK_OPT)' | cmp -s - $@; then printf '%s\n' '$(NDK_OPT)' > $@; fi
-$(lib): $(ndkflags) ../logical-box.h
+$(lib): $(ndkflags) ../logical-box.h ../worker.h ../surfaces.h
 
+# A replacement source can have an older timestamp. Share the selected
+# implementation between javac and the manifest, including the default.
+APPLICATION_SOURCE ?=
+export APPLICATION_SOURCE
+selection := $(out)/application-selection
+.PHONY: check-application
+$(selection): check-application
+	@mkdir -p $(@D)
+	@set -e; selected=default; \
+	if test -n "$$APPLICATION_SOURCE"; then \
+		case "$$APPLICATION_SOURCE" in /ExactApplication.java|/*/ExactApplication.java) ;; \
+			*) echo 'APPLICATION_SOURCE must be an absolute path to ExactApplication.java' >&2; exit 2 ;; esac; \
+		test -f "$$APPLICATION_SOURCE" || { echo "Missing $$APPLICATION_SOURCE" >&2; exit 2; }; \
+		selected=$$(shasum -a 256 "$$APPLICATION_SOURCE"); \
+	fi; \
+	if ! printf '%s\n' "$$selected" | cmp -s - "$@"; then printf '%s\n' "$$selected" > "$@"; fi
+
+.DELETE_ON_ERROR:
 $(java)/dev_exact_c23_Native.h: $(sources) Makefile
 	mkdir -p $(java)/classes
-	javac --release 11 -cp "$(classpath)" -d $(java)/classes -h $(java) $(sources)
+	find $(java)/classes -type f -name '*.class' -delete
+	javac --release 11 -proc:none -encoding UTF-8 -cp "$(classpath)" -d $(java)/classes -h $(java) $(sources)
+	touch $@
 
-$(java)/classes.dex: $(java)/dev_exact_c23_Native.h
-	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(java) $(java)/classes/dev/exact/c23/*.class $(extra)
+# Changing only the application keeps the host classes and JNI library.
+ifneq ($(APPLICATION_SOURCE),)
+application_classes := $(java)/application/dev/exact/c23/*.class
+endif
+$(java)/classes.dex: $(java)/dev_exact_c23_Native.h $(selection)
+	mkdir -p $(java)/application
+	find $(java)/application -type f -name '*.class' -delete
+ifneq ($(APPLICATION_SOURCE),)
+	# Check the public constructor and superclass outside the DEX package.
+	printf '%s\n' 'class ApplicationCheck { android.app.Application app = new dev.exact.c23.ExactApplication(); }' > $(java)/application/ApplicationCheck.java
+	javac --release 11 -proc:none -encoding UTF-8 -cp "$(classpath):$(java)/classes" -d $(java)/application \
+		"$$APPLICATION_SOURCE" $(java)/application/ApplicationCheck.java
+endif
+	"$(tools)/d8" --lib "$(platform)" --min-api 30 --output $(java) $(java)/classes/dev/exact/c23/*.class $(application_classes) $(extra)
 
 $(lib): bridge.c ../decimal.h ../parse-number.h ../persist.h ../duo.h ../duo-events.h ../caltrain.h ../caltrain-events.h ../shop.h ../shop-events.h ../sheet.h ../sheet-events.h ../files.h ../files-events.h ../fieldbook.h ../fieldbook-events.h ../sdui.h ../sdui-data.h ../playlist.h ../chat-history.h ../chat-events.h ../local-chat.h ../terminal.h ../report.h ../stock.h ../releases.h ../exact.c ../record-arrays.h ../exact.h ../navigation.h ../sources.h ../json.h ../forma.h ../presentation.h ../providers.h ../provider-events.h ../coins.h ../results.h ../layout.h ../device.h ../video.h ../cards.h ../row-templates.h ../feed.h ../stream.h ../geometry.h ../exclusions.h ../fences.h ../fence-events.h ../activities.h ../live-events.h ../storm.h ../storm-http.h ../services.h ../service-events.h ../component-events.h ../platform.h ../effects.h ../history.h ../live-store.h ../live-socket.h ../store-events.h ../shared.h ../capture.h ../capture-events.h ../reflow.h ../reflow-font.h ../reflow-prose.h ../reflow-cards.h ../reflow-columns.h ../build/app.h $(java)/dev_exact_c23_Native.h
 	mkdir -p $(@D)
@@ -75,11 +107,15 @@ $(out)/debug.keystore:
 		-alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug"
 
 # Keep offline apps free of network permissions.
-$(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile
+$(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile $(selection)
 	mkdir -p $(@D)
 	@if grep -Eq '^#define (EX_HTTP_SOURCES|EX_REMOTE_VIDEO|EX_STREAMS|EX_STORM|EX_MAP|EX_LIVE_SOCKET|EX_SENTRY|EX_VIEWER) ' ../build/app.h; then \
 		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
 	else cp $< $@; fi
+ifneq ($(APPLICATION_SOURCE),)
+	sed 's/<application /<application android:name="dev.exact.c23.ExactApplication" /' $@ > $@.app
+	mv $@.app $@
+endif
 	@if grep -q '^#define EX_SHEET ' ../build/app.h; then \
 		sed -i '/<\/activity>/i\            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <data android:scheme="content" android:mimeType="text/csv" />\n                <data android:scheme="content" android:mimeType="text/tab-separated-values" />\n            </intent-filter>' $@; \
 	fi

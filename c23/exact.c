@@ -33,6 +33,7 @@ int token;
 #endif
 } Timer;
 typedef struct { const char *key, *value; } Style;
+typedef struct { const char *name, *type, *json; } SurfaceArgument;
 typedef struct { const char *name, *key, *value; int percent; } Frame;
 typedef struct { const char *name, *initial; int scheme; } ThemeAxis;
 typedef struct { const char *name, *light, *dark; } Token;
@@ -49,6 +50,11 @@ typedef struct {
     int rich, list_rows, tabular, padding_x;
     const char *font, *color;
     const Style *styles;
+#ifdef EX_SURFACE_CALLS
+    const SurfaceArgument *surface_args;
+    int surface_count;
+    bool surface_message;
+#endif
     const char *row_key;
     int release_mask, text_size;
     int style_count, layer, asset_size, svg, pressable, mask, inset;
@@ -392,6 +398,9 @@ static int append_text(char *out, int capacity, int n, const char *text);
 #include "origin.h"
 #include "identity.h"
 #include "record-arrays.h"
+#ifdef EX_WORKER_READS
+#include "worker.h"
+#endif
 typedef struct { const char *name, *value; bool numeric; } BodyArg;
 [[maybe_unused]] static void source_body(char *out, const BodyArg *args) {
     JsonWriter w={.out=out,.cap=4*CAP};
@@ -667,6 +676,9 @@ static struct {
 #endif
 
 void ex_init(void) {
+#if EX_WORKER_READS
+    worker_reset();
+#endif
 #ifdef EX_NATIVE_DUAL_INPUT
     edit.node=-1;
 #endif
@@ -1107,6 +1119,9 @@ int ex_timer_token(int j) {
 #endif
 }
 static int commit(void) {
+#ifdef EX_WORKER_SENDS
+    if (!overflow) worker_dispatch(pending.worker,pending.replies);
+#endif
 #ifdef EX_HTTP_QUEUES
     http_prepare();
 #endif
@@ -1382,7 +1397,11 @@ int ex_meter_pinch(int i, double scale) {
     return 0;
 #endif
 }
+#include "surfaces.h"
 int ex_message(int i, const char *s) {
+#ifdef EX_SURFACE_CALLS
+    if (ex_visible(i) && equal(ex_tag(i),"canvas")) return nodes[i].surface_message && text_event(i,s);
+#endif
 #ifdef EX_CALTRAIN
     if (equal(ex_tag(i), "iframe")) return text_event(i, s);
 #endif

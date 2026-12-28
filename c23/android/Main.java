@@ -134,6 +134,7 @@ public final class Main extends Activity {
 
     @SuppressWarnings("deprecation") // Apps targeting SDK 35 already draw edge to edge on Android 15.
     @Override public void onCreate(Bundle saved) {
+        Native.bindWorker(getApplication());
         int settingsCount = Native.persistCount();
         if (settingsCount > 0) settings = new Settings(this, settingsCount);
         if (saved == null && Native.sheet()) Native.freshSheet();
@@ -253,6 +254,8 @@ public final class Main extends Activity {
                 reflow = new Reflow(this, forma, tour, type, views);
             if (shared == null && (forma.has(i, "portal") || forma.has(i, "sharedElement")))
                 shared = new Shared(this, forma, views);
+            // Only built-in canvases use the terminal and gallery adapters.
+            if (forma.has(i, "surface") && !decode(Native.surfaceName(i)).isEmpty()) continue;
             if ("terminal".equals(forma.prop(i, "surface"))) {
                 if (terminal == null) terminal = new Terminal(this, page, forma, this::refresh);
             } else if (train == null && gallery == null && forma.has(i, "surface") && "canvas".equals(decode(Native.tag(i)))
@@ -279,6 +282,10 @@ public final class Main extends Activity {
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
             if (view == null && shared != null) view = shared.create(i);
+            if (view == null && forma.has(i, "surface")) {
+                String name = decode(Native.surfaceName(i));
+                if (!name.isEmpty()) view = new SurfaceCanvas(this, i, name, this::refresh);
+            }
             if (view == null && gallery != null) view = gallery.create(i);
             if (view == null && parent >= 0 && exclusions[parent] && Native.kind(i) == Native.TEXT)
                 view = new TextFlow(this, i, forma);
@@ -299,6 +306,7 @@ public final class Main extends Activity {
             if (view instanceof Reflow.Window) flow[i] = ((Reflow.Window)view).content;
             if (view instanceof Orientation.Scroller) flow[i] = ((Orientation.Scroller) view).content;
             if (view instanceof Surfaces.Sections) flow[i] = ((Surfaces.Sections)view).content;
+            if (view instanceof SurfaceCanvas) flow[i] = ((SurfaceCanvas)view).content;
             if (view instanceof LinearLayout) {
                 flow[i] = (LinearLayout) view;
                 if (stacked[i]) {
@@ -594,6 +602,7 @@ public final class Main extends Activity {
         if (images != null) images.destroy();
         if (streams != null) streams.destroy();
         if (storm != null) storm.destroy();
+        for (View view : views) if (view instanceof SurfaceCanvas) ((SurfaceCanvas)view).close();
         for (View view : views) if (view instanceof MapView) ((MapView) view).destroy();
         for (View view : views) if (view instanceof Player) ((Player) view).destroy();
         if (playlist != null) playlist.destroy();
@@ -1234,6 +1243,7 @@ public final class Main extends Activity {
             if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
             if (!shown && view instanceof CanvasGallery.Tile) ((CanvasGallery.Tile)view).reset();
             if (view instanceof Images.Photo) ((Images.Photo) view).update(shown);
+            if (view instanceof SurfaceCanvas) ((SurfaceCanvas)view).sync(shown);
             if (!shown && reflow != null) reflow.hide(view);
             if (!shown) continue;
             int parent = Native.parent(i);

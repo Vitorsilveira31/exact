@@ -17,6 +17,11 @@ enum { EX_ROWS = 16, EX_KEYED_ROWS = 64, EX_ECHO_ROWS = 20, EX_COINS = 40 };
 enum { EX_COLUMN, EX_ROW, EX_TEXT, EX_BUTTON, EX_INPUT, EX_TOGGLE };
 // Localized apps select the first matching language before initialization.
 int ex_language(const char *tag);
+// Apps with worker operations register a synchronous callback before ex_init.
+// Arguments are a UTF-8 JSON array. Return the JSON reply length or -1 on failure.
+typedef int (*ExWorker)(const char *operation, const char *arguments, int mutation,
+                        char *reply, int capacity);
+void ex_set_worker(ExWorker invoke);
 const char *ex_language_tag(void);
 EX_API(ex_init) void ex_init(void);
 EX_API(ex_ready) int ex_ready(void);
@@ -66,6 +71,14 @@ EX_API(ex_dark) int ex_dark(int i, int dark);
 EX_API(ex_meter_fraction) double ex_meter_fraction(int i);
 EX_API(ex_meter_pinch) int ex_meter_pinch(int i, double scale);
 EX_API(ex_message) int ex_message(int i, const char *utf8);
+// Arguments are ordered. Positional arguments have an empty name.
+const char *ex_surface_name(int i);
+int ex_surface_count(int i);
+const char *ex_surface_arg_name(int i, int j);
+const char *ex_surface_arg_type(int i, int j);
+const char *ex_surface_arg_json(int i, int j);
+// A null record restores the initial projection for every reader of this name.
+int ex_surface_update(const char *name, const char *json);
 // A negative geolocation token means no provider is linked. Only a
 // positive token requests a position. The permission state is independent.
 enum { EX_GEO_UNKNOWN, EX_GEO_PROMPT, EX_GEO_GRANTED, EX_GEO_DENIED };

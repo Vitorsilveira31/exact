@@ -9,6 +9,7 @@ static char *pending_reads[MAX_PROVIDERS],*provider_names[MAX_PROVIDERS];
 static bool storm_used,album_used;
 static char *storm_counter;
 static int provider_count;
+static int worker_slots;
 static Type geo_type;
 static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
 static int page_focus_slot=-1;
@@ -23,6 +24,10 @@ static bool device_binding(char *name) {
 }
 static int stream_count;
 static bool meter_used;
+static int surface_projections;
+static struct { char *name; int slot,shape; } surface_reads[MAX_PROVIDERS];
+static int surface_slots;
+static bool android_surfaces(void) { return target && eq(target,"android"); }
 static bool flow_used, scheme_used, reflow_used;
 static int after_derive[MAX_PROVIDERS];
 
@@ -125,6 +130,7 @@ static bool wall_binding(const char *name) {
 #include "compile-live-list.h"
 #include "compile-activities.h"
 #include "compile-oracle.h"
+#include "compile-worker.h"
 #include "compile-origin.h"
 #include "compile-identity.h"
 #include "compile-mutations.h"
@@ -340,6 +346,19 @@ static void provider_decl(char *binding, char *id) {
         provider_reads[i]=format("service_value(&services[%d])",slot);
         pending_reads[i]=format("model.calls[%d].token",slot);
         failed_reads[i]=format("model.calls[%d].failed",slot);
+    } else if (eq(id,"exactSurface") && android_surfaces() &&
+               !json_member(json_member(manifest,"surfaces"),"meter")) {
+        char *name=string();
+        result=provider_result();
+        if (result<RECORD || result>=ARRAY) fail("expected a surface record");
+        int j=0;
+        while (j<surface_projections && !eq(surface_reads[j].name,name)) ++j;
+        int slot=j<surface_projections ? surface_reads[j].slot : surface_slots++;
+        surface_reads[surface_projections].name=name;
+        surface_reads[surface_projections].slot=slot;
+        surface_reads[surface_projections++].shape=result-RECORD;
+        provider_reads[i]=format("model.surface[%d]",slot);
+        pending_reads[i]=failed_reads[i]="0";
     } else if (eq(id,"exactSurface")) {
         if (meter_used || !take("\"meter\"")) fail("unknown or duplicate surface");
         result = provider_result();
@@ -586,7 +605,7 @@ static void provider_decl(char *binding, char *id) {
         shapes[card-RECORD].period=5;
         result=(Type)(result|ARRAY);
         provider_reads[i]=format("card_sequence(%d,%d,%s)",i,posts,n);
-    } else if (eq(id, "coins")) {
+    } else if (eq(id, "coins") && (!android_worker() || p[strspn(p," \t")]!=')')) {
         char *version=as(expression(0),NUMBER);
         result=provider_result();
         need("[");
@@ -608,6 +627,8 @@ static void provider_decl(char *binding, char *id) {
         if (test_oracle && payload.type>=RECORD && payload.type<ARRAY) {
             result=provider_result();
             provider_reads[i]=as(payload,result);
+        } else if (android_worker() && payload.type>=RECORD && payload.type<ARRAY) {
+            result=worker_decl(i,id,worker_arg(payload));
         } else {
             if (listen_used) fail("only one local listener supported");
             char *path = as(payload, STRING);
@@ -635,6 +656,8 @@ static void provider_decl(char *binding, char *id) {
         }
     } else if (test_oracle)
         result=oracle_decl(i,id);
+    else if (android_worker())
+        result=worker_decl(i,id,"");
     else
         fail("unsupported data provider '%s'", id);
     Expr reading=project(result,format("provider%d",i));

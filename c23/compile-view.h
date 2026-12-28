@@ -1181,7 +1181,7 @@ static void view(int parent, int level, char *visible) {
         } else if (web_target && caltrain && eq(tag, "iframe")) {
             n->kind = EX_COLUMN;
             n->tag = tag;
-        } else if ((caltrain || meter_used || terminal_surface || test_oracle) && eq(tag,"canvas")) {
+        } else if ((caltrain || meter_used || terminal_surface || test_oracle || android_canvas()) && eq(tag,"canvas")) {
             n->kind=EX_COLUMN;
             n->tag=tag;
         } else if (canvas_used && eq(tag,"canvas")) {
