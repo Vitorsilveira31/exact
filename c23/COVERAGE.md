@@ -24,8 +24,9 @@ adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
 matched 112 GTK window pairs at startup and after resizing. A separate
-Linux click test matched 41 of 60 frames before forcing a repaint.
-On Android, 31 states from six apps matched in Robolectric.
+Linux click test matched 61 of 80 frames with normal redraws. Both
+hosts matched all 80 when asked to repaint the whole window.
+On Android, 40 states from seven apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
@@ -33,7 +34,7 @@ listed below. The other apps still need direct visual comparisons.
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 14 | 25 |
-| Android (Robolectric) | 39 | 6 | 33 |
+| Android (Robolectric) | 39 | 7 | 32 |
 
 | App | Checks |
 | --- | --- |
@@ -229,6 +230,16 @@ by its expressions. Regeneration uses Python for the repository's
 grapheme data and Node with Unicode 17 for the other tables.
 
 ## Language checks
+
+The [ID and number tests](tests/string_ops.py) check `Id<T>`,
+`Id<T, string>` and `Id<T, number>`, including numeric fields in local
+records and optional projections. A required numeric ID starts at zero.
+The tests also check numeric GET replies, a JSON POST with an unquoted ID,
+rejection of a nonfinite value and a numeric mutation reply. C23 keeps
+canonical text internally.
+It still needs stricter type checks for IDs of different entities.
+`formatDecimal` accepts up to 20 places. `toFixed` and `formatNumber`
+accept up to 100.
 
 [Component defaults](tests/prop-defaults.contract) cover inline parameters
 and `props` blocks, including explicit false and zero, a function call,
@@ -532,9 +543,10 @@ The [math test](tests/real-math.mjs) checks six functions against the
 upstream Web kernels over 51,936 binary64 results, including signed zero.
 The [time tests](tests/elapsed.mjs) check 99 WebAssembly outputs, including
 skipped and repeated local times, and reject three invalid calls.
-Native C23 and WebAssembly also matched 3,330 labels in 30 locales,
+Native C23 and WebAssembly also matched 11,116 rows in 30 locales,
 including pt-BR, from the upstream [locale data](../engine/core-eval/tests/format_locales.json).
-These cover 2,340 durations and 990 relative times. The compiler includes
+These cover 7,786 number formats, 2,340 durations and 990 relative times.
+Some rows repeat the same number and options. The compiler includes
 the corresponding CLDR fields only when a Contract uses those functions.
 
 ~~~sh
@@ -562,9 +574,22 @@ The [multi-window test](tests/multi-window.mjs) also reads two Contracts
 embedded in [the original publication test](../web/tests/multi_window_1212.rs).
 It compares four additional frames and checks browser targets, link
 relationships, opaque reuse keys and focus calls. Both tests intercept
-`window.open` to check calls deterministically. Cross-tab session
-invalidation, operating system window placement and physical touch input
-remain outside these checks.
+`window.open` to check calls deterministically.
+
+The [session test](tests/window-session.mjs) uses both
+[sign-out examples](../web/tests/sign-out-windows-browser.test.mjs)
+with one sender and two receiving pages in the same Chromium context.
+Each engine acts as sender. The test compares the Rust and C23 receivers'
+pixels, tabs, visit IDs and history after each reset. It checks an unrelated
+app on the same origin, a second reset to the same URL and a held logout
+POST. A refused history write leaves the old view in place and sends
+no request. Each window waits for the POST before asking for a fresh session.
+Opening the protected tab directly exercises startup focus and the
+history change when sign-out selects a different tab.
+All responses are local. This covers a single guarded route, a local
+predicate or a static session GET, and no persistent response cache.
+Multiple guards, kept replies, operating system window placement and
+physical touch remain outside these comparisons.
 
 ~~~sh
 export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
@@ -1045,11 +1070,13 @@ the system librsvg library for the affected artwork.
 
 The [click comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
-Apple Vectors matched 16/16, Product Tabs 12/16, Forma Starter 8/16
-and Tier2 Text 5/12. The 19 differing frames contain 805 differing RGB
-pixels across 48,284,100 tested pixels, at button shadows and text edges.
-After a resize and return to the original size, all 44 frames in the
-three affected apps matched. The direct comparison remains **41/60**.
+Apple Vectors matched 16/16, Apple Appearance 20/20, Product Tabs 12/16,
+Forma Starter 8/16 and Tier2 Text 5/12. The direct comparison was
+**61/80**. The 19 differing frames contain 805 differing RGB pixels
+across 61,244,100 tested pixels, at button shadows and text edges.
+With `--full-redraw` on both GTK hosts, all **80/80** matched without
+an intervening resize. That option changes repaint cost. The comparison
+keeps incremental redraws as its default.
 
 ### Android
 
@@ -1064,18 +1091,20 @@ the plans in the original ARM64 APKs byte for byte.
 | hello | 1/1 | Opening screen |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
-| notes | 2/2 | HTTP 503 error and list after Retry with the original notes.json |
+| notes | 7/7 | List and detail errors, retries, editable note and Back |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
 | apple-list | 11/11 | Search, four original pages, pending and loaded rows, end of list and return to the top |
+| studio | 4/4 | Loading, board, refused selection and refreshed live card |
 
-All 11,465,040 pixels, label counts and test ID counts matched.
+All 14,793,600 pixels, label counts and test ID counts matched.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
-The 31-state total combines those 11 pairs with the previous 20 captures
-from the other five examples.
+The 40-state total includes the previous Hello, Apple Tabs and Apple
+Alerts comparisons and 25 states across the four apps with input fields.
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.
-Both were corrected in the Java host.
+The Java host now preserves those colors and caption sizes and aligns
+the text of a filled input when it loses focus.
 Four states exercise navigation before the product reply arrives.
 The test opens a detail, covers and uncovers it, then uses system Back
 to return to the pending list. Some states share the same image.
