@@ -101,7 +101,7 @@ final class Unsaid {
         assertEquals("ação teste", label(root, "f-lower"));
         input(root, "f-max", "123456789");
         assertEquals("12345", label(root, "f-max"));
-        assertEquals(EditorInfo.IME_ACTION_NEXT, input(root, "f-first", "A").getImeOptions());
+        assertEquals(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NEXT, input(root, "f-first", "A").getImeOptions());
         input(root, "f-second", "B");
         input(root, "f-last", "C").onEditorAction(EditorInfo.IME_ACTION_DONE);
         assertEquals("Submitted: A / B / C", label(root, "sent"));

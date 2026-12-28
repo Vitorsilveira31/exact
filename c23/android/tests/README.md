@@ -65,6 +65,11 @@ Live Video decodes a synthetic JPEG from a simulated chunked MJPEG stream,
 checks aspect fit, pause, resume, local pointer events and relay refusal.
 No socket connects to a real receiver.
 
+The editor tests also load `c23/tests/input-hints.contract` and the original
+`host/windows/tests/password.contract`. They check Android password masking,
+keyboard flags and selection when the same field switches between a password
+and a visible phone number.
+
 The Make target runs the persistence and input event tests followed by
 all 39 original apps. Koma runs twice to cover both entry points. Set
 `APPS` to select specific examples. The two fixture tests run in both cases.

@@ -21,6 +21,8 @@ run_widget_test() {
         source=tests/persist/app.contract
         suite=SettingsFixture
     fi
+    if test "$1" = input-hints; then source=tests/input-hints.contract; suite=InputHintsFixture; fi
+    if test "$1" = password; then source=../host/windows/tests/password.contract; suite=InputHintsFixture; fi
     if test "$1" = web-fixture/events; then suite=EventsFixture; fi
     if test "$1" = web-fixture/expr; then suite=ExprFixture; fi
     case "$1" in web-fixture/nodes|web-fixture/wprops) suite=ImageSourcesFixture ;; esac
@@ -78,5 +80,9 @@ for name in "$@"; do
     fi
     echo "$name"
     run_widget_test "$name" || errors=1
+    if [[ "$name" = editor ]]; then
+        run_widget_test input-hints || errors=1
+        run_widget_test password || errors=1
+    fi
 done
 exit "$errors"

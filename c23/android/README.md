@@ -28,6 +28,11 @@ that example, run `make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=
 
 ## Exact 3 examples
 
+Android masks password fields even when the contract requests a phone or
+email keyboard. A password with `inputmode="numeric"` uses the secure
+numeric keyboard. The host asks the IME to disable personalized learning
+for passwords and preserves the selection when a field changes type.
+
 See [Android rendering comparisons](compare/README.md) to run the original
 Rust and C23 implementations on the same Robolectric content surface.
 

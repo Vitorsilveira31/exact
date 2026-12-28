@@ -173,23 +173,6 @@ final class Surfaces {
     }
 
     void field(int i, EditText view) {
-        switch (forma.prop(i, "type")) {
-            case "email":
-                view.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-                view.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS);
-                break;
-            case "password":
-                view.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                view.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
-                break;
-            case "number":
-                view.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL
-                        | InputType.TYPE_NUMBER_FLAG_SIGNED);
-                break;
-        }
-        String hint = forma.prop(i, "enterkeyhint");
-        if (hint.equals("next")) view.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        if (hint.equals("done")) view.setImeOptions(EditorInfo.IME_ACTION_DONE);
         int max = Math.round(Forma.number(forma.prop(i, "maxlength")));
         if (max > 0) view.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
     }
@@ -338,32 +321,75 @@ final class Surfaces {
             field.setHintTextColor(color.isEmpty() ? field.defaultHints
                     : ColorStateList.valueOf(forma.color(i, color)));
         }
-        if (forma.has(i, "inputmode") || forma.has(i, "autocapitalize")) {
-            int type = InputType.TYPE_CLASS_TEXT;
-            switch (forma.prop(i, "inputmode")) {
-                case "email": type |= InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
-                case "url": type |= InputType.TYPE_TEXT_VARIATION_URI; break;
-                case "numeric": type = InputType.TYPE_CLASS_NUMBER; break;
-            }
-            if ((type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT)
+        String kind = forma.prop(i, "type");
+        String mode = forma.prop(i, "inputmode");
+        boolean secure = "password".equalsIgnoreCase(kind);
+        boolean multiline = "textarea".equals(decode(Native.tag(i)));
+        boolean noCorrections = "off".equals(forma.prop(i, "autocorrect"));
+        boolean noSpelling = "false".equals(forma.prop(i, "spellcheck"));
+        field.setShowSoftInputOnFocus(!"none".equals(mode) && !"true".equals(forma.prop(i, "readonly")));
+        int type = keyboard(kind, mode, secure);
+        if (!secure && (type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
+            if ((type & InputType.TYPE_MASK_VARIATION) == 0)
                 switch (forma.prop(i, "autocapitalize")) {
                     case "characters": type |= InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS; break;
                     case "words": type |= InputType.TYPE_TEXT_FLAG_CAP_WORDS; break;
+                    case "on":
                     case "sentences": type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; break;
                 }
-            if (field.getInputType() != type) field.setInputType(type);
+            if (noCorrections || noSpelling) type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         }
-        String hint = forma.prop(i, "enterkeyhint");
-        if ("next".equals(hint)) field.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        else if ("done".equals(hint)) field.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        else if ("send".equals(hint)) field.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        else if ("search".equals(forma.prop(i, "type"))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        else if ("text".equals(forma.prop(i, "type"))) field.setImeOptions(EditorInfo.IME_ACTION_UNSPECIFIED);
+        if (field.getInputType() != type) {
+            // setInputType changes the font and can move the cursor on a reveal.
+            Typeface face = field.getTypeface();
+            int start = field.getSelectionStart(), end = field.getSelectionEnd();
+            field.setInputType(type);
+            if (multiline && field.isSingleLine()) field.setSingleLine(false);
+            if (face != null) field.setTypeface(face);
+            if (start >= 0 && end >= 0) field.setSelection(start, end);
+        }
+        int ime;
+        switch (forma.prop(i, "enterkeyhint")) {
+            case "next": ime = EditorInfo.IME_ACTION_NEXT; break;
+            case "done": ime = EditorInfo.IME_ACTION_DONE; break;
+            case "send": ime = EditorInfo.IME_ACTION_SEND; break;
+            case "go": ime = EditorInfo.IME_ACTION_GO; break;
+            case "search": ime = EditorInfo.IME_ACTION_SEARCH; break;
+            default: ime = "search".equals(kind) ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_UNSPECIFIED;
+        }
+        ime |= EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        if (secure) ime |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        if (field.getImeOptions() != ime) field.setImeOptions(ime);
         String complete = forma.prop(i, "autocomplete");
-        if (!complete.isEmpty()) {
-            field.setImportantForAutofill("off".equals(complete) ? View.IMPORTANT_FOR_AUTOFILL_NO
-                    : View.IMPORTANT_FOR_AUTOFILL_AUTO);
-            field.setAutofillHints(complete.endsWith("name") ? new String[]{View.AUTOFILL_HINT_NAME} : null);
+        String hint = null;
+        if (complete.endsWith("username")) hint = View.AUTOFILL_HINT_USERNAME;
+        else if (complete.endsWith("name")) hint = View.AUTOFILL_HINT_NAME;
+        else if (complete.endsWith("password")) hint = View.AUTOFILL_HINT_PASSWORD;
+        else if (complete.endsWith("email")) hint = View.AUTOFILL_HINT_EMAIL_ADDRESS;
+        else if (complete.endsWith("tel")) hint = View.AUTOFILL_HINT_PHONE;
+        boolean disabled = "off".equals(complete) || noCorrections && noSpelling;
+        field.setImportantForAutofill(hint != null ? View.IMPORTANT_FOR_AUTOFILL_YES
+                : disabled ? View.IMPORTANT_FOR_AUTOFILL_NO : View.IMPORTANT_FOR_AUTOFILL_AUTO);
+        field.setAutofillHints(hint == null ? null : new String[]{hint});
+    }
+
+    // FieldTraits.kt gives password masking priority over keyboard hints.
+    // Only a numeric PIN has a separate secure Android input class.
+    private static int keyboard(String kind, String mode, boolean secure) {
+        if (secure) return "numeric".equals(mode)
+                ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        switch (mode.isEmpty() ? kind : mode) {
+            case "email": return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+            case "url": return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+            case "numeric": return InputType.TYPE_CLASS_NUMBER;
+            case "decimal": return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+            case "tel": return InputType.TYPE_CLASS_PHONE;
+            case "number": return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    | InputType.TYPE_NUMBER_FLAG_SIGNED;
+            default: return InputType.TYPE_CLASS_TEXT;
         }
     }
 

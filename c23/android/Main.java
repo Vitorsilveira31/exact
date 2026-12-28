@@ -867,7 +867,6 @@ public final class Main extends Activity {
                         forma.simpleColors && !multiline);
                 surfaces.field(i, field);
                 if (book != null) book.limit(field);
-                if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
                 if (multiline) {
                     field.setSingleLine(false);
                     field.setGravity(Gravity.TOP | Gravity.START);
