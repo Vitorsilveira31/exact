@@ -16,8 +16,16 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = QUALIFIERS)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class RustRender {
-    @Test fun render() {
+open class RustRender {
+    internal open fun boot(activity: Activity, plan: ByteArray, planFile: File, measurer: TextMeasurer,
+                           waker: AuthFenceWaker): Long =
+        createStandalone(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
+            windowFont(activity.resources.displayMetrics, null), 0f, 0f, 0f, 0f, false, measurer, waker)
+
+    internal open fun exerciseModule(activity: Activity, handle: Long, press: (String) -> Unit,
+                                     capture: (String, String) -> Unit) = check(false) { "Missing module for $APP" }
+
+    @Test open fun render() {
         Native.ensureLoaded()
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
@@ -39,7 +47,7 @@ class RustRender {
         }
         val measurer = TextMeasurer(dm.density)
         val planFile = File(checkNotNull(System.getProperty("plan")))
-        if (APP == "apple-vectors" || photos != null) {
+        if (APP == "apple-vectors" || APP == "frame" || photos != null) {
             // Robolectric has no application APK here. Attach the same
             // baked catalogue that the upstream Android packager supplies.
             val path = planFile.resolveSibling(if (photos == null) "vectors.apk" else "images.apk")
@@ -57,8 +65,7 @@ class RustRender {
         val waker = object : AuthFenceWaker {
             override fun onAuthFenceWake() { ++ready }
         }
-        val handle = createStandalone(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
-            windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer, waker)
+        val handle = boot(activity, plan, planFile, measurer, waker)
         check(handle != 0L) { "JNI boot rejected" }
         fun reply() {
             check(ready == 1) { "Expected one pending source reply, found $ready" }
@@ -66,6 +73,7 @@ class RustRender {
             check(wake(handle, SystemClock.uptimeMillis()))
         }
         var fields: ExactFieldHost? = null
+        var views: NativeViewsRun? = null
         try {
             theme.bootSession(handle, palette)
             photos?.bind(images, scene, handle)
@@ -83,14 +91,15 @@ class RustRender {
                 }, {})
             canvas.becomeGround()
             vectors.attach(scene)
-            val surface = if (APP in setOf("apple-fields", "apple-list", "notes", "studio", "files")) {
-                val root = FrameLayout(activity)
-                root.addView(canvas)
+            if (APP == "frame" || APP == "stocktake") views = NativeViewsRun(activity, scene, canvas, handle)
+            val surface = if (APP in setOf("apple-fields", "apple-list", "notes", "studio", "files", "stocktake")) {
+                val root = views?.surface ?: FrameLayout(activity).apply { addView(canvas) }
                 fields = ExactFieldHost(activity, activity.packageName, root, scene, canvas,
                     onDispatchText = { id, rev, gen, value, secure, settled ->
                         check(!secure && scene.nodes[id]?.testId == when (APP) {
                             "notes" -> "title"
                             "studio" -> "colour"
+                            "stocktake" -> "code"
                             "apple-list" -> "search"
                             else -> error("Unexpected edit")
                         })
@@ -100,7 +109,7 @@ class RustRender {
                     onDispatchEnd = { _, _, _, _, _, _ -> error("Unexpected submit") },
                     onDispatchFocus = { _, _, _, _ -> })
                 root
-            } else canvas
+            } else views?.surface ?: canvas
             activity.setContentView(surface)
             canvas.requestFocus()
             layout(surface)
@@ -123,9 +132,11 @@ class RustRender {
                     check(++count <= 32) { "Scene failed to settle" }
                     val flight = Native.inFlightSeq(handle)
                     canvas.syncAccessibilityTrackingBeforeDelta()
-                    scene.applyDelta(delta)
-                    canvas.onSceneUpdated()
-                    check(Native.acknowledgeDelta(handle, flight, scene.revision, scene.generation))
+                    if (views != null) views.apply(delta, flight) else {
+                        scene.applyDelta(delta)
+                        canvas.onSceneUpdated()
+                        check(Native.acknowledgeDelta(handle, flight, scene.revision, scene.generation))
+                    }
                     if (photos != null)
                         syncSceneImageDemands(scene, images, dm.density, WIDTH.toFloat(), HEIGHT.toFloat())
                 }
@@ -151,7 +162,7 @@ class RustRender {
                     it.sync(false)
                     val expected = when (APP) {
                         "apple-fields" -> 3
-                        "studio", "files" -> 1
+                        "studio", "files", "stocktake" -> 1
                         "notes" -> if (phase.endsWith("detail")) 1 else 0
                         else -> if (phase in setOf("initial", "search", "changed")) 1 else 0
                     }
@@ -167,7 +178,25 @@ class RustRender {
                     "press $tag: ${Native.lastError(handle)}"
                 }
             }
-            if (APP == "hello") {
+            if (APP == "stocktake") {
+                capture("initial", "Try LIME-42")
+                val field = checkNotNull(fields).bindings.values.single().view
+                check(field.text.isEmpty())
+                field.setText("A.4")
+                capture("typed", "Try LIME-42")
+                check(field.text.toString() == "A.4")
+                checkNotNull(views).checkStock()
+            } else if (views != null) {
+                views.exerciseFrame(::press) { phase, label -> capture(phase, label) }
+            } else if (APP == "sentry") {
+                syncScene("initializing")
+                fun disabled(tag: String) = scene.nodes.values.single { it.testId == tag }.isDisabled
+                check(disabled("send") && disabled("message"))
+                exerciseModule(activity, handle, ::press) { phase, label -> capture(phase, label) }
+                check(!disabled("send") && !disabled("message"))
+            } else if (APP == "process-identity") {
+                exerciseModule(activity, handle, ::press) { phase, label -> capture(phase, label) }
+            } else if (APP == "hello") {
                 capture("initial", "Hello world")
             } else if (APP == "koma") {
                 capture("initial", "Press Control+Shift+PrintScreen to capture once.")
@@ -555,6 +584,7 @@ class RustRender {
             check(Native.takeHttpRequests(handle) == null)
             check(ready == 0)
         } finally {
+            views?.close()
             fields?.destroy()
             controller.pause().stop().destroy()
             images.shutdown()

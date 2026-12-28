@@ -134,6 +134,10 @@ public final class SurfaceCapture {
     }
 
     public static void draw(View view, String phase, String data, Runnable afterDraw) throws Exception {
+        draw(view, phase, data, afterDraw, OUT);
+    }
+
+    public static void draw(View view, String phase, String data, Runnable afterDraw, File out) throws Exception {
         layout(view);
         Bitmap img = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(img);
@@ -155,12 +159,12 @@ public final class SurfaceCapture {
         StringBuilder fields = new StringBuilder();
         fieldTraits(view, fields);
         if (afterDraw != null) afterDraw.run();
-        if (!OUT.isDirectory() && !OUT.mkdirs()) throw new AssertionError("Cannot open "+OUT);
-        try (FileOutputStream sink = new FileOutputStream(new File(OUT, phase + ".png"))) {
+        if (!out.isDirectory() && !out.mkdirs()) throw new AssertionError("Cannot open "+out);
+        try (FileOutputStream sink = new FileOutputStream(new File(out, phase + ".png"))) {
             if (!img.compress(Bitmap.CompressFormat.PNG, 100, sink)) throw new AssertionError("PNG");
         }
-        Files.writeString(new File(OUT, phase + ".tsv").toPath(), data);
-        Files.writeString(new File(OUT, phase + ".fields").toPath(), fields);
+        Files.writeString(new File(out, phase + ".tsv").toPath(), data);
+        Files.writeString(new File(out, phase + ".fields").toPath(), fields);
         img.recycle();
         System.out.println(APP + " / " + phase + " rendered");
     }

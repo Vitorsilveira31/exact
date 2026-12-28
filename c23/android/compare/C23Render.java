@@ -26,6 +26,7 @@ import static dev.exact.c23.Widgets.*;
 public final class C23Render {
     private ScrollView page;
     private View root;
+    private java.io.File output = OUT;
 
     private void visit(StringBuilder data, View view, int x, int y) {
         // Match RustRender's visible labels and IDs, including ancestor opacity.
@@ -49,7 +50,7 @@ public final class C23Render {
         ModernFixture.displayed(root,label);
         StringBuilder data = new StringBuilder();
         visit(data,root,0,0);
-        draw(page,phase,data.toString());
+        draw(page,phase,data.toString(),null,output);
     }
 
     private void afterClose(Dialog dialog, String phase, String state, int cancels) throws Exception {
@@ -86,11 +87,33 @@ public final class C23Render {
     }
 
     @Test public void render() throws Exception {
+        renderIdentity(null);
+    }
+
+    public void renderIdentity(java.util.function.Function<android.app.Activity,String> identity) throws Exception {
         var controller = Robolectric.buildActivity(Main.class);
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
         Main main = controller.get();
+        var reads = new java.util.concurrent.Semaphore(0);
+        if ("frame".equals(APP) || "stocktake".equals(APP)) FrameExercise.prepare();
+        if (identity != null) {
+            assertEquals("process-identity", APP);
+            output = new java.io.File(OUT.getParentFile(), "c23");
+            // setup() can run the main looper before returning. Publish each
+            // module response only after its pending frame has been drawn.
+            main.processIdentity = () -> {
+                try {
+                    assertTrue(reads.tryAcquire(25, java.util.concurrent.TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+                return org.json.JSONObject.quote(identity.apply(main)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            };
+        }
         main.connections = url -> new Reply(url,requests);
         main.sockets = () -> { throw new AssertionError("unexpected socket"); };
+        if ("sentry".equals(APP)) main.sockets = () -> { throw new java.io.IOException("offline"); };
         StudioFixture studio = new StudioFixture();
         if ("studio".equals(APP)) main.sockets = studio;
         ImagesFixture photos = "apple-images".equals(APP) ? new ImagesFixture() : null;
@@ -100,7 +123,29 @@ public final class C23Render {
             ViewGroup content = main.findViewById(android.R.id.content);
             page = (ScrollView)content.getChildAt(0);
             root = page.getChildAt(0);
-            if ("hello".equals(APP)) {
+            if ("frame".equals(APP)) {
+                FrameExercise.exercise(main, root, this::capture);
+            } else if ("stocktake".equals(APP)) {
+                StockRun.exercise(main, root, this::capture);
+            } else if ("sentry".equals(APP)) {
+                capture("initial", "Send test error");
+                assertTrue(root.findViewWithTag("send").isEnabled());
+                assertTrue(root.findViewWithTag("message").isEnabled());
+                assertNull(root.findViewWithTag("event-id"));
+            } else if ("process-identity".equals(APP)) {
+                assertNotNull(identity);
+                String id = identity.apply(main);
+                for (int i = 0; i < 2; i++) {
+                    if (i > 0) tap(root,"refresh");
+                    assertTrue(Native.requestToken(0) > 0);
+                    assertNull(root.findViewWithTag("identity"));
+                    capture(i == 0 ? "initial" : "refreshing", "Read again");
+                    reads.release();
+                    LoopbackFixture.await(() -> Native.requestToken(0) == 0);
+                    assertEquals(id, label(root, "identity"));
+                    capture(i == 0 ? "loaded" : "refreshed", id);
+                }
+            } else if ("hello".equals(APP)) {
                 capture("initial","Hello world");
             } else if ("koma".equals(APP)) {
                 var result = new java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<Boolean>>();

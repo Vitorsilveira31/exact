@@ -19,19 +19,23 @@ out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
 java="$out/java"
 mkdir "$java"
-apps=(koma sdui-demo apple-images apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+modules=(process-identity frame stocktake)
+apps=("${modules[@]}" sentry koma sdui-demo apple-images apple-navigation product-tabs apple-appearance
+      apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
 # The separate Files diagnostic must never contribute to the original app totals.
 if [[ $# == 1 && $1 == --probe-files ]]; then
     apps=(files)
+elif [[ $# == 1 && $1 == --modules-only ]]; then
+    apps=("${modules[@]}")
 elif [[ $# != 0 ]]; then
-    echo "Usage: bash run.sh [--probe-files]" >&2
+    echo "Usage: bash run.sh [--probe-files|--modules-only]" >&2
     exit 2
 fi
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
 plans=("${apps[@]}")
-if [[ ${1:-} == --probe-files ]]; then plans+=(apple-text); fi
+if [[ $# != 0 ]]; then plans+=(apple-text); fi
 for app in "${plans[@]}"; do
     dir="$out/$app"
     mkdir "$dir"
@@ -54,14 +58,29 @@ src="$root/android/hybrid/app/src/main/java/exact/android"
 shopt -s globstar
 javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "$java" \
     "$root"/c23/android/*.java "$root"/c23/android/tests/*.java
+if [[ ${1:-} != --probe-files ]]; then
+    ZXING=${ZXING:-$root/apps/stocktake/modules/labels/android/core-3.5.3.jar}
+    echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $ZXING" | shasum -a 256 -c -
+    javac --release 11 -cp "$sdk:$ZXING:$java" -proc:none -d "$java" "$root"/c23/android/stock/*.java
+fi
 
 # Match the Kotlin sources selected by android/hybrid/build.sh for this plan.
 # Reuse identical combinations. The stub and real implementations can have
 # different Kotlin signatures, so compile RustRender against each host.
 compile_host() {
-    local sources path kotlin classpath lib
+    local sources path kotlin classpath lib tests extra=
     mkdir "$host" "$test"
     sources=("$out/WindowFont.kt")
+    if [[ $app == stocktake ]]; then extra=:$ZXING; fi
+    if [[ $app == sentry ]]; then sources+=("$src/clock/ExactWallClock.kt"); fi
+    if [[ -d $dir/src ]]; then
+        sources+=("$src/localcalls/ExactLocalCalls.kt" "$dir"/src/**/*.kt)
+        if [[ -f $dir/src/nv_entry.kt ]]; then
+            sources+=("$src"/nativeviews/*.kt)
+        else
+            sources+=("$src/nativeviews/ExactNativeApi.kt" "$src/ibex/ExactIbexBoot.kt")
+        fi
+    fi
     if [[ $linked == 1 ]]; then
         sources+=("$src/sources/RustSources.kt" "$src"/keyboard/{Shortcuts,KeyNames,KeySurface}.kt
             "$src/fields/FieldCommands.kt" "$src/lists/ListReveals.kt" "$src/press/ContextPress.kt"
@@ -69,6 +88,10 @@ compile_host() {
     fi
     for path in "$src"/**/*.kt; do
         case ${path##*/} in
+            ExactLocalCallsStub.kt) [[ ! -d $dir/src ]] || continue;;
+            ExactWallClockStub.kt) [[ $app != sentry ]] || continue;;
+            ExactIbexBootStub.kt) [[ ! -f $dir/app.ibc ]] || continue;;
+            ExactNativeViewHostStub.kt) [[ ! -f $dir/src/nv_entry.kt ]] || continue;;
             RustSourcesStub.kt|ShortcutsStub.kt|KeySurfaceStub.kt|FieldCommandsStub.kt|ListRevealsStub.kt|\
             ContextPressStub.kt|TapPositionsStub.kt|PopoverStub.kt|PopoverAnchorStub.kt)
                 [[ $linked == 0 ]] || continue
@@ -103,15 +126,18 @@ compile_host() {
         fi
     done
     kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
-    "${kotlin[@]}" -cp "$sdk:$stdlib" "${sources[@]}" -d "$host"
+    "${kotlin[@]}" -cp "$sdk:$stdlib$extra" "${sources[@]}" -d "$host"
     javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
-        "$here"/{SurfaceCapture,C23Render,FilesRun}.java "$here/../tests/PhotoData.java"
+        "$here"/{SurfaceCapture,C23Render,FilesRun,FrameExercise,StockRun}.java "$here/../tests/PhotoData.java"
 
-    classpath="$sdk:$stdlib:$host:$test"
+    classpath="$sdk:$stdlib:$host:$test:$java"
     for lib in "$deps"/*.jar; do
         [[ $lib == *android-all-* ]] || classpath="$classpath:$lib"
     done
-    "${kotlin[@]}" -cp "$classpath" -Xfriend-paths="$host" "$here"/{RustRender,ImageRun}.kt -d "$test"
+    tests=("$here"/{RustRender,ImageRun,NativeViewsRun}.kt)
+    if [[ $app == process-identity ]]; then tests+=("$here"/{ModuleRun,IdentityRun}.kt); fi
+    if [[ $app == sentry ]]; then tests+=("$here"/{ModuleRun,ReporterRun,ReporterProvider}.kt); fi
+    "${kotlin[@]}" -cp "$classpath" -Xfriend-paths="$host" "${tests[@]}" -d "$test"
 }
 
 render() {
@@ -130,10 +156,31 @@ for app in "${apps[@]}"; do
     flags=$("$core_link" --has-colour-roles --has-progress --has-link-role --has-app-sources "$dir/app.plan")
     [[ $flags =~ ^[01]\ [01]\ [01]\ [01]$ ]] || { echo "Unexpected host features for $app" >&2; exit 1; }
     read -r palette progress links linked <<< "$flags"
-    host="$out/host-$palette$progress$links$linked"
-    test="$out/test-$palette$progress$links$linked"
+    variant=$palette$progress$links$linked
+    runtime=
+    if [[ $app == process-identity || $app == sentry || $app == frame || $app == stocktake ]]; then
+        # GeneratedLocalCalls belongs to exactly one app. A worker's exports
+        # come from the IBC file rather than a linked Rust source registry.
+        variant=$app
+        stage=("$dir/app.plan" "$root/apps/$app" "$dir/src")
+        if [[ $app == process-identity || $app == sentry ]]; then
+            [[ -s $dir/app.ibc ]] || { echo 'Missing app.ibc. Check the TypeScript tools.' >&2; exit 2; }
+            stage+=("$dir/app.ibc")
+            linked=0
+        fi
+        if [[ $app == stocktake ]]; then runtime=:$ZXING; fi
+        if [[ $app == sentry ]]; then
+            # Only test the startup reply. Never link or initialize a reporter SDK.
+            mkdir "$dir/src"
+            cp "$root/android/tool/src/LocalValues.kt" "$dir/src/"
+        else
+            "$android_tool" stage-native-views "${stage[@]}"
+        fi
+    fi
+    host="$out/host-$variant"
+    test="$out/test-$variant"
     if [[ ! -d $host ]]; then compile_host; fi
-    if [[ $app == apple-vectors ]]; then
+    if [[ $app == apple-vectors || $app == frame ]]; then
         mkdir "$dir/assets"
         "$android_tool" bake-vectors "$dir/app.plan" "$dir/assets/vectors.bin"
         "$JAVA_HOME/bin/jar" --create --file "$dir/vectors.apk" --no-manifest -C "$dir" assets
@@ -148,7 +195,10 @@ for app in "${apps[@]}"; do
         -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
         "$root/c23/exact.c" "$root/c23/android/bridge.c" -lm -o "$dir/libexact.so"
     libs=$(dirname "$(realpath "$jni")")
-    if [[ $linked == 1 ]]; then
+    if [[ -d $dir/src ]]; then
+        libs="$libs/modules"
+        [[ -r "$libs/libexact_android.so" ]] || { echo "Missing JNI for local modules" >&2; exit 2; }
+    elif [[ $linked == 1 ]]; then
         libs="$libs/$app"
         [[ -r "$libs/libexact_android.so" ]] || { echo "Missing linked provider for $app" >&2; exit 2; }
     fi
@@ -172,8 +222,15 @@ for app in "${apps[@]}"; do
         [[ $flags == "$("$core_link" --has-colour-roles --has-progress --has-link-role --has-app-sources "$dir/probe/app.plan")" ]]
         plan="$dir/probe/app.plan"
     fi
-    render rust "$host:$stdlib" "$libs" exact.android.RustRender
+    if [[ $app == process-identity ]]; then
+        # Run both hosts in one sandbox with the process-scoped module.
+        render rust "$host:$stdlib:$java" "$libs:$dir" exact.android.IdentityRun
+        continue
+    fi
+    entry=exact.android.RustRender
+    if [[ $app == sentry ]]; then entry=exact.android.ReporterRun; fi
+    render rust "$host:$stdlib$runtime" "$libs" "$entry"
     plan="$dir/app.plan"
-    render c23 "$java" "$dir" dev.exact.c23.C23Render
+    render c23 "$java$runtime" "$dir" dev.exact.c23.C23Render
 done
 python3 "$here/compare.py" "$out" "$@"

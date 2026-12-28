@@ -13,11 +13,22 @@ export RUSTFLAGS="--cfg exact_android_canvas --cfg exact_android_open_url --cfg 
 --cfg exact_hrefs --cfg exact_android_image_events --cfg exact_android_image_sizes --cfg exact_route_sheets"
 RUSTFLAGS=${RUSTFLAGS//$'\n'/ }
 options=(--offline --locked -j 1 -p exact-android --lib)
-if [[ $# == 0 ]]; then
-    cargo build "${options[@]}"
-elif [[ $# != 1 || $1 != --providers-only ]]; then
-    echo "Usage: bash build-jni.sh [--providers-only]" >&2
+if [[ $# -gt 1 || ($# == 1 && $1 != --providers-only && $1 != --modules-only) ]]; then
+    echo "Usage: bash build-jni.sh [--providers-only|--modules-only]" >&2
     exit 2
+fi
+if [[ $# == 0 ]]; then cargo build "${options[@]}"; fi
+
+# Isolate Cargo's output so enabling the worker cannot overwrite the plain JNI.
+if [[ ${1:-} != --providers-only ]]; then
+    (
+        RUSTFLAGS+=" --cfg exact_scene_admission --cfg exact_local_calls --cfg exact_native_views --cfg exact_wall_clock"
+        cargo build "${options[@]}" --features ibex-carrier,app-modules,clipboard-writer \
+            --target-dir "$CARGO_TARGET_DIR/modules"
+        mkdir -p "$CARGO_TARGET_DIR/debug/modules"
+        cp "$CARGO_TARGET_DIR/modules/debug/libexact_android.so" "$CARGO_TARGET_DIR/debug/modules/"
+    )
+    if [[ $# != 0 ]]; then exit 0; fi
 fi
 
 # The source registry belongs to the app's cdylib. Compile the shared host
