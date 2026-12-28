@@ -137,7 +137,8 @@ const settings = settingsPlan(app, Array.from({length: persist ? ex.ex_persist_c
 const localized = !!ex.ex_language;
 const permission = Array.from({length:ex.ex_service_count()},(_,i)=>i)
   .filter(i=>read(ex.ex_service_name(i))==='geolocationPermission');
-const lineMenus=indices.filter(i=>tag(i)==='select' && Array.from({length:ex.ex_style_count(i)},
+const selects=indices.filter(i=>tag(i)==='select');
+const lineMenus=selects.filter(i=>Array.from({length:ex.ex_style_count(i)},
   (_,j)=>read(ex.ex_style_key(i,j))).includes('option-lines'));
 // Match web/src/option_lines.rs. In browsers without customizable
 // selects the native picker still sees both lines as one option text.
@@ -165,6 +166,9 @@ if (gestureStyles.has('markup')) {
 }
 const bundledVideo=!player && indices.some(i=>tag(i)==='video');
 const dynamic = bundledVideo || linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || !!ex.ex_page_focus || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+  // A controlled select can be the only interactive element. Without
+  // syncChoice a browser selects the first item even for an unmatched ID.
+  selects.some(i=>ex.ex_has_text(i)) || flags.includes('#define EX_SELECT_ACTION 1') ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
@@ -462,7 +466,7 @@ if (ex.ex_build_page || snapshots) {
     EVENT_STREAMS: streams, STREAM_MARKDOWN: !!streams && app.web_live_markdown===true,
     LOCAL_READS: localReads && localReads.map(([, ,params])=>params),
     OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
-    SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
+    SELECTS: selects.length>0, LINE_MENUS: lineMenus.length ? lineMenus : null,
     LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
     READ_BOXES: !!ex.ex_read_boxes, RESIZE_EVENTS: resizeEvents,
     COLOR_ROLES: roles, LIVE_GROUND: liveGround && !panelRoot, ROOT_SNAPSHOT: liveGround, MARKUP: gestureStyles.has('markup'), CONTRAST: !!ex.ex_viewport_contrast,

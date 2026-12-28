@@ -187,6 +187,7 @@ test-compiler: build/contract
 	build/grapheme/locale ../engine/stdlib/src/language_tags.tsv
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/string_ops.py build/contract
 	python3 tests/id_types.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/id_routes.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/native_lists.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 tests/source_timeout.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 tests/web_styles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -315,6 +316,7 @@ compare-web-controls:
 	$(BUN) tests/contract-views.mjs --compare-controls
 	$(BUN) tests/local-read.mjs --compare
 	$(BUN) tests/route-icons.mjs --compare
+	$(BUN) tests/id-navigation.mjs
 	$(BUN) tests/live-replies.mjs --compare
 	$(BUN) tests/video-part-frames.mjs
 

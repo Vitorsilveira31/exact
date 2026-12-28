@@ -20,13 +20,14 @@ static char *location_span(char *text) {
 // URL literals use the same escaping as other Contract strings.
 typedef struct {
     char *name, *fallback;
-    bool identity, boolean;
+    bool identity, boolean, integer, negative, empty_default, read_as_text;
+    EnumDecl *choices;
 } QueryDecl;
 static QueryDecl queries[MAX_LINES];
-static int query_count;
+static int query_count, parameter_count;
 typedef struct {
-    QueryDecl *query;
-    int queries;
+    QueryDecl *query, *captures;
+    int queries, capture_count;
     char *name, *pattern, *detents, *component;
     int parent, tab, window;
     bool build, never;
@@ -61,25 +62,92 @@ static QueryDecl *route_query(const RouteDecl *route, const char *key) {
     return NULL;
 }
 
+static bool typed_routes;
+static void route_kind(QueryDecl *param, char *kind) {
+    if (eq(kind,"string")) return;
+    param->boolean=eq(kind,"bool");
+    param->negative=eq(kind,"int");
+    param->integer=param->negative || eq(kind,"uint");
+    if (!param->boolean && !param->integer) {
+        param->choices=enum_for(enum_type(kind));
+        if (!param->choices) fail("unknown route parameter type '%s'",kind);
+    }
+}
+
+static void route_captures(RouteDecl *route) {
+    route->captures=queries+parameter_count;
+    const char *at=route->pattern_text;
+    while ((at=strstr(at,"/:"))) {
+        if (parameter_count==MAX_LINES) fail("too many route parameters");
+        QueryDecl *param=queries+parameter_count++;
+        ++route->capture_count;
+        at+=2;
+        size_t n=strcspn(at,":/");
+        if (!n) fail("expected path parameter");
+        for (size_t i=0;i<n;++i)
+            if (!alpha(at[i]) && !(i && digit(at[i]))) fail("invalid path parameter");
+        param->name=format("%.*s",(int)n,at);
+        at+=n;
+        if (*at!=':') continue;
+        ++at;
+        while (*at==' ') ++at;
+        n=strcspn(at,"/");
+        route_kind(param,format("%.*s",(int)n,at));
+        at+=n;
+        if (param->choices || param->negative || param->boolean) typed_routes=true;
+    }
+}
+
+static bool route_integer(const char *text, bool signed_value) {
+    if (signed_value && *text=='-') {
+        ++text;
+        if (*text=='0') return false;
+    }
+    size_t n=strspn(text,"0123456789");
+    return n && !text[n] && (n==1 || *text!='0') &&
+           (n<16 || (n==16 && strcmp(text,"9007199254740991")<=0));
+}
+
+static void query_default(QueryDecl *q) {
+    q->fallback="\"\"";
+    if (!take("=")) return;
+    space();
+    char literal[CAP];
+    if (*p=='"') {
+        q->fallback=string();
+        if (!decoded_bytes(q->fallback,literal)) fail("invalid query default");
+    } else {
+        char *start=p;
+        if (alpha(*p)) name();
+        else {take("-");number_literal();}
+        if (p-start>=CAP) fail("oversized query default");
+        memcpy(literal,start,p-start);
+        literal[p-start]=0;
+        q->fallback=format("\"%s\"",literal);
+    }
+    if (!*literal) q->empty_default=q->boolean || q->integer || q->choices;
+    else if ((q->boolean && !eq(literal,"true") && !eq(literal,"false")) ||
+             (q->integer && !route_integer(literal,q->negative)) ||
+             (q->choices && !find_variant(q->choices,literal)))
+        fail("route-param-type: invalid default for '%s'",q->name);
+}
+
 static void route_queries(RouteDecl *route) {
-    route->query=queries+query_count;
+    route->query=queries+parameter_count;
     do {
-        if (query_count==MAX_LINES) fail("too many query parameters");
-        QueryDecl *query=&queries[query_count++];
+        if (parameter_count==MAX_LINES) fail("too many query parameters");
+        ++query_count;
+        QueryDecl *query=&queries[parameter_count++];
         query->name=name();
         if (route_query(route,query->name)) fail("duplicate query parameter '%s'",query->name);
         space();
         if (*p==':' && !end()) {
             need(":");
-            query->boolean=web_target && take("bool");
-            if (!query->boolean) need("string");
+            route_kind(query,name());
+            if (query->integer || query->boolean || query->choices) typed_routes=true;
         }
         query->identity=take("identity");
-        if (query->boolean) {
-            need("=");
-            if (take("true")) query->fallback="\"true\"";
-            else {need("false");query->fallback="\"false\"";}
-        } else query->fallback=take("=") ? string() : "\"\"";
+        query_default(query);
         if (!query->identity) query->identity=take("identity");
         ++route->queries;
     } while (take("&"));
@@ -87,72 +155,80 @@ static void route_queries(RouteDecl *route) {
 
 // Match the outlet's declared props, without inserting query defaults
 // into the visit URL or changing a direct searchParam read.
-static Expr outlet_argument(const RouteDecl *route,char *key,Expr fallback) {
+static Expr outlet_argument(const RouteDecl *route,char *key,Type type,Expr fallback) {
     char *visit=route->width ? format("nav_recent(%s,\"%s\")",active_stack,route->name)
                              : format("nav_top(%s)",active_stack);
-    QueryDecl *query=route_query(route,key);
-    if (query) {
-        char *span=format("nav_query(%s,%s,\"%s\")",buffer(),visit,key);
-        if (!eq(query->fallback,"\"\"")) span=format("nav_default(%s,%s)",span,query->fallback);
-        if (query->boolean) return (Expr){BOOL,format("equal(nav_string(%s),\"true\")",span)};
-        return (Expr){STRING,location_string(span)};
-    }
-    const char *path=route->pattern_text;
-    while (path && (path=strstr(path,"/:"))) {
-        path+=2;
-        size_t n=strcspn(path,"/");
-        size_t k=strlen(key);
-        if (n<k || strncmp(path,key,k)) continue;
-        if (n==k+6 && !strncmp(path+k,": uint",6))
+    Type text=id_type(type) && !numeric_id(type) ? type : STRING;
+    QueryDecl *param=NULL;
+    for (int i=0;i<route->capture_count;++i)
+        if (eq(route->captures[i].name,key)) param=route->captures+i;
+    bool query=!param;
+    if (query) param=route_query(route,key);
+    if (param) {
+        if (!query && type==NUMBER && param->integer && !param->negative)
             return (Expr){NUMBER,format("nav_id_param(%s,\"%s\")",visit,key)};
-        if (n==k || (n==k+8 && !strncmp(path+k,": string",8)))
-            return (Expr){STRING,location_string(format("nav_parameter(%s,%s,\"%s\",1)",buffer(),visit,key))};
+        char *span=query ? format("nav_query(%s,%s,\"%s\")",buffer(),visit,key) :
+                           format("nav_parameter(%s,%s,\"%s\",1)",buffer(),visit,key);
+        if (query && !eq(param->fallback,"\"\"")) span=format("nav_default(%s,%s)",span,param->fallback);
+        if (param->boolean && type==BOOL) return (Expr){BOOL,format("equal(nav_string(%s),\"true\")",span)};
+        if (param->integer && (type==NUMBER || (id_type(type) && numeric_id(type)))) {
+            char *number=format("nav_integer(%s)",span);
+            return (Expr){type,type==NUMBER ? number : format("decimal(%s,%s)",buffer(),number)};
+        }
+        if (type!=text) fail("route-param-type: incompatible prop '%s'",key);
+        param->read_as_text=true;
+        return (Expr){text,location_string(span)};
     }
-    if (eq(key,"visitId")) return (Expr){STRING,format("decimal(%s,%s->id)",buffer(),visit)};
-    if (eq(key,"url")) return (Expr){STRING,format("%s->url",visit)};
+    if (eq(key,"visitId")) return (Expr){text,format("decimal(%s,%s->id)",buffer(),visit)};
+    if (eq(key,"url")) return (Expr){text,format("%s->url",visit)};
     if (eq(key,"entry")) return (Expr){ENTRY,visit};
     if (fallback.code) return fallback;
     fail("missing route prop '%s'",key);
 }
 
 static RouteDecl *named_route(char *code) {
-    char *saved=p;
-    for (int i=0;i<route_count;++i) {
-        p=format("\"%s\"",routes[i].name);
-        char *literal=string();
-        p=saved;
-        if (eq(literal,code)) return &routes[i];
-    }
-    fail("expected a route name literal for named query parameters");
+    char literal[CAP];
+    if (decoded_bytes(code,literal))
+        for (int i=0;i<route_count;++i)
+            if (eq(routes[i].name,literal)) return &routes[i];
+    fail("expected a declared route name literal");
+}
+
+static char *path_value(const QueryDecl *param, Expr value) {
+    if (param->boolean) return format("(%s?\"true\":\"false\")",as(value,BOOL));
+    if (param->choices) return as(value,STRING);
+    if (value.type==NUMBER) return format("decimal(%s,%s)",buffer(),value.code);
+    if (param->integer && (!id_type(value.type) || !numeric_id(value.type)))
+        fail("type-argument: expected a number or numeric ID for '%s'",param->name);
+    return key_text(value);
 }
 
 static Expr route_path(void) {
     char *route=as(expression(0),STRING), *args="", *query="", *keys[MAX_ARGS];
-    int count=0;
-    RouteDecl *decl=NULL;
+    int count=0, positional=0;
+    RouteDecl *decl=named_route(route);
     while (take(",")) {
         space();
         char *start=p,*key=alpha(*p) ? name() : NULL;
         if (key && take("=") && *p!='=' && *p!='>') {
-            if (!decl) decl=named_route(route);
             const QueryDecl *param=route_query(decl,key);
             if (!param) fail("unknown query parameter '%s'",key);
             if (count==MAX_ARGS) fail("too many named query arguments");
             for (int i=0;i<count;++i)
                 if (eq(keys[i],key)) fail("duplicate query argument '%s'",key);
             keys[count++]=key;
-            Expr value=expression(0);
-            char *text=param->boolean ? format("(%s?\"true\":\"false\")",as(value,BOOL)) : as(value,STRING);
+            char *text=path_value(param,expression(0));
             query=format("%s\"%s\",%s,",query,key,text);
         } else {
             if (count) fail("path parameters must precede query arguments");
             p=start;
-            Expr value=expression(0);
-            char *arg=value.type==NUMBER ? format("decimal(%s,%s)",buffer(),value.code) : key_text(value);
+            if (positional==decl->capture_count) fail("too many path parameters");
+            char *arg=path_value(decl->captures+positional++,expression(0));
             args=format("%s%s,",args,arg);
         }
     }
     need(")");
+    if (positional!=decl->capture_count) fail("missing path parameter");
     return (Expr){STRING,format("nav_path(%s,route_table,%s,(const char*[]){%sNULL},%s)",
         buffer(),route,args,count ? format("(const char*[]){%sNULL}",query) : "NULL")};
 }
@@ -227,6 +303,7 @@ static void route_block(int level, int parent) {
             char *start=p;
             r->pattern = string();
             r->pattern_text=format("%.*s",(int)(p-start-2),start+1);
+            route_captures(r);
             if (take("?")) route_queries(r);
             if (take("modal")) {
                 r->detents = "\"\"";
@@ -308,6 +385,30 @@ static void parse_routes(void) {
     }
 }
 
+static void emit_constraints(RouteDecl *route) {
+    bool first=true;
+    for (int query=0;query<=1;++query) {
+        int n=query ? route->queries : route->capture_count;
+        QueryDecl *params=query ? route->query : route->captures;
+        for (int i=0;i<n;++i) {
+            QueryDecl param=params[i];
+            if (param.empty_default && !param.read_as_text)
+                fail("route-param-type: empty default needs a text prop for '%s'",param.name);
+            if (!param.boolean && !param.integer && !param.choices) continue;
+            if (first) printf("(const RouteRule[]){");
+            first=false;
+            printf("{\"%s\",%d,%d,%d,",param.name,query,param.integer,param.negative);
+            if (param.choices) {
+                printf("(const char *const[]){");
+                for (int k=0;k<param.choices->count;++k)
+                    printf("\"%s\",",variants[param.choices->first+k].name);
+                printf("NULL}");
+            } else printf("NULL");
+            printf("},");
+        }
+    }
+    printf(first ? "NULL" : "{0}}");
+}
 static void emit_routes(void) {
     if (!router) return;
     emit_build_pages();
@@ -323,7 +424,12 @@ static void emit_routes(void) {
             first=false;
             printf("\"%s\",%s,",r.query[k].name,r.query[k].fallback);
         }
-        puts(first ? "NULL}," : "NULL}},");
+        printf(first ? "NULL" : "NULL}");
+        if (typed_routes) {
+            printf(",");
+            emit_constraints(&r);
+        }
+        puts("},");
     }
     puts("};\nstatic const int roots[] = {");
     for (int i = 0; i < tab_count; ++i)
@@ -343,14 +449,8 @@ static void oracle_route_shapes(void) {
     if (!route) return;
     Shape params={.name="Params"};
     for (int i=0;i<route_count;++i) {
-        const char *s=routes[i].pattern_text;
-        while (s && (s=strstr(s,"/:"))) {
-            s+=2;
-            int n=(int)strcspn(s,"/");
-            if (!n) fail("missing route parameter");
-            for (int k=0;k<n;++k)
-                if (!alpha(s[k]) && s[k]!='$' && (!k || !digit(s[k]))) fail("invalid route parameter");
-            char *key=format("%.*s",n,s);
+        for (int c=0;c<routes[i].capture_count;++c) {
+            char *key=routes[i].captures[c].name;
             int j=0;
             while (j<params.count && !eq(params.fields[j],key)) ++j;
             if (j<params.count) continue;

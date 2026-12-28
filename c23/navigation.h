@@ -1,9 +1,19 @@
 // Private to exact.c. A route entry owns its URL and fragment. Copying the
 // model therefore also snapshots every tab without rebasing any pointers.
+#ifdef EX_TYPED_ROUTES
+typedef struct {
+    const char *key;
+    bool query, integer, negative;
+    const char *const *choices;
+} RouteRule;
+#endif
 typedef struct {
     const char *name, *pattern;
     int parent, tab;
     const char *const *identity; // name/default pairs, terminated by NULL
+#ifdef EX_TYPED_ROUTES
+    const RouteRule *rules;
+#endif
 } Route;
 typedef struct {
     const Route *routes;
@@ -193,6 +203,9 @@ static double nav_uint(const char *s,int n) {
     }
     return value;
 }
+#ifdef EX_TYPED_ROUTES
+static bool nav_accepts(const Route *route, const char *url);
+#endif
 static int nav_match(RouteTable table, const char *url) {
     int fallback = -1;
     for (int i = 0; i < table.count; ++i) {
@@ -209,7 +222,12 @@ static int nav_match(RouteTable table, const char *url) {
             if (*p==':' && a>6 && nav_equals(p+a-6,6,": uint",6) && nav_uint(s,b)<0) break;
             p += a;
             s += b;
-            if (!*p && (!*s || *s == '?')) return i;
+            if (!*p && (!*s || *s == '?')) {
+#ifdef EX_TYPED_ROUTES
+                if (!nav_accepts(&table.routes[i],url)) break;
+#endif
+                return i;
+            }
         }
     }
     return fallback;
@@ -404,6 +422,39 @@ static int nav_open(RouteTable table, Navigation *nav, NavStack *tabs, int index
     }
     return (NavText){.bytes=""};
 }
+// The URL has already been decoded once. Never treat a decoded percent
+// sign as a second escape when validating an integer or reading a prop.
+static double nav_magnitude(NavText value, bool negative) {
+    int sign=negative && value.size && value.bytes[0]=='-';
+    for (int i=sign;i<value.size;++i) if (value.bytes[i]=='%') return -1;
+    double n=nav_uint(value.bytes+sign,value.size-sign);
+    return sign && n==0 ? -1 : n;
+}
+[[maybe_unused]] static double nav_integer(NavText value) {
+    double n=nav_magnitude(value,true);
+    return n<0 ? 0 : value.bytes[0]=='-' ? -n : n;
+}
+#ifdef EX_TYPED_ROUTES
+static bool nav_accepts(const Route *route,const char *url) {
+    if (!route->rules) return true;
+    Visit entry={.pattern=route->pattern};
+    copy_text(entry.url,url);
+    for (const RouteRule *r=route->rules; r->key; ++r) {
+        char buf[CAP];
+        NavText value=r->query ? nav_query(buf,&entry,r->key) : nav_parameter(buf,&entry,r->key,true);
+        if (r->query && value.bytes!=buf) continue;
+        if (value.zero) return false;
+        if (r->integer) {
+            if (nav_magnitude(value,r->negative)<0) return false;
+        } else if (r->choices) {
+            const char *const *choice=r->choices;
+            while (*choice && !equal(value.bytes,*choice)) ++choice;
+            if (!*choice) return false;
+        } else if (!equal(value.bytes,"true") && !equal(value.bytes,"false")) return false;
+    }
+    return true;
+}
+#endif
 [[maybe_unused]] static NavText nav_default(NavText value, const char *fallback) {
     if (value.size) return value;
     int size=0;

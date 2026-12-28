@@ -241,15 +241,31 @@ verify both directions of the JSON conversion for numbers, padded strings,
 optional values, nested records and lists of records. They also exercise a
 selection with an `InputEvent` in each generated model.
 
-The [ID type checks](tests/id_types.py) start from the upstream function,
-conditional and select cases and the original Notes source. The Rust CLI
-accepted 79 and refused 165 of the 244 inputs. All three C23 targets made
+The [ID and route type checks](tests/id_types.py) start from the upstream
+function, conditional, route and select cases and the original Notes source.
+The Rust CLI accepted 140 and refused 306 of the 446 inputs. All three C23 targets made
 the same decisions. The checks distinguish entities, carriers and plain
 values in comparisons, function calls, actions, optionals, record fields,
 selects, requests and responses. They compare acceptance and rejection,
 without requiring identical diagnostic text. Recheck with
 `python3 tests/id_types.py build/contract --rust "$RUST_EXACT"` from
-`c23`. Direct lists of IDs such as `Id<Item>[]` still need support.
+`c23`. Direct lists of IDs such as `Id<Item>[]` and ID inference through
+an untyped action assigning `some(value)` still need support.
+
+The [route checks](tests/id_routes.py) perform 17 visits on each target
+model. They check padded text IDs, signed and unsigned safe integers,
+percent decoding, enum and boolean parameters, and the retained screen
+after a rejected visit. They include the original
+[leading zeroes example](../contract/cli/tests/it/route_params.rs).
+The [Chromium comparison](tests/id-navigation.mjs) adds the navigation
+handler from [tab-outlet](../web/tests/routes/tab-outlet.contract) so the
+Rust static publisher can open those URLs. Five pairs matched exactly.
+They show `001/007`, links with signed and unsigned defaults, and the
+original Picker from [LLP 1259](../contract/cli/tests/it/llp1259.rs) before
+and after choosing Travel. These five pairs are outside the app totals.
+An unmatched ID in a controlled select now leaves the field blank until
+the user picks a value. The Web publisher includes the control runtime
+even when that select is the only interactive element on the page.
 
 `formatDecimal` accepts up to 20 places. `toFixed` and `formatNumber`
 accept up to 100.

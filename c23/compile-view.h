@@ -290,7 +290,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                 continue;
             }
             if (at==argc) {
-                if (outlet) fallback=outlet_argument(outlet,key,fallback);
+                if (outlet) fallback=outlet_argument(outlet,key,t,fallback);
                 if (!fallback.code) fail("expected argument '%s'",key);
                 bind(key,component_argument(fallback,t),false);
                 continue;
@@ -342,7 +342,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             while (i < argc && !eq(keys[i], key))
                 ++i;
             if (i==argc) {
-                if (outlet) fallback=outlet_argument(outlet,key,fallback);
+                if (outlet) fallback=outlet_argument(outlet,key,t,fallback);
                 if (!fallback.code) fail("missing prop '%s'",key);
                 bind(key,component_argument(fallback,t),false);
                 next();
@@ -1233,7 +1233,7 @@ static void view(int parent, int level, char *visible) {
             n->kind = EX_COLUMN;
             n->tag = tag;
             n->list_rows = eq(tag,"list");
-            if (web_target && (eq(tag,"link") || eq(tag,"summary"))) {
+            if (eq(tag,"link") || (web_target && eq(tag,"summary"))) {
                 space();
                 if (*p=='"' || *p=='`') {
                     n->kind=EX_TEXT;

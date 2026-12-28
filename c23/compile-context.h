@@ -252,7 +252,7 @@ static void binding_arguments(Component *def,char **keys,Expr *args,int count) {
     char *field=NULL;
     args[count]=binding_value(state,&field);
     Type t=args[count].type;
-    if (t!=STRING && t!=BOOL && t!=NUMBER) fail("expected a scalar binding");
+    if (t!=STRING && t!=BOOL && t!=NUMBER && !id_type(t)) fail("expected a scalar binding");
     if (action_count==MAX_LINES) fail("too many actions");
     Action *setter=&actions[action_count];
     *setter=(Action){.name="",.params={""},.types={t},.count=1};

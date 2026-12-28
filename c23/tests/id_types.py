@@ -1,9 +1,10 @@
-"""Check nominal IDs in the same Contract fragments on every model target.
+"""Check nominal IDs and route parameters on every model target.
 
 Run with --rust /path/to/exact to recheck the upstream type judgments.
 """
 
 import argparse
+import json
 from pathlib import Path
 import re
 import shutil
@@ -80,6 +81,77 @@ def select_cases():
     yield 'string select with ID handler', plain, 'type-handler-payload'
     plain = replace(plain, handler, 'choose(value: string):\n    deck = parseId<Deck>("x")')
     yield 'string select with ID option', plain, 'type-id-raw'
+
+    # A child may provide the select while the parent supplies its options.
+    picker = (IT / 'llp1259.rs').read_text().split('fn a_select_checks_ids_across_components()', 1)[1]
+    source = picker.split('let source = r#"', 1)[1].split('"#;', 1)[0]
+    yield 'Picker original', source, None
+    wrong = replace(source, '    id: Id<Deck>\n', '    id: Id<Card>\n')
+    wrong = replace(wrong, 'Choice(id=parseId<Deck>', 'Choice(id=parseId<Card>')
+    yield 'Picker wrong entity in slot', wrong, 'type-id-mismatch'
+    wrong = replace(source, 'value: Id<Deck>\n', 'value: string\n')
+    wrong = replace(wrong, 'edit: action(Id<Deck>)', 'edit: action(string)')
+    wrong = replace(wrong, 'select value=value', 'select value=parseId<Deck>(value)')
+    wrong = replace(wrong, 'state deck = parseId<Deck>("a")', 'state deck = "a"')
+    yield 'Picker string setter for ID', wrong, 'type-handler-payload'
+
+
+def route_cases():
+    # Use the original app(rows, prop, view) template in route_params.rs.
+    source = (IT / 'route_params.rs').read_text().split('fn app(rows:', 1)[1]
+    template = json.loads(source.split('format!(', 1)[1].split('\n    )', 1)[0].strip())
+
+    def app(row, prop, view='text("item")'):
+        return template.format(rows='  item ' + row + ' Item', prop=prop, view=view)
+
+    # String IDs receive the original URL text. Numeric IDs require either
+    # signed or unsigned integer parameters. ID props are never optional.
+    kinds = ['', ': string', ': uint', ': int', ': bool', ': Sort']
+    integers = [': uint', ': int']
+    fits = {'string': kinds, 'Id<Note>': kinds, 'number': integers,
+            'Id<Note, number>': integers, 'bool': [': bool'], 'Sort': [],
+            'enum<"New","Old">': [], 'string?': [], 'number?': [], 'string[]': [], 'Note': []}
+    for kind in kinds:
+        for row in [f'"/item/:id{kind}"', f'"/item" ?id{kind}']:
+            for prop, accepted in fits.items():
+                rule = None if kind in accepted else 'route-param-type'
+                yield f'route {row} to {prop}', app(row, 'id: ' + prop), rule
+    for row, prop in [('"/item/:id: uint"', 'id: Id<Note>?'), ('"/item/:id: bool"', 'id: Id<Note, number>?')]:
+        yield 'route optional ' + prop, app(row, prop), 'route-param-type'
+    yield 'route empty bool default', app('"/item" ?id: bool = ""', 'id: Id<Note>'), None
+    yield 'route IDs with leading zeroes', app(
+        '"/item/:id" ?related: string = "007"', 'id: Id<Note>, related: Id<Note>',
+        'text(`${formatId(id)}/${formatId(related)}`, testId="ids")'), None
+    for row, prop in [
+        ('"/item/:id"', 'id'), ('"/item" ?id: string = "007"', 'id'),
+        ('"/item"', 'url'), ('"/item"', 'visitId'),
+    ]:
+        view = f'text({prop} == parseId<Note>("007") ? "found" : formatId({prop}))'
+        yield f'route compare {prop} from {row}', app(row, prop + ': Id<Note>', view), None
+    for prop in ['id: Id<Note>', 'id: Id<Note, number>']:
+        for view in ['text(formatId(id))', 'text(id)', 'text("item", testId=id)']:
+            rule = None if 'formatId' in view else 'lower-attr-type'
+            yield f'route display {prop} in {view}', app('"/item/:id: uint"', prop, view), rule
+    for query in ['string = "first"', 'uint = 3', 'int = -3', 'uint']:
+        prop = 'id: Id<Note>' if query.startswith('string') else 'id: Id<Note, number>'
+        view = 'link("Open", href=path("other", id))'
+        yield 'route link ' + query, app('"/item" ?id: ' + query, prop, view), None
+    for kind in ['string', 'uint', 'int', 'bool', 'Sort']:
+        for query in [False, True]:
+            dest = f'"/item" ?id: {kind}' if query else f'"/item/:id: {kind}"'
+            for value, fits in [
+                ('parseId<Note>("007")', ['string']),
+                ('parseId<Note,number>(7)', ['string','uint','int']),
+                ('false', ['bool']),
+                ('"New"', ['string','Sort']),
+            ]:
+                call = f'path("item", {"id=" if query else ""}{value})'
+                source = app(dest, 'id: Id<Note>', f'text({call})')
+                yield f'{dest} with {call}', source, None if kind in fits else 'type-argument'
+    for kind in ['uint = "zz"', 'uint = -3', 'uint = 1.5', 'bool = maybe', 'Sort = Nope',
+                 'int = "-0"', 'uint = "01"', 'int = "9007199254740992"']:
+        yield 'bad default ' + kind, app('"/item" ?id: ' + kind, 'id: Id<Note>'), 'route-param-type'
+    yield 'bad empty default', app('"/item" ?id: uint = ""', 'id: Id<Note,number>'), 'route-param-type'
 
 
 def persisted_cases(base):
@@ -246,6 +318,7 @@ component App:''')
         yield 'widened ' + argument, expression(f'forward({argument})'), 'type-argument'
 
     yield from select_cases()
+    yield from route_cases()
     yield from persisted_cases(base)
     for carrier, value in [('number', 'parseId<Item,number>(41)'), ('string', 'parseId<Item>("041")')]:
         shape = replace(base, 'id: Id<Item, number> }', f'id: Id<Item,{carrier}> }}')
@@ -291,12 +364,11 @@ def check(args, directory):
                 # A parser failure or an unsupported feature does not count
                 # as evidence that a bad ID was refused for a type reason.
                 detail = proc.stderr.split(':', 2)[-1]
-                if rule and not re.search(r'\b(?:type|Id|IDs?|interpolate)\b', detail):
-                    raise AssertionError(f'Unrelated refusal in {target} {name}: {detail}')
-                actual = 'refused'
+                type_error = re.search(r'\b(?:type|Id|IDs?|interpolate)\b', detail)
+                actual = 'refused' if type_error else 'unrelated refusal'
             else:
                 raise AssertionError(f'Unexpected {target} compiler exit for {name}: {proc.returncode}\n{proc.stderr}')
-            if (actual == 'refused') != bool(rule):
+            if actual != ('refused' if rule else 'accepted'):
                 failed.append(target)
                 reason = proc.stderr.strip() or 'accepted'
         if failed:
@@ -305,7 +377,7 @@ def check(args, directory):
             refused += 1
         else:
             accepted += 1
-    print(f'ID checks on Web, Linux and Android: {accepted} positive and {refused} negative cases')
+    print(f'ID and route checks on Web, Linux and Android: {accepted} positive and {refused} negative cases')
     if failures:
         raise SystemExit('\n'.join(failures) + f'\n{len(failures)} mismatches')
 

@@ -271,6 +271,12 @@ static void generate(void) {
         }
     }
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
+    if (typed_routes) puts("#define EX_TYPED_ROUTES 1");
+    if (web_target) for (int i=0;i<count;++i)
+        if (nodes[i].tag && eq(nodes[i].tag,"select") && nodes[i].call && !nodes[i].text) {
+            puts("#define EX_SELECT_ACTION 1");
+            break;
+        }
     if (web_target) for (int i=0;i<count;++i) if (nodes[i].paired_shadow) {
         puts("#define EX_PAIRED_SHADOW 1");
         break;

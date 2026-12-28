@@ -492,7 +492,7 @@ static char *binding_edit(Binding *state,const char *member,Expr edit) {
     const char *slot=state->value.code+6;
     if (!member) return assign(format("pending.%s",slot),edit);
     if (shapes[state->value.type-RECORD].count>24 || builder_count==256) fail("record too large");
-    const char *entry=edit.type==STRING ? format(".kind=J_STRING,.text=%s",edit.code) :
+    const char *entry=stored_text(edit.type) ? format(".kind=J_STRING,.text=%s",edit.code) :
                       edit.type==BOOL ? format(".kind=J_BOOL,.number=%s",edit.code) :
                       format(".kind=J_NUMBER,.number=slot_number(%s)",edit.code);
     return format("pending.%s=save_patch(%s_storage,model.%s,"
