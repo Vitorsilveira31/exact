@@ -86,6 +86,11 @@ and its Rust `wasm32-unknown-unknown` build dependencies. Set
 `RUST_EXACT` and `EXACT_WEB_BAKE` to absolute executable paths.
 Set `SENTRY_SDK` to the generated `sdk.generated.mjs` if it is outside
 the original app. The survey stops on a missing tool or a mismatch.
+If the Rust CLI skips `app.ts`, the survey stops even when the CLI exits
+successfully. Set `EXACT_TS_TOOLS_DIR` to the directory containing the
+versioned TypeScript toolchain. Fieldbook illustrates why this matters.
+Android expects exports including `checkpointDraft`, which its `app.ts`
+does not provide. Skipping that check would incorrectly count it as accepted.
 For the gesture probe the Rust checker can use a prebuilt motion module
 via `EXACT_WEB_MOTION_WASM`. The default C23 tests require no Rust tools.
 
@@ -93,6 +98,7 @@ via `EXACT_WEB_MOTION_WASM`. The default C23 tests require no Rust tools.
 make build/contract
 make check-contract-web RUST_EXACT="$RUST_EXACT"
 python3 -B tests/check_targets.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/check_apps.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT" \
   --examples --sentry-sdk "$SENTRY_SDK"

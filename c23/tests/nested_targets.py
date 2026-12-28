@@ -11,11 +11,14 @@ def accepts(command, app, rust=False):
     result = subprocess.run([*command, app], text=True,
                             stdout=subprocess.PIPE if rust else subprocess.DEVNULL,
                             stderr=subprocess.PIPE)
+    log = (result.stdout or '') + result.stderr
+    # The CLI can return 0 while explicitly skipping the app.ts check.
+    if rust and 'contract-ts-tools-missing' in log:
+        raise RuntimeError(f'Cannot compare {app}. contract-ts-tools-missing: set EXACT_TS_TOOLS_DIR.')
     if not result.returncode:
         return True
-    log = (result.stdout or '') + result.stderr
     if rust:
-        setup = ['contract-ts-tools-missing', 'web.rust-bake-tool', 'web.rust-bake-build',
+        setup = ['web.rust-bake-tool', 'web.rust-bake-build',
                  'web.rust-bake-protocol', 'web.environment', 'Could not resolve']
         for issue in setup:
             if issue in log:

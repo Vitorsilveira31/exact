@@ -3,7 +3,9 @@ import argparse
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from nested_targets import accepts
 
 apps = Path(__file__).resolve().parents[2] / 'apps'
 
@@ -21,12 +23,20 @@ cases = {
         'files': 'markdown', 'chat': 'markdown', 'koma': 'captureScreens', 'player': 'playlist',
         'apple-text': 'route enumeration', 'product-tabs': 'Unreachable link',
     },
-    'android': {'local-chat': 'ndjson_posts', 'hello': '', 'frame': '',
+    'android': {'local-chat': 'ndjson_posts', 'hello': '', 'frame': '', 'fieldbook': 'checkpointDraft',
                 'sheet': 'command.saveFile', 'chat': 'command.saveFile'},
 }
 
 
 def check(compiler, rust, work):
+    # Without the TS tools, Rust skips app.ts and reports success for Fieldbook.
+    warning = 'import sys; print("warning: contract-ts-tools-missing", file=sys.stderr)'
+    try:
+        accepts([sys.executable, '-c', warning], apps / 'fieldbook/app.contract', rust=True)
+    except RuntimeError as error:
+        assert 'contract-ts-tools-missing' in str(error)
+    else:
+        raise AssertionError('The survey counted a skipped TypeScript check as an acceptance')
     total = 0
     for host, examples in cases.items():
         for app, diagnosis in examples.items():
@@ -40,6 +50,8 @@ def check(compiler, rust, work):
                 path = copied
             if rust:
                 result = subprocess.run([rust, 'check', host, path], capture_output=True)
+                if b'contract-ts-tools-missing' in result.stderr + result.stdout:
+                    raise RuntimeError(f'Cannot check {app} on {host}. Set EXACT_TS_TOOLS_DIR.')
                 assert result.returncode == int(bool(diagnosis)), (host, app, result.stderr[-560:])
                 if diagnosis:
                     assert diagnosis.encode() in result.stderr + result.stdout, (host, app, diagnosis)
