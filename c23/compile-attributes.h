@@ -176,6 +176,7 @@ static Expr layout_atom(Node *n,char *key) {
     if (mode_count && value.type==STRING && !covering_choice(key,value.code)) panel_root=true;
     return value;
 }
+#include "compile-box.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "-exact-additional-safe-area","-exact-directional-layout-margins","-exact-preserves-superview-layout-margins",
@@ -214,7 +215,8 @@ static bool style_attr(Node *n, char *key) {
     };
     bool edge=eq(key,"left") || eq(key,"top") || eq(key,"right") || eq(key,"bottom");
     if (edge) n->offsets=true;
-    bool length_value = (web_target && eq(key,"margin-block")) || eq(key,"padding-inline") || eq(key,"border-top-left-radius") ||
+    const char *axis=box_axis(key);
+    bool length_value = axis || eq(key,"padding-inline") || eq(key,"border-top-left-radius") ||
                         eq(key,"border-top-right-radius") || eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
                         eq(key,"scroll-padding-right") || eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
@@ -244,7 +246,18 @@ static bool style_attr(Node *n, char *key) {
     if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
     else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         length_expression = true;
+        if (axis) {
+            space();
+            if (*key=='p' && *p=='-' && strtod(p,NULL)<0)
+                fail("lower-attr-value: `%s` expects a nonnegative length",key);
+            mode_count=0;
+            reading_mode=true;
+        }
         Expr x=eq(key,"max-width") ? layout_atom(n,key) : atom();
+        if (axis) {
+            reading_mode=false;
+            if (x.type==STRING) check_box_value(key,axis,x.code);
+        }
         length_expression = false;
         if (x.type==STRING) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,true);
@@ -337,6 +350,7 @@ static void attrs(Node *n) {
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
+        remember_edge(n,k);
         if (n->tag && eq(n->tag,"datalist") && !eq(k,"id") && !eq(k,"testId") && strncmp(k,"data-",5))
             fail("a datalist does not accept '%s'",k);
         if(duo && n->tag && !strncmp(n->tag,"guide-",6)) {
@@ -1181,6 +1195,7 @@ static void style_decl(void) {
             next();continue;
         }
         char *key=take("-")?format("-%s",name()):name();
+        remember_edge(d,key);
         if(duo && eq(key,"inset")){need("=");need("0");d->inset=true;}
         else if (duo && (eq(key,"position") || eq(key,"font") || eq(key,"padding-top"))) {
             need("=");space();
@@ -1216,6 +1231,10 @@ static void style_decl(void) {
             int pixels=length();
             if (eq(key,"width")) d->width=pixels;
             else d->height=pixels;
+        } else if (web_target && eq(key,"margin-top")) {
+            need("=");
+            Expr value=atom();
+            put_style(d,key,value.type==NUMBER?style_number(value.code,true):as(value,STRING));
         } else if (!style_attr(d,key)) fail("unsupported class property '%s'",key);
         if (end()) next();
     }
@@ -1250,6 +1269,7 @@ static void choose_class(Node *out,int index) {
     Node other;
     choose_class(&other,branch.no);
     const Node *b=&other;
+    out->box_edges |= b->box_edges;
     out->paint_transition |= b->paint_transition;
     // A property present on only one side of a conditional class
     // reverts to the default when that side is inactive.
@@ -1295,6 +1315,7 @@ static void apply_class(Node *n) {
         n->inset|=base->inset;
         n->offsets|=base->offsets;
     }
+    n->box_edges |= base->box_edges;
     int fixed[]={n->width || n->full_width,n->height || n->full_height,n->font_size,n->padding,n->gap,n->top};
     static const char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     for(int d=0;d<6;d++)
@@ -1307,6 +1328,8 @@ static void apply_class(Node *n) {
     if(!n->font_size)n->font_size=base->font_size;
     if (!n->width && !n->full_width && !n->dimensions[0]) n->width=base->width;
     if (!n->height && !n->full_height && !n->dimensions[1]) n->height=base->height;
+    // A class shorthand is a default for both authored longhands.
+    int logical_defaults=0;
     for (int j=0;j<base->style_count;++j) {
         bool overridden=false;
         for (int k=0;k<n->style_count;++k)
@@ -1314,6 +1337,11 @@ static void apply_class(Node *n) {
         if (!overridden) {
             if (n->style_count==64) fail("too many class properties");
             int k=n->style_count++;
+            if (box_axis(base->styles[j].key)) {
+                int start=logical_defaults++;
+                memmove(n->styles+start+1,n->styles+start,(k-start)*sizeof n->styles[0]);
+                k=start;
+            }
             n->styles[k].key=base->styles[j].key;
             if (eq(n->styles[k].key,"transition")) n->paint_transition=base->paint_transition;
             if (paint_key(base->styles[j].key) && strstr(base->styles[j].value,"class_flag")) paints_flag = true;
@@ -1332,6 +1360,7 @@ static void disabled_look(Node *n) {
 }
 static void check_attrs(Node *n) {
     apply_class(n);
+    check_box_edges(n);
     if (web_target) check_link_atoms(n);
     // LLP 1104 D2. A background or border on any class branch replaces
     // the native button face. A uniform corner radius keeps it.

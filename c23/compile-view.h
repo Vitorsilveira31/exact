@@ -60,6 +60,7 @@ typedef struct {
     Type row_key_type;
     int release_mask;
     char *gesture, *dimensions[6], *submit, *media[9];
+    unsigned box_edges;
     unsigned long long seen;
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;

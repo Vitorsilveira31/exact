@@ -25,6 +25,23 @@ export function binding(ex) {
   return { read, write };
 }
 
+// Expand before diffing DOM styles. Reapplying a changed shorthand must
+// preserve the explicit longhand on its other side. Contract also accepts
+// unitless numbers as pixels in an inline pair, e.g. "8 16".
+function inlineSpacing(style,key,value) {
+  const text=value.trim();
+  let split=0,depth=0;
+  for (;split<text.length;++split) {
+    const c=text[split];
+    if (c==='(') ++depth;
+    else if (c===')') --depth;
+    else if (!depth && /\s/.test(c)) break;
+  }
+  const side=s=>s && Number.isFinite(+s)?s+'px':s;
+  style[key+'-start']=side(text.slice(0,split));
+  style[key+'-end']=side(text.slice(split).trim() || text);
+}
+
 export function describe(ex, read, i, roles) {
   const kind = ex.ex_kind(i), tag = read(ex.ex_tag(i)), role = read(ex.ex_role(i));
   const svg = ex.ex_svg(i), heading = ex.ex_heading(i);
@@ -141,6 +158,10 @@ export function describe(ex, read, i, roles) {
       value=ink(value);
     if ((tag==='dd' || tag==='dl') && key.startsWith('margin-') && (!value || value==='unset'))
       value='revert-layer';
+    if (key==='padding-inline' || key==='margin-inline') {
+      inlineSpacing(style,key,value);
+      continue;
+    }
     if (key==='navigationSplit') {
       attrs['data-exact-split']=value;
       continue;
