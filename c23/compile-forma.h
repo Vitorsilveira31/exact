@@ -177,6 +177,56 @@ static void token_decl(int level, const char *component) {
     }
     ++token_count;
 }
+// Only declared local SVGs can back a design symbol. The Web publisher
+// consumes these as image masks, never as executable inline SVG markup.
+typedef struct { char *key, *file; } DesignIcon;
+static DesignIcon design_icons[TOKENS], image_symbols[TOKENS];
+static int design_icons_count, image_symbols_count;
+static bool reading_image, changing_images;
+static void icon_decl(void) {
+    char *key=design_name();
+    need("="); need("icon"); need("("); need("sf"); string(); need(","); need("svg");
+    char file[CAP];
+    if (!decoded_bytes(string(),file)) fail("expected a literal SVG name");
+    need(")");
+    if (web_target) {
+        if (design_icons_count==TOKENS) fail("too many design icons");
+        for (int j=0;j<design_icons_count;++j)
+            if (eq(design_icons[j].key,key)) fail("duplicate icon '%s'",key);
+        const char *segment=file;
+        for (const char *c=file;*c;++c) {
+            if (*c=='/') {
+                if (c==segment || *segment=='.') fail("invalid icon path");
+                segment=c+1;
+            } else if (!(alpha(*c) || digit(*c) || *c=='-' || *c=='.')) fail("invalid icon path");
+        }
+        const char *ext=strrchr(segment,'.');
+        if (*segment=='.' || !ext || !eq(ext,".svg")) fail("expected a relative SVG path");
+        char *relative=format("assets/%s",file);
+        static char svg[1<<18];
+        int size=read_bundle_file(svg,sizeof svg,relative);
+        if (size<5 || strncmp(svg,"<svg",4) || !isspace((unsigned char)svg[4]))
+            fail("invalid SVG icon '%s'",relative);
+        design_icons[design_icons_count++]=(DesignIcon){key,relative};
+    }
+    next();
+}
+static void image_symbol(const char *code) {
+    char value[CAP];
+    if (!decoded_bytes(code,value) || strncmp(value,"symbol:",7)) return;
+    char *key=value+7;
+    for (int j=0;j<image_symbols_count;++j) if (eq(image_symbols[j].key,key)) return;
+    if (image_symbols_count==TOKENS) fail("too many Web symbols");
+    char *file=NULL;
+    for (int j=0;j<design_icons_count;++j)
+        if (eq(design_icons[j].key,key)) file=design_icons[j].file;
+    if (!file && !strncmp(key,"icon.",5)) fail("undeclared design icon '%s'",key);
+    // The emitted manifest only contains symbol names and valid relative paths.
+    for (char *q=key;*q;++q)
+        if (!(alpha(*q) || digit(*q) || *q=='.' || *q=='-' || *q=='/')) fail("invalid symbol name");
+    image_symbols[image_symbols_count++]=(DesignIcon){format("%s",key),file};
+}
+
 static void read_design(void) {
     const char *root = path, *file = strrchr(path, '/');
     file = file ? file + 1 : path;
@@ -201,10 +251,7 @@ static void read_design(void) {
     while (!indent) {
         if(take("icons")) {
             int level=block(0);
-            while(indent==level) {
-                design_name(); need("="); need("icon");need("(");
-                need("sf");string();need(",");need("svg");string();need(")");next();
-            }
+            while (indent==level) icon_decl();
         } else if (take("dials")) {
             int level=block(0);
             while (indent==level) {
@@ -244,6 +291,15 @@ static void read_design(void) {
     line = 0;
 }
 static void emit_design(void) {
+    if (image_symbols_count) {
+        printf("#define EX_IMAGE_SYMBOLS [");
+        for (int j=0;j<image_symbols_count;++j) {
+            DesignIcon icon=image_symbols[j];
+            printf("%s[\"symbol:%s\",\"%s\"]",j ? "," : "",icon.key,icon.file ? icon.file : "");
+        }
+        puts("]");
+        if (changing_images) puts("#define EX_CHANGING_IMAGES 1");
+    }
     if (axis_count) {
         printf("#define EX_AXES %d\nstatic const ThemeAxis axes[EX_AXES]={\n", axis_count);
         for (int i = 0; i < axis_count; ++i) {

@@ -1,3 +1,4 @@
+import { symbolParts } from './symbols.js';
 import { ground } from './ground.js';
 import { atomMarkdown } from './atoms.js';
 import { controlEvents } from './control-events.js';
@@ -26,7 +27,10 @@ if (LOCALIZED) {
   document.documentElement.lang = read(ex.ex_language_tag());
 }
 if (!OPENING) ex.ex_init();
-if (CONTRAST || ROOT_SNAPSHOT) document.querySelector('[data-exact-initial]')?.remove();
+const firstPage=(CONTRAST || ROOT_SNAPSHOT || EARLY_IMAGES) && document.querySelector('[data-exact-initial]');
+const held=EARLY_IMAGES && firstPage?.takePresses?.();
+if (firstPage) firstPage.remove();
+let retired=EARLY_IMAGES && held?.length ? new Set() : null;
 if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
   const coarse=matchMedia('(pointer:coarse)'), none=matchMedia('(pointer:none)');
@@ -168,22 +172,12 @@ function syncChoice({el,value}) {
 }
 
 function icon(name) {
-  const svg = document.createElementNS(ns,'svg');
-  svg.setAttribute('viewBox','0 0 24 24');
-  svg.setAttribute('width','1em');
-  svg.setAttribute('height','1em');
-  svg.setAttribute('aria-hidden','true');
-  const path = document.createElementNS(ns,'path');
-  const local = DUO && name.startsWith('symbol:icon.');
-  const filled = local || name.endsWith('.fill') || name.endsWith('-fill');
-  if (local) path.setAttribute('fill-rule','evenodd');
-  path.setAttribute('fill',filled ? 'currentColor' : 'none');
-  path.setAttribute('stroke',filled ? 'none' : 'currentColor');
-  path.setAttribute('stroke-width','2');
-  path.setAttribute('stroke-linecap','round');
-  path.setAttribute('stroke-linejoin','round');
-  path.setAttribute('d', SYMBOLS[name]);
-  svg.append(path);
+  const [attrs,shape,paint]=symbolParts(name,SYMBOLS[name],DUO);
+  const svg=document.createElementNS(ns,'svg');
+  const child=document.createElementNS(ns,shape);
+  for (const key in attrs) svg.setAttribute(key,attrs[key]);
+  for (const key in paint) child.setAttribute(key,paint[key]);
+  svg.append(child);
   return svg;
 }
 
@@ -365,7 +359,7 @@ function mount(i, previous) {
   }
   // Browsers collect autofocus candidates when they enter the document.
   if ('autofocus' in attrs && ex.ex_visible(i)) el.setAttribute('autofocus','');
-  if (QUERY_ROUTES && previous) previous.replaceWith(el);
+  if ((QUERY_ROUTES || ALTERNATE_IMAGES) && previous) previous.replaceWith(el);
   else parent.append(el);
   if (CALTRAIN) rail.attach(i,el,tag,attrs);
   if (DUO) duo.attach(i,el,tag,attrs);
@@ -382,6 +376,7 @@ function mount(i, previous) {
   const updateShop=SHOP && (tag==='item-entry' ? store.entry(i,el) :
     attrs['data-testid']==='product-carousel' && store.gallery(i,el));
   items[i] = { el, glyph, draw, list, preview, anchor, updateShop };
+  if (ALTERNATE_IMAGES && tag==='image') items[i].image=read(ex.ex_text(i));
   if (QUERY_ROUTES && i>0) items[i].routeKey=read(ex.ex_nav_key(i));
   return end || i+1;
 }
@@ -404,14 +399,14 @@ function updateImage(i, item, attrs) {
   if (source === item.source) return;
   if (item.url) URL.revokeObjectURL(item.url);
   item.url = null;
-  const img = document.createElement('img');
-  item.el.replaceWith(img);
+  const img = ALTERNATE_IMAGES ? item.el : document.createElement('img');
+  if (!ALTERNATE_IMAGES) item.el.replaceWith(img);
   item.el = img;
   item.old = null;
   item.source = source;
   if (!source) return;
   const done = (kind, reason) => {
-    if (item.el === img && ex.ex_event(i,kind,write(reason))) refresh();
+    if (items[i]===item && item.el === img && ex.ex_event(i,kind,write(reason))) refresh();
   };
   img.onload = () => done(16384,'');
   img.onerror = () => done(32768,'error');
@@ -448,8 +443,17 @@ function refresh(link=false) {
   const modal = SHEETS ? ex.ex_modal() : -1;
   const outlet = modal >= 0 ? ex.ex_parent(modal) : -1;
   for (let i=0; i<items.length; ++i) {
-    const item = items[i];
+    let item = items[i];
     if (!item) continue;
+    if (ALTERNATE_IMAGES && item.image!==undefined && item.image!==read(ex.ex_text(i))) {
+      // Recreate the element with its own click handlers when a source
+      // changes type. A stale photo load must not update its replacement.
+      const focused=item.el===document.activeElement;
+      if (item.url) URL.revokeObjectURL(item.url);
+      mount(i,item.el);
+      item=items[i];
+      if (focused) item.restoreFocus=true;
+    }
     // Keep the last rendered visit under an open sheet. Apply accumulated
     // changes once the visit is exposed again, including when Back closes it.
     if (SHEETS && modal >= 0) {
@@ -545,6 +549,7 @@ function refresh(link=false) {
       }
     }
     if (!ex.ex_visible(i) && name !== 'dialog') {
+      if (EARLY_IMAGES && retired) retired.add(i);
       style.display = 'none';
       // An unbound list slot may carry the first item's generated identifier.
       delete attrs['data-testid'];
@@ -587,6 +592,10 @@ function refresh(link=false) {
     if (node.scrollTop!==old?.scrollTop || node.scrollLeft!==old?.scrollLeft)
       (scrolls??=[]).push([el,node.scrollTop,node.scrollLeft]);
     item.old = node;
+    if (ALTERNATE_IMAGES && item.restoreFocus) {
+      item.restoreFocus=false;
+      el.focus({preventScroll:true});
+    }
     if (PLAYER && (name==='audio' || name==='video')) player.media(i,item);
     if (SHOP && item.updateShop) item.updateShop();
     if (STOCK) stock.render(el,i,attrs);
@@ -640,6 +649,16 @@ function refresh(link=false) {
   }
 }
 refresh();
+if (EARLY_IMAGES && held?.length) {
+  // A control removed by a previous press no longer owns its held click,
+  // even if the same template was mounted again by the time we reach it.
+  for (const i of held) {
+    const target=items[i]?.el;
+    if (retired.has(i) || !target || !ex.ex_visible(i) || target.matches(':disabled') || target.closest('[inert]')) continue;
+    target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+  }
+  retired=null;
+}
 if (CONTRAST) document.body.dispatchEvent(new Event('exact-viewport-ready'));
 if (FIELDBOOK) book.workspace();
 if (SDUI) (await import('./sdui.js')).showcase(ex,read);

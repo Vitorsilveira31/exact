@@ -1194,10 +1194,13 @@ static void view(int parent, int level, char *visible) {
             n->tag=tag;
             space();
             if (web_target && (*p != '"' || !strncmp(p,"\"/",2) || !strncmp(p,"\"app:/",6))) {
+                reading_image=true;
+                changing_images|=*p!='"';
                 n->text = as(look_expression(&address_reads,false), STRING);
+                reading_image=false;
             } else if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
-            }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;}
+            }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;if(web_target)image_symbol(n->icon);}
             else if((album_used || canvas_used || chat_history || files_app || shop_app) && *p!='"')n->text=as(atom(),STRING);
             else{n->asset=asset_decl(false);n->text=string();}
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
@@ -1392,7 +1395,7 @@ static void view(int parent, int level, char *visible) {
             }
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if (!strncmp(p,"if ",3) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || ((album_used || (web_target && (strstr(p," width=") || strstr(p," height=")))) && !strncmp(p,"image ",6))) {
+            if ((web_target && isupper((unsigned char)*p)) || !strncmp(p,"if ",3) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || ((album_used || (web_target && (strstr(p," width=") || strstr(p," height=")))) && !strncmp(p,"image ",6))) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;
@@ -1407,6 +1410,7 @@ static void view(int parent, int level, char *visible) {
                 space();
                 if (strncmp(p,"\"symbol:",8)) fail("expected a symbolic button image");
                 n->icon=string();
+                if (web_target) image_symbol(n->icon);
                 if(take("aria-hidden")) {need("=");need("true");}
                 next();
                 if (indent <= level) continue;

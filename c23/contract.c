@@ -620,7 +620,11 @@ static Expr primary(void) {
     if (take("not") || take("!")) return (Expr){BOOL, format("(!%s)", as(atom(), BOOL))};
     if (take("-")) return (Expr){NUMBER, format("(-(double)%s)", as(atom(), NUMBER))};
     if (take("`")) return template_string();
-    if (*p == '"') return (Expr){STRING, string()};
+    if (*p == '"') {
+        char *value=string();
+        if (reading_image) image_symbol(value);
+        return (Expr){STRING,value};
+    }
     if (digit(*p)) return (Expr){NUMBER, number_literal()};
     char *id = name();
     if (eq(id,"parseId")) {

@@ -1,6 +1,7 @@
 // Project the original contract with the same C23/Wasm exports used for events.
 // Publish one standalone document. Static text has no script or runtime payload.
-import { readFileSync, existsSync } from 'node:fs';
+import {holdPresses, initialImage} from './early-images.mjs';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import {bootWeb,offsetSource} from './boot.mjs';
@@ -75,7 +76,9 @@ let kernel;
 const schema=()=>kernel??=JSON.parse(readFileSync('../kernel/tables/schema.json','utf8'));
 const roles=!duo && !train && wasm.includes('-exact-') ? browserRoles(schema().colors,wasm) : null;
 const symbols = {};
-const photos = indices.some(i => tag(i) === 'image' && !(read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:'));
+const alternates=flags.includes('#define EX_CHANGING_IMAGES 1');
+const designImages=new Map(JSON.parse(flags.match(/^#define EX_IMAGE_SYMBOLS (.+)$/m)?.[1] || '[]'));
+const photos = alternates || indices.some(i => tag(i) === 'image' && !(read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:'));
 const surface = name => indices.some(i => tag(i) === 'canvas' && Array.from({length:ex.ex_style_count(i)},
   (_,j) => read(ex.ex_style_key(i,j)) === 'surface' && read(ex.ex_style_value(i,j)) === name).some(Boolean));
 const meter = surface('meter'), terminal = surface('terminal');
@@ -83,11 +86,24 @@ const chevron = grouped && indices.some(i=>tag(i)==='link');
 if (chevron || indices.some(i => !!read(ex.ex_icon(i)) || tag(i) === 'image')) {
   const { symbols: table, symbolAliases } = schema();
   if (chevron) symbols['symbol:forward-chevron']=table.find(([name])=>name==='forward-chevron')[2];
+  const names=new Set(designImages.keys());
   for (const i of indices) {
-    const name = read(ex.ex_icon(i)) || (tag(i) === 'image' ? read(ex.ex_text(i)) : '');
-    if (!name.startsWith('symbol:')) continue;
+    const name=read(ex.ex_icon(i)) || (tag(i)==='image' ? read(ex.ex_text(i)) : '');
+    if (name.startsWith('symbol:')) names.add(name);
+  }
+  for (const name of names) {
     const key = name.slice(7);
     if (duo && duo.icons[key]) { symbols[name]=duo.icons[key]; continue; }
+    const file=designImages.get(name);
+    if (file) {
+      // Keep arbitrary SVG markup outside the browsing document. An image
+      // mask inherits currentColor without evaluating scripts or URL tags.
+      const root=realpathSync(dirname(path));
+      const source=resolve(root,file);
+      if (realpathSync(source)!==source) throw Error('Invalid icon path: '+file);
+      symbols[name]={mask:'data:image/svg+xml;base64,'+readFileSync(source).toString('base64')};
+      continue;
+    }
     const spelling=key.replace(/^sf\//,'').replace(/[._]/g,'-');
     const role=symbolAliases.find(([alias])=>alias===spelling)?.[1];
     const art=table.find(([portable,sf])=>key===portable || key==='sf/'+sf || portable===role) || table.find(([,sf])=>sf===key);
@@ -363,6 +379,8 @@ function guardContrast() {
 }
 let markup = '', policy='';
 const snapshots=app.web?.snapshots!==undefined;
+const early=alternates && !!ex.ex_live_page && !snapshots && !sources && !persist && !timers &&
+  !indices.some(i=>ex.ex_kind(i)>=4 || ex.ex_event_mask(i) || read(ex.ex_icon(i)) && tag(i)!=='image');
 if (ex.ex_build_page || snapshots) {
   const { publish } = await import('./static-pages.mjs');
   if ((sources && !snapshots) || timers || persist || localized || permission.length)
@@ -415,7 +433,7 @@ if (ex.ex_build_page || snapshots) {
     PERSIST_IMPORTS: !!settings && settings.some(slot => slot?.sources),
     PERSIST_WINDOWS: !!settings && settings.some(slot => slot?.tab),
     PERSIST_ORIGIN: !settings || settings.some(slot => !slot?.tab),
-    PERSIST: persist, SOURCE: sources, VISIT_READS: !!ex.ex_request_visit, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, IDENTITY: identity, NOTES: notes,
+    PERSIST: persist, SOURCE: sources, VISIT_READS: !!ex.ex_request_visit, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, ALTERNATE_IMAGES: alternates, EARLY_IMAGES: early, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, PROJECTED: flags.includes('#define EX_PROJECTED_') &&
       Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures,
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
@@ -449,13 +467,15 @@ if (ex.ex_build_page || snapshots) {
   else markup = '<script type="module">' + script + '</script>';
 }
 const initialPage=(ex.ex_viewport_contrast || (liveGround && paint && !sources && !ex.ex_live_page)) && !policy;
-if (!snapshots && !ex.ex_build_page && (!dynamic || initialPage)) {
+function initialMarkup() {
   const parts = [];
   for (const i of indices) {
     if (!ex.ex_visible(i) || tag(i)==='head') continue;
     const parent = ex.ex_parent(i);
     const node = describe(ex, read, i, roles);
     const part = node.markup==='markdown' ? {...node,text:'',children:markdownNodes(node.text)} : { ...node, children: [] };
+    if (early && ex.ex_pressable(i) && node.name!=='a') part.attrs['data-exact-control']=i;
+    if ((early || !dynamic) && tag(i)==='image') initialImage(part,read(ex.ex_icon(i))||read(ex.ex_text(i)),symbols);
     if (parent >= 0) parts[parent].children.push(part);
     parts[i] = part;
   }
@@ -464,16 +484,18 @@ if (!snapshots && !ex.ex_build_page && (!dynamic || initialPage)) {
     if (css) attrs.style = css;
     const attributes = Object.entries(attrs).map(([k,v]) => ' '+k+'="'+escape(v)+'"').join('');
     const open = '<' + name + attributes + '>';
-    if (name === 'input' || name === 'hr' || name === 'br') return open;
+    if (name === 'input' || name === 'img' || name === 'hr' || name === 'br') return open;
     return open + escape(text) + children.map(render).join('') + '</' + name + '>';
   }
   if (dynamic) {
     const guard=ex.ex_viewport_contrast ? '<script>('+guardContrast+')()</script>' : '';
-    markup=guard+'<div data-exact-initial style="display:contents">'+
-      render(parts[0])+'</div>'+markup;
-  } else markup = render(parts[0]);
-  if (!dynamic && shortcuts) markup+='<script type="module">'+shortcuts+'</script>';
+    const hold=early ? '<script>('+holdPresses+')(document.currentScript.previousElementSibling)</script>' : '';
+    return guard+'<div data-exact-initial style="display:contents">'+
+      render(parts[0])+'</div>'+hold+markup;
+  }
+  return render(parts[0])+(shortcuts ? '<script type="module">'+shortcuts+'</script>' : '');
 }
+if (!early && !snapshots && !ex.ex_build_page && (!dynamic || initialPage)) markup=initialMarkup();
 // Only recognized tokens belong in the viewport metadata.
 const initialFit=(!routed && ['auto','cover','contain'].includes(root.viewport)) ? root.viewport :
   (meter || stock || badge || frame || shop || train ? 'cover' : '');
@@ -485,7 +507,7 @@ if (!snapshots && !ex.ex_build_page) {
   const documentHtml=head=>'<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(head.title)
     + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + viewport
     + '"><link rel="icon" href="data:,"><style>'
-    + css + '</style>' + metadataTags(head,escape) + '</head><body>' + markup + '</body></html>';
+    + css + '</style>' + metadataTags(head,escape) + '</head><body>' + (early ? initialMarkup() : markup) + '</body></html>';
   if (ex.ex_live_page) {
     const { publish } = await import('./static-pages.mjs');
     process.stdout.write(publish(ex,indices,escape,language,title,documentHtml));

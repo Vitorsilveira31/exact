@@ -1426,8 +1426,10 @@ static void check_attrs(Node *n) {
     }
     if (n->name && !n->radio) fail("name requires a radio input");
     if (n->pressed && n->kind != EX_BUTTON) fail("aria-pressed requires a button");
+    char role[CAP];
+    bool checkbox=web_target && n->aria_checked && decoded_bytes(n->role,role) && eq(role,"checkbox");
     if (n->aria_checked) {
-        if (n->kind != EX_BUTTON || !n->role) fail("aria-checked requires a radio button");
+        if (!checkbox && (n->kind != EX_BUTTON || !n->role)) fail("aria-checked requires a radio button");
         n->checked = n->aria_checked;
     }
     if (n->tag && eq(n->tag, "iframe")) {
@@ -1438,7 +1440,7 @@ static void check_attrs(Node *n) {
     if (duo && n->tag && !strncmp(n->tag,"guide-",6))return;
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || (checkbox && n->kind==EX_TEXT) || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->control_event[4] && !style_value(n,"popover")) fail("toggle expects a popover");

@@ -45,6 +45,6 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [fixtures/viewport/unprovided.contract](../web/tests/fixtures/viewport/unprovided.contract) | <code>check.finding</code> | <code>app.contract:30: expected 'component' near</code> |
 | [fixtures/viewport/world.contract](../web/tests/fixtures/viewport/world.contract) | <code>web.static-required</code> | <code>app.contract:11: unknown or duplicate surface</code> |
 | [fn-colors.contract](../web/tests/fn-colors.contract) | <code>check.finding</code> | <code>app.contract:59: expected 'component' near</code> |
-| [route-loading/icon-routes/app.contract](../web/tests/route-loading/icon-routes/app.contract) | <code>check.finding</code> | <code>app.contract:5: expected a name near ["one", "two"]</code> |
+| [route-loading/icon-routes/app.contract](../web/tests/route-loading/icon-routes/app.contract) | <code>check.finding</code> | <code>app.contract:20: undeclared design icon 'icon.plus'</code> |
 | [route-requests/ownership.contract](../web/tests/route-requests/ownership.contract) | <code>check.finding</code> | <code>app.contract:16: unknown function 'top'</code> |
 | [routes/visit-resource.contract](../web/tests/routes/visit-resource.contract) | <code>web.credential-in-address</code> | <code>app.contract:20: web.credential-in-address: keep password, code and payment fields out of URLs</code> |

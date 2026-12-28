@@ -271,6 +271,7 @@ survey-web: build/contract
 compare-web-controls:
 	$(BUN) tests/contract-views.mjs --compare-controls
 	$(BUN) tests/local-read.mjs --compare
+	$(BUN) tests/route-icons.mjs --compare
 
 compare-web-frames:
 	$(BUN) tests/first-frames.mjs
@@ -306,6 +307,7 @@ test-web:
 	$(BUN) tests/controls.mjs
 	$(BUN) tests/contract-views.mjs
 	$(BUN) tests/local-read.mjs
+	$(BUN) tests/route-icons.mjs
 	$(BUN) tests/timers.mjs
 	$(MAKE) web APP=tests/persist/app.contract
 	$(BUN) tests/persist.mjs

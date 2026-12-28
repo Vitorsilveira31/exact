@@ -7,6 +7,7 @@ static struct {
 static int dataset_count;
 static char *page_urls[256];
 static int page_count;
+static bool literal_pages;
 
 static void bundled_records(char *id, Type t) {
     if (!(t&ARRAY) || dataset_count==16) fail("expected a bundled record list");
@@ -67,6 +68,18 @@ static void enumerate_pages(RouteDecl *route) {
     route->param=param+2;
     for (char *q=route->param;*q;++q) if (!part(q)) fail("expected one final path parameter");
     need("=");
+    if (web_target && take("[")) {
+        // A list of authored keys publishes live routes. It does not
+        // imply that the entire view is a static projection of a dataset.
+        literal_pages=true;
+        do {
+            char value[CAP];
+            if (!decoded_bytes(string(),value) || !*value || strchr(value,'/')) fail("invalid page key");
+            build_url(format("%.*s/%s",(int)(param-pattern),pattern,value));
+        } while (take(","));
+        need("]");
+        return;
+    }
     char *id=name();
     const Json *rows=NULL;
     for (int i=0;i<dataset_count;++i) if (eq(datasets[i].name,id)) rows=datasets[i].rows;
@@ -110,6 +123,8 @@ static void emit_build_pages(void) {
             if (!r->never || r->parent>=0 || (r->pattern_text && strchr(r->pattern_text,':')))
                 fail("expected fixed activate=never routes");
         }
+    } else if (literal_pages) {
+        live=true;
     } else if (!data) {
         live=fixed_tab_outlet();
         for (int i=0;i<count;++i) if (nodes[i].tag && eq(nodes[i].tag,"head")) live=true;
@@ -120,7 +135,7 @@ static void emit_build_pages(void) {
     bool fallback=false;
     for (int i=0;i<route_count;++i) {
         RouteDecl *r=&routes[i];
-        if (data && (!r->build || !r->component || r->parent>=0)) fail("expected static page components");
+        if (data && (!r->build || (!live && !r->component) || r->parent>=0)) fail("expected static page components");
         if (!r->pattern_text) fallback=true;
         else if (!r->param) build_url(r->pattern_text);
     }

@@ -93,7 +93,7 @@ export function describe(ex, read, i, roles) {
   if (ex.ex_has_label(i)) attrs['aria-label'] = read(ex.ex_label(i));
   if (name === 'img') attrs.alt = read(ex.ex_label(i));
   put('aria-controls', read(ex.ex_controls(i)));
-  if (role === 'radio') attrs['aria-checked'] = String(!!ex.ex_checked(i));
+  if (role === 'radio' || role === 'checkbox') attrs['aria-checked'] = String(!!ex.ex_checked(i));
   if (role === 'tab') attrs['aria-selected'] = String(!!ex.ex_selected(i));
   if (name === 'a' && role === 'tab') style.color = 'inherit';
   if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = ['false','true','mixed'][ex.ex_pressed(i)];
@@ -303,6 +303,11 @@ export function describe(ex, read, i, roles) {
   if (name==='textarea' && markup==='markdown') style.appearance='none';
   if ('data-route-pane' in attrs)
     Object.assign(style,{visibility:'hidden',position:'fixed','inset-inline':'0','clip-path':'polygon(0 0)'});
+  if (tag==='image' && name==='svg') {
+    attrs.role ??= 'img';
+    attrs['aria-label'] ??= attrs.alt || '';
+    delete attrs.alt;
+  }
   const node={ name, style, attrs, text, stops, viewport, markup, transfer, scrollTop, scrollLeft };
   if (typeof LINK_ATOMS!=='undefined' && LINK_ATOMS && atoms) node.atoms=atoms;
   return node;

@@ -406,6 +406,13 @@ Each file runs alone as `app.contract`, with the same minimal `app.json`
 for both compilers. Sibling imports, application assets and custom providers
 are absent. Some files are fragments or deliberate refusal cases.
 
+With its own design and SVGs, the [icon routes app](../web/tests/route-loading/icon-routes)
+also passed both builds. [The browser test](tests/route-icons.mjs)
+matched two PNGs, three routes and both 19-click sequences, including
+presses before activation and switching between SVG and an image.
+The C23 test delays WebAssembly initialization while the Rust test
+delays the region download. These are separate from the 223 cases.
+
 **Startup.** A separate audit built HTML and unoptimized Wasm for all
 **223** shared cases. All 223 modules instantiated and returned a ready,
 nonempty tree after `ex_init`. This checks startup before the browser
