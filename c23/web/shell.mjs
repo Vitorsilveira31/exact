@@ -351,11 +351,14 @@ function guardContrast() {
   },{once:true});
 }
 let markup = '', policy='';
-if (ex.ex_build_page) {
+const snapshots=app.web?.snapshots!==undefined;
+if (ex.ex_build_page || snapshots) {
   const { publish } = await import('./static-pages.mjs');
-  if (sources || timers || persist || localized || permission.length)
+  if ((sources && !snapshots) || timers || persist || localized || permission.length)
     throw Error('A static page cannot depend on a live service');
-  process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title));
+  const local=snapshots && (await import('./snapshots.mjs')).localSnapshots(ex,read,dirname(path),app.web,
+    Number(flags.match(/^#define EX_PROJECTED_RESPONSE (\d+)$/m)?.[1] || 65535));
+  process.stdout.write(publish(ex, indices, escape, app.lang || 'en', title, undefined, local));
 } else if (dynamic) {
   if (!duo && indices.some(i=>Array.from({length:ex.ex_style_count(i)},
       (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
@@ -434,7 +437,7 @@ if (ex.ex_build_page) {
   else markup = '<script type="module">' + script + '</script>';
 }
 const initialPage=(ex.ex_viewport_contrast || (liveGround && paint && !sources && !ex.ex_live_page)) && !policy;
-if (!ex.ex_build_page && (!dynamic || initialPage)) {
+if (!snapshots && !ex.ex_build_page && (!dynamic || initialPage)) {
   const parts = [];
   for (const i of indices) {
     if (!ex.ex_visible(i) || tag(i)==='head') continue;
@@ -466,7 +469,7 @@ const keyboard=root.style['interactive-widget'];
 const viewport=(initialFit ? ',viewport-fit='+initialFit : '') +
   (!routed && ['resizes-content','resizes-visual','overlays-content'].includes(keyboard) ? ',interactive-widget='+keyboard : '');
 const language = localized ? read(ex.ex_language_tag()) : 'en';
-if (!ex.ex_build_page) {
+if (!snapshots && !ex.ex_build_page) {
   const documentHtml=head=>'<!doctype html><html lang="' + escape(language) + '"><head><meta charset="utf-8">' + policy + '<title>' + escape(head.title)
     + '</title><meta name="viewport" content="width=device-width,initial-scale=1' + viewport
     + '"><link rel="icon" href="data:,"><style>'

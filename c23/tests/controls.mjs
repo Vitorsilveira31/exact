@@ -1,14 +1,16 @@
 // Original subfixtures with intercepted replies. No actual network requests.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {pageGround} from './page-ground.mjs';
 import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
-async function run(path, check) {
-  const app = /^(edge|components)\//.test(path) ? '../semantics/corpus/'+path+'.contract' :
-    '../apps/'+(path.startsWith('apple-') ? '' : 'web-fixture/')+path+'/app.contract';
+async function run(path, check, source) {
+  const app = source ?? (/^(edge|components)\//.test(path) ? '../semantics/corpus/'+path+'.contract' :
+    '../apps/'+(path.startsWith('apple-') ? '' : 'web-fixture/')+path+'/app.contract');
   execFileSync('make', ['web', 'APP='+app]);
   const body = readFileSync('build/web/index.html');
   const page = await browser.newPage();
@@ -117,14 +119,21 @@ try {
     await get('state').getByText(/30,80/).waitFor();
     assert.equal(await get('state').textContent(),'1|typed|1|1|Enter|Escape|Tab|committed|1|1|;30,80');
   });
-  await run('products',async get=>{
-    await get('product-0').waitFor();
-    await get('filter-storage').click();
-    assert(!await get('product-0').isVisible());
-    assert.equal(await get('product-1').textContent(),'Product 12 tokens');
-    await get('filter-all').click();
-    assert.equal(await get('product-0').textContent(),'Product 01 token');
-  });
+  // The original manifest opts into offline data in snapshots.mjs.
+  // Keep the same Contract's live HTTP behavior covered independently.
+  const live=mkdtempSync(join(tmpdir(),'products-'));
+  try {
+    const file=join(live,'app.contract');
+    copyFileSync('../apps/web-fixture/products/app.contract',file);
+    await run('products live',async get=>{
+      await get('product-0').waitFor();
+      await get('filter-storage').click();
+      assert(!await get('product-0').isVisible());
+      assert.equal(await get('product-1').textContent(),'Product 12 tokens');
+      await get('filter-all').click();
+      assert.equal(await get('product-0').textContent(),'Product 01 token');
+    },file);
+  } finally { rmSync(live,{recursive:true,force:true}); }
   await run('data',async (get,page)=>{
     await page.getByRole('link',{name:'Letter count'}).click();
     assert.equal(await get('data-answer').textContent(),'6');

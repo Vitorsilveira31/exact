@@ -52,6 +52,7 @@ build/exact: $(RUNTIME) headless.c build/app.h
 
 RUNTIME += wall-time.h zone-names.h
 web: build/web/index.html
+build/web/index.html: $(wildcard $(dir $(APP))*.json)
 build/web/index.html: $(wildcard ../web/src/wall-events.js ../web/src/utc-offset-at.js)
 build/web/index.html: ../web/src/tab-recovery.js ../web/src/tab-keys.js ../web/src/grid-keys.js ../web/src/press-keys.js
 build/web/index.html: ../web/src/atom-press.js
@@ -298,6 +299,7 @@ test-web:
 	$(BUN) tests/location-values.mjs
 	$(BUN) tests/expr.mjs
 	$(BUN) tests/static-pages.mjs
+	$(BUN) tests/snapshots.mjs
 	$(BUN) tests/markdown.mjs
 	$(BUN) tests/controls.mjs
 	$(BUN) tests/contract-views.mjs

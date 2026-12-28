@@ -251,6 +251,11 @@ static void generate(void) {
     }
     if (saved_navigation || guard_pending || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
+    if (web_target && json_member(json_member(manifest,"web"),"snapshots")) {
+        for (int i=0;i<route_count;++i)
+            if (!routes[i].build) fail("Web snapshots require build routes");
+        puts("#define EX_WEB_SNAPSHOTS 1");
+    }
     if (default_button) puts("#define EX_RETURN_BUTTON 1");
     int number_capacity=number_windows && number_limit<256 ? 256 : number_limit;
     if (projected_extent>number_capacity) number_capacity=projected_extent;

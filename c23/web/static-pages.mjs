@@ -37,19 +37,25 @@ function atomicWrite(file,contents) {
   renameSync(tmp,file);
 }
 
-export function publish(ex, indices, escape, language, defaultTitle, documentHtml) {
+export function publish(ex, indices, escape, language, defaultTitle, documentHtml, snapshots) {
   const {read,write}=binding(ex);
   const documents = new Map(), routes=[];
+  const files=new Map();
   const readHead=headReader(ex,read,defaultTitle);
   const page=ex.ex_build_page || ex.ex_live_page;
   for (let j=0; ; j++) {
-    const url=read(page(j));
+    const url=snapshots ? snapshots.urls[j] : read(page(j));
     if (!url) break;
-    if (url!=='/404.html' && !/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/.test(url))
+    if (!snapshots && url!=='/404.html' && !/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/.test(url))
       throw Error('Invalid static path');
     ex.ex_init();
-    if (!ex.ex_go(write(url)) || !ex.ex_ready() || read(ex.ex_location())!==url)
+    if ((url!=='/' || !snapshots) && (!ex.ex_go(write(url)) || read(ex.ex_location())!==url))
       throw Error('Cannot render '+url);
+    if (snapshots) {
+      snapshots.settle();
+      files.set(url,url.includes('?') ? 'snapshots/'+j+'.html' : (url==='/'?'':url.slice(1)+'/')+'index.html');
+    }
+    if (!ex.ex_ready()) throw Error('Cannot initialize '+url);
     const head=readHead();
     if (documentHtml) {
       const missing=url==='/404.html';
@@ -70,12 +76,14 @@ export function publish(ex, indices, escape, language, defaultTitle, documentHtm
     for (const i of indices) {
       if (!ex.ex_visible(i) || read(ex.ex_tag(i))==='head') continue;
       const node=describe(ex,read,i);
+      if (snapshots && read(ex.ex_nav_key(i))) node.style.position ??= 'relative';
       if (ex.ex_event_mask(i) || (ex.ex_pressable(i) && node.name!=='a'))
         throw Error('Interactive content requires a live page');
       if (node.name==='a') {
         if (!/^\/(?!\/)/.test(node.attrs.href) || node.attrs.href.includes('\\'))
           throw Error('Expected a local route link');
-        node.style.color ??= 'var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))';
+        if (snapshots && node.attrs.role==='link') delete node.attrs.role;
+        else node.style.color ??= 'var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))';
       }
       // Only visible controls contribute rules on this page. Group
       // identical palettes under one selector and keep all styling in CSS.
@@ -129,14 +137,16 @@ export function publish(ex, indices, escape, language, defaultTitle, documentHtm
   for (const [url,html] of documents) {
     if (url==='/') continue;
     let dir='build/web';
-    if (url!=='/404.html') for (const segment of url.slice(1).split('/')) {
+    const target=files.get(url) || (url==='/404.html'?'404.html':url.slice(1)+'/index.html');
+    const parts=target.split('/'), file=parts.pop();
+    for (const segment of parts) {
       dir+='/'+segment;
       if (!lstatSync(dir,{throwIfNoEntry:false})) mkdirSync(dir);
       if (!lstatSync(dir).isDirectory()) throw Error('Invalid output directory');
     }
-    const file=dir+(url==='/404.html'?url:'/index.html');
-    atomicWrite(file,html);
+    atomicWrite(dir+'/'+file,html);
   }
+  if (snapshots) atomicWrite('build/web/routes.json',JSON.stringify(Object.fromEntries([...files].sort())));
   if (routes.length) atomicWrite('build/web/routes.json',JSON.stringify(routes));
   return documents.get('/');
 }

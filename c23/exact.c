@@ -910,6 +910,19 @@ int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
 #include "storm-http.h"
 #elif defined(EX_SOURCES)
 int ex_request_count(void) { return EX_SOURCES; }
+#ifdef EX_WEB_SNAPSHOTS
+#ifdef EX_ROUTES
+EX_API(ex_snapshot_path) const char *ex_snapshot_path(int i) {
+    return i>=0 && i<route_table.count ? route_table.routes[i].pattern : NULL;
+}
+#endif
+// A normal HTTP completion can accept an error and repaint a retry UI.
+// Build-time data must instead yield a successful, validated resource.
+EX_API(ex_snapshot) int ex_snapshot(int slot,int token,const char *bytes,int size) {
+    return size>0 && size<JSON_BYTES && ex_respond(slot,token,bytes,size) &&
+           !resources[slot].failed && !overflow;
+}
+#endif
 #ifdef EX_VISIT_READS
 EX_API(ex_request_visit) int ex_request_visit(int i) {
     return i>=0 && i<EX_SOURCES ? resources[i].visit : 0;
