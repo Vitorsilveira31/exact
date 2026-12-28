@@ -290,10 +290,13 @@ static void icon_decl(void) {
     }
     next();
 }
+static void check_web_symbol(const char *key);
 static void image_symbol(const char *code) {
     char value[CAP];
     if (!decoded_bytes(code,value) || strncmp(value,"symbol:",7)) return;
     char *key=value+7;
+    // An earlier expression may have mentioned this name in its condition.
+    if (web_target && check_only && !reading_image) check_web_symbol(key);
     for (int j=0;j<image_symbols_count;++j) if (eq(image_symbols[j].key,key)) return;
     if (image_symbols_count==TOKENS) fail("too many Web symbols");
     char *file=NULL;

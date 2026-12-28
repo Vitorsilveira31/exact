@@ -16,6 +16,23 @@ const apps = readdirSync(root, {recursive:true, withFileTypes:true})
   .sort();
 if (!apps.length) throw Error('No Contracts found under '+root);
 
+if (corpus && process.argv.includes('--check')) {
+  // checkWeb compares both checks on the same isolated source and manifest.
+  // Header generation can additionally succeed for experimental features.
+  const cli=process.env.RUST_EXACT;
+  if (!cli) throw Error('Set RUST_EXACT to the original Exact CLI');
+  let accepted=0, extra=0;
+  for (const app of apps) {
+    const {rust,c}=checkWeb(cli,app,false,'build/contract');
+    if (!rust && c) throw Error(app+' accepted by both checks, C23 emission failed: '+c);
+    if (!rust) ++accepted;
+    else if (!c) ++extra;
+  }
+  console.log('Web checks agreed on',apps.length,'Contracts,',accepted,'accepted,',apps.length-accepted,
+    'refused. Extra experimental C23 headers:',extra);
+  process.exit(0);
+}
+
 if (fixtures) {
   const cli=process.env.RUST_EXACT;
   if (!cli) throw Error('Set RUST_EXACT to the original Exact CLI');

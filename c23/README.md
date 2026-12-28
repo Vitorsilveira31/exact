@@ -19,6 +19,11 @@ combinations of source and platform and rejected 63. Use
 an app against the target rules. The experimental build also runs
 some examples that the upstream host rejects.
 
+For a separate [65-file Contract corpus](COVERAGE.md#standalone-compiler-fixtures),
+both Web checks accepted the same 35 files and refused the same 30.
+To repeat this comparison, run `make -C c23 check-contract-web RUST_EXACT=/absolute/path/to/exact`.
+The five extra C23 builds remain experimental.
+
 | Pixel comparison | Original apps | Matching states |
 | --- | ---: | ---: |
 | [Web in Chromium](COVERAGE.md#web-pixel-comparison) | 22 | 138/138 |

@@ -38,7 +38,7 @@ static void enumerate_pages(RouteDecl *route);
 static void emit_build_pages(void);
 static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
-static bool client_routes;
+static bool client_routes, retains_route;
 static bool tabbed, fragment_read, stack_read, depth_read;
 static bool route_address_read;
 static bool declared_splits, split_outlet;
@@ -509,6 +509,9 @@ static char *restore_router(int slot) {
 }
 static char *nav_operation(void) {
     char *op = name();
+    // web/src/route_moves.rs includes reset among the history operations.
+    if (check_only && web_target && (eq(op,"back") || eq(op,"select") || eq(op,"reset")))
+        retains_route=true;
     char *verb = web_target && eq(op,"reset") ? "NAV_RESET" : eq(op, "back")      ? "NAV_BACK"
                  : eq(op, "select")  ? "NAV_SELECT"
                  : eq(op, "push")    ? "NAV_PUSH"

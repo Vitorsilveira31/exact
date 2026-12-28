@@ -28,7 +28,8 @@ export function checkWeb(executable,app,publish=false,compiler=null,verify=null)
     if (!compiler && publish && (app.endsWith('/mode-viewport/app.contract') ||
         app.endsWith('/length-alias/app.contract')))
       copyFileSync(join(dirname(app),'app.forma'),join(dir,'app.forma'));
-    if (!compiler && app.endsWith('/use/app.contract')) copyFileSync(join(dirname(app),'row.contract'),join(dir,'row.contract'));
+    if (app.endsWith('/contract/corpus/use/app.contract'))
+      copyFileSync(join(dirname(app),'row.contract'),join(dir,'row.contract'));
     const cli=executable.includes('/') ? resolve(executable) : executable;
     const result=spawnSync(cli,['check','web','app.contract'],{cwd:dir,encoding:'utf8'});
     if (result.error) throw result.error;

@@ -23,27 +23,40 @@ static bool given_dialog_name(const char *code) {
     return dialog_words(text);
 }
 
-// Only a fallback list needs the full vocabulary. Read the roles array
-// from the same kernel schema as the publisher.
-static bool known_role(const char *token) {
-    static const Json *roles;
-    if (!roles) {
-        const char *file="kernel/tables/schema.json";
-        int prefix=(int)directory_length(compiler_path);
-        FILE *f=prefix ? fopen(format("%.*s../../%s",prefix,compiler_path,file),"rb") : NULL;
-        if (!f) f=fopen(format("../%s",file),"rb");
-        if (!f) f=fopen(file,"rb");
-        if (!f) fail("cannot read ARIA roles from %s",file);
-        static Document schema;
-        size_t n=fread(schema.bytes,1,sizeof schema.bytes-1,f);
-        fclose(f);
-        schema.bytes[n]=0;
-        const char *key=strstr(schema.bytes,"\"ariaRoles\"");
-        const char *start=key ? strchr(key,'[') : NULL;
-        const char *end=start ? strchr(start,']') : NULL;
-        if (end) roles=json_read(&schema,start,(int)(end-start+1));
-        if (!roles || roles->kind!=J_ARRAY) fail("invalid ARIA roles in %s",file);
+// The kernel schema is larger than one Document. Parse only the requested
+// array, including any nested rows, from the publisher's table.
+static const Json *kernel_array(Document *schema,const char *name) {
+    const char *file="kernel/tables/schema.json";
+    int prefix=(int)directory_length(compiler_path);
+    FILE *f=prefix ? fopen(format("%.*s../../%s",prefix,compiler_path,file),"rb") : NULL;
+    if (!f) f=fopen(format("../%s",file),"rb");
+    if (!f) f=fopen(file,"rb");
+    if (!f) fail("cannot read %s from %s",name,file);
+    const char *key=format("\"%s\":",name);
+    char *start=NULL;
+    while (fgets(schema->bytes,sizeof schema->bytes,f)) {
+        start=strstr(schema->bytes,key);
+        if (start) break;
     }
+    if (!start) {
+        fclose(f);
+        fail("missing %s in %s",name,file);
+    }
+    size_t n=strlen(schema->bytes);
+    n+=fread(schema->bytes+n,1,sizeof schema->bytes-n-1,f);
+    fclose(f);
+    schema->bytes[n]=0;
+    JsonReader reader={.p=start+strlen(key),.values=schema->values,.limit=JSON_VALUES};
+    const Json *array=json_value(&reader,0);
+    if (!array || array->kind!=J_ARRAY) fail("invalid %s in %s",name,file);
+    return array;
+}
+
+// Only a fallback list needs the full vocabulary.
+static bool known_role(const char *token) {
+    static Document schema;
+    static const Json *roles;
+    if (!roles) roles=kernel_array(&schema,"ariaRoles");
     for (const Json *role=roles->first;role;role=role->next)
         if (same_tag(token,json_text(role))) return true;
     return false;

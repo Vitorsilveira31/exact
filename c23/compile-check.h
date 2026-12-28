@@ -30,20 +30,24 @@ static void check_target_service(const char *operation) {
 #include "compile-worker-exports.h"
 #endif
 #include "compile-check-android.h"
-// The Web publisher can switch between text and password without
-// replacing the form control. Check result arms, never the condition.
-static void check_input_choices(const char *code) {
-    char type[CAP];
-    if (decoded_bytes(code,type)) {
-        if (!eq(type,"text") && !eq(type,"password"))
-            fail("web.input-invalid: a changing input type needs text or password in every arm");
+// Only result arms can supply the final value. A condition may compare
+// ordinary strings that never become an input type or an image source.
+static void check_choice_literals(const char *code,void (*check)(const char *)) {
+    char value[CAP];
+    if (decoded_bytes(code,value)) {
+        check(value);
         return;
     }
     for (int i=mode_count-1;i>=0;--i) if (mode_choices[i].result==code) {
-        check_input_choices(mode_choices[i].yes);
-        check_input_choices(mode_choices[i].no);
+        check_choice_literals(mode_choices[i].yes,check);
+        check_choice_literals(mode_choices[i].no,check);
         break;
     }
+}
+
+static void check_input_type(const char *type) {
+    if (!eq(type,"text") && !eq(type,"password"))
+        fail("web.input-invalid: a changing input type needs text or password in every arm");
 }
 
 static char *input_type_expression(void) {
@@ -52,7 +56,7 @@ static char *input_type_expression(void) {
     checking_choices=reading_mode=true;
     char *value=as(expression(0),STRING);
     checking_choices=reading_mode=false;
-    if (mode_count) check_input_choices(value);
+    if (mode_count) check_choice_literals(value,check_input_type);
     return value;
 }
 
@@ -96,8 +100,60 @@ static bool web_sibling(const char *url) {
     return false;
 }
 
+// A single document tree without retained visits cannot share the route
+// session's fallback page. See web/src/routes.rs, documents and joined.
+static void check_web_fallback(void) {
+    if (client_routes || declared_splits || stack_read || retains_route || panel_count || resource_count)
+        return;
+    int roots=0;
+    bool fallback=false;
+    for (int i=0;i<route_count;++i) {
+        const RouteDecl *r=&routes[i];
+        if (r->window || r->component) return;
+        if (eq(r->name,"notfound")) fallback=!r->build;
+        else if (r->parent<0) ++roots;
+    }
+    if (roots==1 && fallback)
+        fail("web.static-required: Authored notfound route needs build-time rendering");
+}
+
+// The sf/ namespace requires an exact Apple name with a portable path.
+// Unprefixed aliases have their own lookup in the Web publisher.
+static void check_web_symbol(const char *key) {
+    if (strncmp(key,"sf/",3)) return;
+    static Document schema;
+    static const Json *symbols;
+    if (!symbols) symbols=kernel_array(&schema,"symbols");
+    for (const Json *row=symbols->first;row;row=row->next)
+        if (eq(key+3,json_text(json_item(row,1)))) return;
+    fail("web.static-required: imageSource symbol:%s has no licensed portable web glyph",key);
+}
+
+static void check_image_source(const char *value) {
+    if (!strncmp(value,"symbol:",7)) check_web_symbol(value+7);
+    if (!strncmp(value,"app:/",5))
+        fail("web.static-required: imageSource scheme in %s is refused",value);
+}
+
+static char *web_image_source(void) {
+    reading_image=true;
+    changing_images|=*p!='"';
+    if (check_only) {
+        mode_count=0;
+        checking_choices=reading_mode=true;
+    }
+    char *source=as(look_expression(&address_reads,false),STRING);
+    reading_image=false;
+    if (check_only) {
+        checking_choices=reading_mode=false;
+        check_choice_literals(source,check_image_source);
+    }
+    return source;
+}
+
 static void check_target_modules(void) {
     if (web_target) check_fixed_inputs();
+    if (web_target) check_web_fallback();
     if (web_target && route_count==1 && !routes[0].build && !client_routes &&
         !route_address_read && !fragment_read &&
         !query_count && !location_count && !stack_read && !guard_route && !navigate_call &&
@@ -214,6 +270,21 @@ static void check_target_node(const Node *n, int node_line) {
             fail("Linux links must name an in-app path or an HTTPS address");
     }
     if (web_target) {
+        if (style_value(n,"sharedElement"))
+            fail("web.static-required: sharedElement requires moving an element between views");
+        if (style_value(n,"vertical-align"))
+            fail("web.static-required: vertical-align needs paragraph atom projection");
+        // A parent recognizer cannot deliver a gesture to this node.
+        if (n->release_mask && !style_value(n,"gesture")) {
+            static const char *const events[]={
+                [EX_SWIPE_LEFT]="swipeleft", [EX_SWIPE_RIGHT]="swiperight",
+                [EX_DOUBLE_CLICK]="dblclick", [EX_LONG_PRESS]="longpress",
+                [EX_DETENT_RELEASE]="detentrelease"
+            };
+            for (unsigned k=0;k<sizeof events/sizeof *events;++k)
+                if (events[k] && (n->release_mask&(1<<k)))
+                    fail("web.static-required: The web needs a gesture on this element to deliver %s",events[k]);
+        }
         if (!route_count && n->tag && eq(n->tag,"link") &&
             decoded_bytes(style_value(n,"href"),value) && value[0]=='/' && value[1]!='/' &&
             !web_sibling(value)) fail("web.static-required: Unreachable link %s",value);

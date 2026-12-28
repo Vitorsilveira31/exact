@@ -693,22 +693,26 @@ frames, and a deadline that still fires while frames are withheld.
 The upstream `contract/corpus` is separate from both the example apps
 and the inline semantics suite. It includes helper files with no app
 root, tests that expect a refused boot, and apps requiring test services.
-The following command attempts to publish every `.contract` file in
-that directory as its own Web app, then initializes each generated Wasm
-module. It reports failed builds separately from failed initializations.
+The checks treat each `.contract` file as a standalone Web app.
+The publication tests also initialize each generated Wasm module,
+reporting failed builds separately from failed initializations.
 
 ~~~sh
+make -C c23 check-contract-web RUST_EXACT=/absolute/path/to/exact
 make -C c23 audit-contract-web WASM_OPT=-O0
 make -C c23 audit-contract-web WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
 ~~~
 
-The second command also runs the original `exact check web` on a copy
+The first command compares the two Web checkers. Both reached the same
+decision for **65 of 65** files, accepting 35 and refusing 30.
+The other two commands measure C23 publication and initialization.
+The third command also runs the original `exact check web` on a copy
 of each file named `app.contract` with just an app name, an identifier
 and the relative import where required. No `.ts` handlers, test responses
 or custom renderers are supplied. C23 published **all 35 roots accepted
 by the Rust check**. One of those is a deliberate boot refusal.
 
-| Result for the same 65 files | Count |
+| Rust check and experimental C23 publication | Count |
 | --- | ---: |
 | Accepted by Rust, C23 emitted HTML and initialized a Wasm tree | 34 |
 | Accepted by Rust, C23 emitted HTML and correctly stopped with `CallLimit` | 1 |
@@ -729,7 +733,7 @@ CHROMIUM_PATH=/usr/bin/chromium make -C c23 compare-contract-web \
   WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
 ~~~
 
-The five C23-only builds give no assurance of a working replacement.
+Both checkers refuse the five extra builds available through `--target web`.
 `grouped-touch` needs portable symbols and `inline-image` asks for
 unbundled `app:/` images and inline alignment. The Rust checker also
 refuses a dynamic not-found route in `lazy-derive`, a swipe handler in

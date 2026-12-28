@@ -416,6 +416,10 @@ compare-engine-web:
 compare-contract-web:
 	$(BUN) tests/audit-web.mjs --corpus --pixels
 
+.PHONY: check-contract-web
+check-contract-web: build/contract
+	$(BUN) tests/audit-web.mjs --corpus --check
+
 audit-contract-web:
 	$(BUN) tests/audit-web.mjs --corpus
 

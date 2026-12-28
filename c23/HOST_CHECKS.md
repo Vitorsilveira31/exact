@@ -70,6 +70,14 @@ on the incoming URL can render at request time even with no actions or
 authored state. The [interaction test](tests/query-window.mjs) opens six
 fragment variants in Chromium.
 
+The separate [Contract corpus](COVERAGE.md#standalone-compiler-fixtures)
+matched all 65 Web decisions. Both checkers now refuse the same five
+sources that C23 can still publish experimentally. These include an
+unsupported Apple symbol, inline image alignment, shared element motion,
+a swipe without a gesture on the same element and a dynamic fallback
+in a single route tree without session history. These checks do not
+cover all routing combinations or guarantee identical diagnostics.
+
 ## Repeating the comparisons
 
 To repeat the comparison from `c23/`, prepare the upstream TypeScript
@@ -78,9 +86,13 @@ and its Rust `wasm32-unknown-unknown` build dependencies. Set
 `RUST_EXACT` and `EXACT_WEB_BAKE` to absolute executable paths.
 Set `SENTRY_SDK` to the generated `sdk.generated.mjs` if it is outside
 the original app. The survey stops on a missing tool or a mismatch.
+For the gesture probe the Rust checker can use a prebuilt motion module
+via `EXACT_WEB_MOTION_WASM`. The default C23 tests require no Rust tools.
 
 ~~~sh
 make build/contract
+make check-contract-web RUST_EXACT="$RUST_EXACT"
+python3 -B tests/check_targets.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT" \
   --examples --sentry-sdk "$SENTRY_SDK"

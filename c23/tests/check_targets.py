@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 
 manifest = {'app': {'id': 'dev.exact.check', 'name': 'Check'}}
+corpus = Path(__file__).resolve().parents[2] / 'contract/corpus'
 location = json.loads((Path(__file__).resolve().parents[2] /
                        'apps/web-fixture/package-call/app.json').read_text())
 alert = """component Confirm:
@@ -33,6 +34,46 @@ def view(node):
 
 def link(url):
     return view(f'link href="{url}":\n      text "Click"')
+
+
+def web_corpus(check):
+    grouped = (corpus / 'grouped-touch.contract').read_text()
+    check('web', grouped, 'symbol:sf/chevron.right')
+    for symbol in ('sf/chevron.forward', 'chevron.right'):
+        check('web', grouped.replace('sf/chevron.right', symbol))
+    flag = view('image "symbol:sf/flag.checkered" alt="Finish"')
+    check('web', flag, 'portable web glyph')
+    check('ios', flag)
+    choice = ('component Badge:\n  state name = "a"\n  view:\n    column:\n'
+              '      image (name == "symbol:sf/chevron.right" ? "symbol:add" : "symbol:back") alt="Badge"\n')
+    check('web', choice)
+    check('web', choice.replace('symbol:add', 'symbol:sf/chevron.right'), 'portable web glyph')
+    check('web', choice + '      image "symbol:sf/chevron.right" alt="More"\n', 'portable web glyph')
+
+    inline = (corpus / 'inline-image.contract').read_text()
+    check('web', inline, 'vertical-align')
+    check('web', inline.replace('app:/', '/'), 'vertical-align')
+    dot = view('text:\n      image "app:/dot.png" alt="Dot"')
+    check('web', dot, 'imageSource scheme')
+    check('web', dot.replace('app:/', '/'))
+
+    shared = (corpus / 'shared-elements.contract').read_text()
+    check('web', shared, 'sharedElement')
+    check('web', shared.replace('sharedElement="photo-1"', ''))
+    child = view('Child()') + 'component Child:\n  view:\n    '
+    check('web', child + 'box sharedElement="photo"\n', 'sharedElement')
+    check('web', child + 'text "sharedElement app:/dot.png"\n')
+
+    swipe = (corpus / 'precedence.contract').read_text()
+    for event in ('swiperight', 'swipeleft', 'dblclick', 'longpress', 'detentrelease'):
+        action = 'moved' if event == 'detentrelease' else 'reply'
+        check('web', swipe.replace('swiperight=reply', f'{event}={action}'), event)
+    check('web', swipe.replace('swiperight=reply', 'swiperight=reply gesture="swipe(right)"'))
+
+    lazy = (corpus / 'lazy-derive.contract').read_text()
+    check('web', lazy, 'Authored notfound route')
+    check('web', lazy.replace('notfound', 'notfound render=build'))
+    check('web', lazy.replace('ready = true', 'nav = back(nav)\n    ready = true'))
 
 
 def http(method='GET', header='', *, query=False, write=False, unused=False,
@@ -93,6 +134,7 @@ def test(compiler, rust, work):
         refused += status
         return normal.stdout
 
+    web_corpus(check)
     for host in ('web', 'linux', 'android', 'windows', 'ios', 'macos'):
         check(host, alert, '' if host in ('ios', 'macos') else '-exact-return-presses')
         check(host, alert.replace(' -exact-return-presses="default"', ''))

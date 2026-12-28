@@ -68,6 +68,7 @@ typedef struct {
 static Node nodes[MAX_NODES];
 static void check_target_node(const Node *n, int node_line);
 static void check_android_image(const char *text);
+static char *web_image_source(void);
 static char *component_values[MAX_NODES];
 static bool presentation, wheel_events, pointer_events, key_events, window_unload;
 // Noninteractive record rows share generated instructions. Give each row
@@ -1207,10 +1208,7 @@ static void view(int parent, int level, char *visible) {
             n->tag=tag;
             space();
             if (web_target && (*p != '"' || !strncmp(p,"\"/",2) || !strncmp(p,"\"app:/",6))) {
-                reading_image=true;
-                changing_images|=*p!='"';
-                n->text = as(look_expression(&address_reads,false), STRING);
-                reading_image=false;
+                n->text=web_image_source();
             } else if (modern && target && eq(target,"android") && (*p!='"' || !strncmp(p,"\"/",2))) {
                 // Keep URLs opaque. Only literal assets/ names below can open files.
                 if (check_only) { mode_count=0; checking_choices=reading_mode=true; }
