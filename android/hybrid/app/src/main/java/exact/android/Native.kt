@@ -218,15 +218,22 @@ internal inline fun plainLineWidth(
     return ceil(advance(buffer, text.length))
 }
 
-internal fun typefaceKey(fontFamily: Int, weight: Int, italic: Boolean): Long {
-    return ((fontFamily.toLong() and 0xFFFFL) shl 16) or
+/**
+ * The size for a font's `opsz` axis. Only a font of the app gets one, so a generic family keeps one typeface for
+ * every size. In whole pixels, a size that a page animates makes few typefaces.
+ */
+internal fun opticalSize(fontFamily: Int, size: Float): Int = if (fontFamily >= 8) size.roundToInt() else 0
+
+internal fun typefaceKey(fontFamily: Int, weight: Int, italic: Boolean, opticalSize: Int = 0): Long {
+    return (opticalSize.toLong() shl 32) or
+        ((fontFamily.toLong() and 0xFFFFL) shl 16) or
         ((weight.toLong() and 0x7FFFL) shl 1) or
         (if (italic) 1L else 0L)
 }
 
 internal inline fun SceneNode.syncFieldTypeface(previous: Long, apply: (Int, Int, Boolean) -> Unit): Long {
     val weight = if (fontWeight > 0) fontWeight else 400
-    val key = typefaceKey(fontFamily, weight, italic)
+    val key = typefaceKey(fontFamily, weight, italic, opticalSize(fontFamily, fieldFontSize))
     if (previous != key) apply(fontFamily, weight, italic)
     return key
 }
@@ -253,11 +260,14 @@ open class TextMeasurer(
     private val drawTypefaces = HashMap<Long, Typeface>(16)
     private val drawPaints = HashMap<Long, LabelPaint>(64)
 
-    private fun typefaceFor(cache: HashMap<Long, Typeface>, fontFamily: Int, weight: Int, italic: Boolean): Typeface {
+    private fun typefaceFor(
+        cache: HashMap<Long, Typeface>, fontFamily: Int, weight: Int, italic: Boolean, size: Float,
+    ): Typeface {
         val clamped = weight.coerceIn(100, 900)
-        val key = typefaceKey(fontFamily, clamped, italic)
+        val optical = opticalSize(fontFamily, size)
+        val key = typefaceKey(fontFamily, clamped, italic, optical)
         return cache.getOrPut(key) {
-            fonts?.resolveTypeface(fontFamily, clamped, italic)
+            fonts?.resolveTypeface(fontFamily, clamped, italic, optical)
                 ?: Typeface.create(Typeface.SANS_SERIF, clamped, italic)
         }
     }
@@ -306,7 +316,7 @@ open class TextMeasurer(
         val key = paintKey(size, weight, fontFamily, italic, tabularNums, spacing)
         lastPaint?.let { if (it.key == key && it.spacing == spacing) return it }
         val entry = paints[key]?.takeIf { it.spacing == spacing } ?: run {
-            val face = typefaceFor(typefaces, fontFamily, weight, italic)
+            val face = typefaceFor(typefaces, fontFamily, weight, italic, size)
             val paint = newPaint(size, face, tabularNums, spacing)
             MeasuredPaint(key, spacing, paint).also { paints[key] = it }
         }
@@ -327,7 +337,7 @@ open class TextMeasurer(
         if (TEXT_DECORATION) baseKey = baseKey xor ((node.textFlags and 12).toLong() shl 12)
         val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
         drawPaints[fullKey]?.let { if (it.color == argb && it.letterSpacing == spacing) return it }
-        val face = typefaceFor(drawTypefaces, node.fontFamily, weight, node.italic)
+        val face = typefaceFor(drawTypefaces, node.fontFamily, weight, node.italic, size)
         val created = newPaint(size, face, node.tabularNums, spacing)
         if (TEXT_DECORATION) {
             created.isUnderlineText = node.textFlags and 4 != 0

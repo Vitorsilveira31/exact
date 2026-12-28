@@ -33,7 +33,7 @@ internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room
 class ExactFontRegistry(assets: AssetManager) {
     fun assetPathForFamily(familyName: String, weight: Int = 400, italic: Boolean = false): String? = null
 
-    fun resolveTypeface(fontFamily: Int, weight: Int, italic: Boolean): Typeface {
+    fun resolveTypeface(fontFamily: Int, weight: Int, italic: Boolean, size: Int): Typeface {
         val clamped = weight.coerceIn(100, 900)
         val base = when (fontFamily) {
             3, 4 -> Typeface.SERIF
@@ -43,9 +43,9 @@ class ExactFontRegistry(assets: AssetManager) {
         return Typeface.create(base, clamped, italic)
     }
 
-    fun resolveTypefaceByName(familyName: String, weight: Int, italic: Boolean): Typeface? = null
+    fun resolveTypefaceByName(familyName: String, weight: Int, italic: Boolean, size: Int? = null): Typeface? = null
 
-    fun resolveStackKeyTypeface(stackKey: String, weight: Int, italic: Boolean): Typeface? = null
+    fun resolveStackKeyTypeface(stackKey: String, weight: Int, italic: Boolean, size: Int): Typeface? = null
 
     fun resolveApi31Font(faceKey: String): Font? = null
 }

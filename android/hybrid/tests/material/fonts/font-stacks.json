@@ -1,0 +1,4 @@
+{
+  "stacks": {"8": ["Brand"], "9": ["InterVariable"]},
+  "faces": {"Brand": [{"source": "InterVariable.ttf", "weight": 100, "weightMax": 900}]}
+}

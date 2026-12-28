@@ -327,11 +327,14 @@ fn variable_font_weights_match_in_the_label_and_worker() {
     let root = repo_root();
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("weights");
-    fs::copy(
-        root.join("web/tests/fixtures/InterVariable.ttf"),
-        tmp.path().join("InterVariable.ttf"),
-    )
-    .unwrap();
+    // Inter with the drawing for titles as its default. A named instance then holds the optical size of small text.
+    let mut font = fs::read(root.join("web/tests/fixtures/InterVariable.ttf")).unwrap();
+    let mut tables = font[12..].chunks(16);
+    let fvar = tables.find(|table| table.starts_with(b"fvar")).unwrap();
+    let axis = u32::from_be_bytes(fvar[8..12].try_into().unwrap()) as usize + 16;
+    assert_eq!(font[axis..axis + 4], *b"opsz");
+    font.copy_within(axis + 12..axis + 16, axis + 8);
+    fs::write(tmp.path().join("InterVariable.ttf"), font).unwrap();
     fs::write(
         tmp.path().join("font-stacks.json"),
         r#"{

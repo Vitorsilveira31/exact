@@ -3,6 +3,7 @@ package exact.android
 import android.graphics.fonts.FontVariationAxis
 import android.graphics.text.PositionedGlyphs.NO_OVERRIDE
 import exact.android.ExactFontRegistry.FontAsset
+import java.nio.ByteBuffer
 
 internal object FontWeightAxisTest {
     fun run() {
@@ -37,6 +38,21 @@ internal object FontWeightAxisTest {
         val shaped = "'wght' 525,'opsz' 14"
         requireHybridEquals(shaped, limited.glyphAxes(700, shaped), "preserve the shaper's axes")
 
+        val sizes = ExactFontRegistry.readOpticalSizes(file("wght" to 100..900, "opsz" to 14..32))
+        requireHybridEquals(
+            listOf("'opsz' 14.0", "'opsz' 20.0", "'opsz' 32.0"),
+            listOf(12, 20, 48).map { ExactFontRegistry.opticalAxis(sizes, it) },
+            "the drawing for a size stays within those of the file",
+        )
+        for (plain in listOf(file("wght" to 100..900), file())) {
+            val none = ExactFontRegistry.readOpticalSizes(plain)
+            requireHybridEquals(null, ExactFontRegistry.opticalAxis(none, 20), "a file with one drawing for every size")
+        }
+        requireHybridEquals(
+            listOf(17, 18, 0), listOf(opticalSize(8, 17.4f), opticalSize(8, 17.6f), opticalSize(0, 17.4f)),
+            "whole pixels for a font of the app, none for a generic family",
+        )
+
         val shaper = Tier2Shaper()
         val width = FontVariationAxis("wdth", 100f)
         val roboto = arrayOf(width)
@@ -63,5 +79,20 @@ internal object FontWeightAxisTest {
         requireHybridEquals("/system/fonts/Roboto-Regular.ttf#0?'ital' 1.0", italic, "system font")
         requireHybridEquals("stack:Inter", shaper.glyphKey("stack:Inter", null, 0, ""), "plain app font")
         requireHybridEquals("/a.ttc#2", shaper.glyphKey("sans-serif", "/a.ttc", 2, ""), "font collection")
+    }
+
+    /** The header of a font file and, where it has axes, its table of them. */
+    private fun file(vararg axes: Pair<String, IntRange>): ByteBuffer {
+        val font = ByteBuffer.allocate(60 + axes.size * 20)
+        font.putInt(0x00010000).putShort(2).position(12)
+        for (tag in listOf("cmap", if (axes.isEmpty()) "glyf" else "fvar")) {
+            font.put(tag.toByteArray()).putInt(0).putInt(44).putInt(font.capacity() - 44)
+        }
+        font.putInt(0x00010000).putShort(16).putShort(2).putShort(axes.size.toShort()).putShort(20).putInt(0)
+        for ((tag, range) in axes) {
+            font.put(tag.toByteArray())
+            for (value in listOf(range.first, range.first, range.last, 0)) font.putInt(value shl 16)
+        }
+        return font
     }
 }

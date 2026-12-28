@@ -64,7 +64,7 @@ internal fun ExactFieldHost.syncVisualStyle(
         edit.fontFeatureSettings = letterFeatures(tabularNums = false, spacing != 0f)
     }
     binding.typefaceKey = node.syncFieldTypeface(binding.typefaceKey) { family, weight, italic ->
-        if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic)
+        if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic, opticalSize(family, fSize))
     }
     if (TEXT_LANGUAGE) edit.speak(node.language)
     val field = node.fieldHints
