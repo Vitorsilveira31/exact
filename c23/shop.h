@@ -93,10 +93,10 @@ static const char *shop_title(const Json *xs,const char *handle) {
         if(equal(field_text(v,"handle"),handle))return field_text(v,"title");
     return "";
 }
-static void shop_front(void) {
-    const Json *collections=shop_nodes(shop_records[0],"collections");
+static void shop_front(const Json *home) {
+    const Json *collections=shop_nodes(home,"collections");
     int n=json_count(collections);
-    if(n>12){overflow=1;return;}
+    if(n>EX_SHOP_COLLECTIONS){overflow=1;n=0;}
     Json *rows=shop_reserve(n);
     for(int j=0;j<n;++j) {
         const Json *v=json_item(collections,j);
@@ -104,8 +104,8 @@ static void shop_front(void) {
         rows[j]=SHOP_OBJECT(store_str("id",field_text(v,"id")),store_str("title",field_text(v,"title")),
             store_str("handle",field_text(v,"handle")),store_str("image",img),store_str("banner",img));
     }
-    shop_home=shop_store(SHOP_OBJECT(store_num("loaded",1),shop_list("collections",rows,n),
-                                   shop_cards("best",shop_nodes(shop_records[0],"products"))));
+    shop_home=shop_store(SHOP_OBJECT(store_num("loaded",n>0),shop_list("collections",rows,n),
+                                   shop_cards("best",shop_nodes(home,"products"))));
 }
 static void shop_next(int which) {
     if(shop_offset[which]<SHOP_ITEMS)shop_offset[which]+=SHOP_WINDOW;
@@ -244,12 +244,12 @@ static void shop_basket(void) {
     shop_cart=shop_store(SHOP_OBJECT(store_str("id",qty?"basket-01":""),store_str("checkoutUrl",""),
                   store_num("totalQuantity",qty),store_str("subtotal",shop_money(subtotal)),shop_list("lines",rows,count)));
 }
-static void shop_render(const Visit *visit,const char *query,const char *sort) {
+static void shop_render(const Visit *visit,const char *query,const char *sort,const Json *home) {
     static char handle[CAP];
     nav_param(handle,visit,"handle",true);
     shop_at=shop_used=0;
     shop_version=shop_version==2147483647?1:shop_version+1;
-    shop_front();
+    shop_front(home);
     shop_grid(equal(visit->name,"collection")?handle:"",sort);
     shop_lookup(query);
     shop_detail(visit,equal(visit->name,"product")?handle:"");

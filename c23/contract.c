@@ -16,7 +16,8 @@
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path, *target, *property_path;
 static int line, indent;
-static bool modern, shop_app, duo, web_target, performance_used;
+static bool modern, shop_app, shop_http, duo, web_target, performance_used;
+static int shop_collections(void) { return shop_http ? 20 : 12; }
 static bool native_model_target, native_input_events, check_only;
 static void view_arguments(char *,size_t);
 static void split_lines(char *,char *);
@@ -1299,7 +1300,11 @@ static void parse(void) {
         else if (take("collection")) origin_decl();
         else if (take("sound")) sound_decl();
         else if(shop_app && take("api")) {
-            need("shopApi");block(0);
+            need("shopApi");
+            int member=block(0);
+            const char *samples=getenv("SAMPLE_DATA");
+            shop_http=target && eq(target,"linux") && samples && eq(samples,"0");
+            if (shop_http) shop_home_api(member);
             while(indent>0)skip_line();
         }
         else if (web_target && take("api")) api_decl();

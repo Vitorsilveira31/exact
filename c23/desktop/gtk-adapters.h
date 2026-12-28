@@ -1,6 +1,44 @@
 // Optional native modules requested by Contract imports.
+#if defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST) || defined(EX_FIELDBOOK_HOST)
+// Unlike the native controls, a solid panel is filled on the scene's
+// pixel grid. Include a pixel when its center falls inside the corner.
+static void scene_outline(cairo_t *cr, int width, int height, int radius) {
+    radius = CLAMP(radius, 0, MIN(width, height) / 2);
+    cairo_rectangle(cr, 0, radius, width, height - 2 * radius);
+    for (int y = 0; y < radius; ++y) {
+        double dy = radius - y - .5;
+        int x = lround(radius - sqrt((double)radius * radius - dy * dy));
+        cairo_rectangle(cr, x, y, width - 2 * x, 1);
+        cairo_rectangle(cr, x, height - 1 - y, width - 2 * x, 1);
+    }
+}
+#endif
+
 #ifdef EX_STOCK_HOST
 #include "gtk-stock.h"
+#endif
+#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
+// GTK 4 records the module's vector path at logical size and rasterizes
+// it on an image surface. Direct X11 drawing rounds stroke edges differently.
+static gboolean module_drawing(GtkWidget *w, cairo_t *dest, gpointer data,
+                               gboolean (*paint)(GtkWidget *, cairo_t *, gpointer)) {
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
+    if (!layer) return paint(w, dest, data);
+    cairo_surface_t *drawing = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
+    cairo_t *record = cairo_create(drawing);
+    paint(w, record, data);
+    cairo_destroy(record);
+    cairo_t *cr = cairo_create(layer);
+    cairo_set_source_surface(cr, drawing, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(drawing);
+    cairo_set_source_surface(dest, layer, 0, 0);
+    cairo_paint(dest);
+    cairo_surface_destroy(layer);
+    return TRUE;
+}
 #endif
 #ifdef EX_BADGE_HOST
 #include "gtk-badge.h"
@@ -402,7 +440,7 @@ static const char *module_label(GtkWidget *w, int i, const char *name) {
     return name;
 }
 
-#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
+#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST)
 // GtkBox expands by equal increments. Respect the Contract's relative
 // widths instead, including non-integral weights on competing buttons.
 static void button_layout(GtkWidget *box, GtkAllocation *allocation, gpointer data) {
@@ -458,6 +496,22 @@ static void module_center(GtkWidget *w, GtkAllocation *frame, gpointer data) {
         if (!gtk_widget_get_visible(child)) continue;
         GtkAllocation a;
         gtk_widget_get_allocation(child, &a);
+#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST)
+        // A width-constrained nowrap label can request a second line
+        // from GTK 3. Center its actual line box within that allocation.
+        if (GTK_IS_LABEL(child) && !gtk_label_get_line_wrap(GTK_LABEL(child)) &&
+            gtk_widget_get_valign(child) == GTK_ALIGN_CENTER) {
+            int height, line;
+            gtk_widget_get_size_request(child, NULL, &height);
+            pango_layout_get_pixel_size(gtk_label_get_layout(GTK_LABEL(child)), NULL, &line);
+            if (height >= line && height > 0 && height < a.height) {
+                a.y += (a.height - height + 1) / 2;
+                a.height = height;
+                gtk_widget_size_allocate(child, &a);
+                continue;
+            }
+        }
+#endif
         int h = frame->height - a.height;
         int x = frame->width - a.width;
         bool dx = gtk_widget_get_halign(child) == GTK_ALIGN_CENTER &&
@@ -473,6 +527,12 @@ static void module_center(GtkWidget *w, GtkAllocation *frame, gpointer data) {
 }
 
 static void module_layout(GtkWidget *w, int i) {
+#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
+    // A single caption in a flexible button is centered by GTK itself.
+    if (GTK_IS_BUTTON(w) && ex_flex(i) && i + 1 < ex_count() &&
+        ex_parent(i + 1) == i && ex_kind(i + 1) == EX_TEXT &&
+        (i + 2 == ex_count() || ex_parent(i + 2) < i)) return;
+#endif
     if ((GTK_IS_BOX(w) || GTK_IS_BUTTON(w)) && !strcmp(property(i, "align-items"), "center"))
         g_signal_connect_after(w, "size-allocate", G_CALLBACK(module_center), NULL);
     if (!GTK_IS_BOX(w)) return;

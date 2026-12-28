@@ -19,6 +19,12 @@ static void check_frame(void) {
     CHECK(named_widget(window, "No photos saved"));
     GtkWidget *phase = named_widget(window, "CAMERA");
     CHECK(phase && gtk_widget_get_allocated_width(phase) >= 98);
+    // The non-wrapping status should occupy one centered line, never
+    // the entire rounded box just because a minimum width was requested.
+    if (phase) {
+        int line = gtk_widget_get_allocated_height(phase);
+        CHECK(line > 0 && line < gtk_widget_get_allocated_height(gtk_widget_get_parent(phase)));
+    }
     int sample_width = gtk_widget_get_allocated_width(named_button("Try sample"));
     int enable_width = gtk_widget_get_allocated_width(named_button("Enable camera"));
     CHECK(abs(enable_width - (int)round(1.4 * sample_width)) <= 2);

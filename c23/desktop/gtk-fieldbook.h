@@ -13,6 +13,7 @@ static struct {
     int lock, version;
     GtkWindow *window;
     GFileMonitor *changes;
+    guint fit_idle;
     bool warning, problem;
 #ifdef EX_GTK_TEST
     int opens;
@@ -199,6 +200,18 @@ static gboolean book_window_focus(GtkWidget *w, GdkEventFocus *event, gpointer d
     return FALSE;
 }
 
+static void book_command_press(int i) {
+    if (ex_dialog() >= 0 || !ex_visible(i) || ex_disabled(i)) return;
+    if (!strcmp(ex_id(i), "reload")) book_read_current(false);
+    if (ex_press(i)) refresh();
+}
+
+static GtkWidget *book_editor(void) {
+    for (int i = 0; i < ex_count(); ++i)
+        if (ex_visible(i) && !strcmp(ex_id(i), "editor-body")) return widgets[i];
+    return NULL;
+}
+
 static gboolean book_key(GtkWindow *window, GdkEventKey *event, gpointer data) {
     (void)window;
     (void)data;
@@ -212,9 +225,18 @@ static gboolean book_key(GtkWindow *window, GdkEventKey *event, gpointer data) {
     for (int i = 0; i < ex_count(); ++i) {
         if (ex_kind(i) != EX_BUTTON || !widgets[i] || !ex_visible(i) || ex_disabled(i)) continue;
         if (strcmp(property(i, "aria-keyshortcuts"), command)) continue;
-        if (!strcmp(ex_id(i), "reload")) book_read_current(false);
-        if (ex_press(i)) refresh();
+        book_command_press(i);
         return TRUE;
+    }
+    if (!(event->state & GDK_SHIFT_MASK)) {
+        if (event->keyval == GDK_KEY_3 && book_editor()) {
+            gtk_widget_grab_focus(book_editor());
+            return TRUE;
+        }
+        if (event->keyval == GDK_KEY_w) {
+            gtk_window_close(window);
+            return TRUE;
+        }
     }
     return FALSE;
 }
@@ -234,6 +256,7 @@ static gboolean book_delete(GtkWidget *window, GdkEvent *event, gpointer data) {
 }
 
 static void book_dividers(void);
+static void book_commands(void);
 
 static void book_actions(void) {
     if (!library.window) {
@@ -251,6 +274,7 @@ static void book_actions(void) {
             g_signal_connect(library.changes, "changed", G_CALLBACK(book_changed), NULL);
         g_object_unref(folder);
     }
+    book_commands();
     book_publish();
     while (*ex_effect_kind()) {
         if (!strcmp(ex_effect_kind(), "openWindow")) {
@@ -267,6 +291,7 @@ static void book_actions(void) {
 }
 
 static void book_close(void) {
+    g_clear_handle_id(&library.fit_idle, g_source_remove);
     if (library.changes) g_file_monitor_cancel(library.changes);
     g_clear_object(&library.changes);
     if (library.lock >= 0) close(library.lock);

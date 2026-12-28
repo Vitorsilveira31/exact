@@ -12,22 +12,140 @@ static char *book_test_contents(const char *path) {
     return body ? body : g_strdup("");
 }
 
+static GtkWidget *book_command(const char *group, const char *name) {
+    GtkWidget *title = named_widget(window, group);
+    GtkWidget *item = title ? gtk_widget_get_ancestor(title, GTK_TYPE_MENU_ITEM) : NULL;
+    if (!item) return NULL;
+    GtkWidget *menu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(item));
+    GList *contents = gtk_container_get_children(GTK_CONTAINER(menu));
+    GtkWidget *command = NULL;
+    for (GList *node = contents; node; node = node->next)
+        if (!g_strcmp0(gtk_menu_item_get_label(GTK_MENU_ITEM(node->data)), name)) command = node->data;
+    g_list_free(contents);
+    return command;
+}
+
+static void book_check_widths(int left, int middle) {
+    GtkWidget *sidebar = find(window, "sidebar"), *notes = find(window, "note-list-pane");
+    GtkWidget *sidebar_size = find(window, "sidebar-size"), *list_size = find(window, "list-size");
+    GtkWidget *editor = find(window, "editor-pane");
+    CHECK(sidebar && notes && sidebar_size && list_size && editor);
+    if (!sidebar || !notes || !sidebar_size || !list_size || !editor) return;
+    // The list declares a content-box width with one trailing border.
+    for (int n = 0; n < 50; ++n) {
+        if (gtk_widget_get_allocated_width(sidebar) == left &&
+            gtk_widget_get_allocated_width(notes) == middle + 1) break;
+        modern_idle(20);
+    }
+    CHECK(gtk_range_get_value(GTK_RANGE(sidebar_size)) == left);
+    CHECK(gtk_range_get_value(GTK_RANGE(list_size)) == middle);
+    CHECK(gtk_widget_get_allocated_width(sidebar) == left);
+    CHECK(gtk_widget_get_allocated_width(notes) == middle + 1);
+    GtkWidget *port = gtk_widget_get_ancestor(sidebar, GTK_TYPE_VIEWPORT);
+    CHECK(port && gtk_widget_get_allocated_width(editor) == gtk_widget_get_allocated_width(port) - left - middle - 1);
+}
+
+static void book_drag_edge(GtkGesture *drag, GtkWidget *pane, int distance) {
+    int right, top;
+    if (!gtk_widget_translate_coordinates(pane, window, gtk_widget_get_allocated_width(pane), 0, &right, &top)) {
+        CHECK(FALSE);
+        return;
+    }
+    g_signal_emit_by_name(drag, "drag-begin", (double)right, top + 50.);
+    g_signal_emit_by_name(drag, "drag-update", (double)distance, 0.);
+    g_signal_emit_by_name(drag, "drag-end", (double)distance, 0.);
+}
+
 static void check_fieldbook(void) {
     modern_idle(110);
     CHECK(find(window, "fieldbook-root") && find(window, "empty-list"));
     CHECK(!g_file_test(test_book_path(), G_FILE_TEST_EXISTS));
+    GtkWidget *create = book_command("File", "New Note");
+    CHECK(create && book_command("View", "Reload"));
+    if (create) {
+        gtk_menu_item_activate(GTK_MENU_ITEM(create));
+        modern_idle(40);
+        CHECK(find(window, "new-entry-sheet"));
+        tap("sheet-cancel");
+    }
+    GtkWidget *intro = named_widget(window, "Start writing in Fieldbook");
+    GtkWidget *detail = named_widget(window, "Choose New Note");
+    int relative = 0;
+    CHECK(intro && detail && gtk_widget_translate_coordinates(detail, intro, 0, 0, NULL, &relative) && relative > 0);
     key(window, GDK_KEY_n, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
     CHECK(test_book_opens() == 1);
     GtkWidget *sidebar = find(window, "sidebar");
+    GtkWidget *list = find(window, "note-list-pane");
+    CHECK(sidebar && gtk_widget_get_allocated_width(sidebar) == 216);
+    CHECK(list && gtk_widget_get_allocated_width(list) == 281);
     GtkGesture *drag = g_object_get_data(G_OBJECT(window), "book-divider");
-    int right = 0, top = 0;
-    CHECK(sidebar && drag && gtk_widget_translate_coordinates(sidebar, window,
-        gtk_widget_get_allocated_width(sidebar), 0, &right, &top));
-    if (sidebar && drag) {
-        g_signal_emit_by_name(drag, "drag-begin", (double)right, 12.);
-        g_signal_emit_by_name(drag, "drag-update", 26., 0.);
-        modern_idle(50);
+    CHECK(drag);
+    if (sidebar && list && drag) {
+        int width, height;
+        gtk_window_get_size(GTK_WINDOW(window), &width, &height);
+        GtkWidget *port = gtk_widget_get_ancestor(sidebar, GTK_TYPE_VIEWPORT);
+        int extra = width - gtk_widget_get_allocated_width(port);
+        book_drag_edge(drag, sidebar, 26);
+        book_check_widths(242, 280);
+        book_drag_edge(drag, list, 40);
+        book_check_widths(242, 320);
+        // Shrink from the right and restore the user's preferred widths
+        // when the viewport grows again.
+        gtk_window_resize(GTK_WINDOW(window), 920 + extra, height);
+        book_check_widths(242, 258);
+        gtk_window_resize(GTK_WINDOW(window), 840 + extra, height);
+        book_check_widths(206, 214);
+        gtk_window_resize(GTK_WINDOW(window), width, height);
+        book_check_widths(242, 320);
+        // A drag beyond the editor limit cannot shrink the other pane.
+        gtk_window_resize(GTK_WINDOW(window), 920 + extra, height);
+        book_check_widths(242, 258);
+        book_drag_edge(drag, sidebar, 300);
+        book_check_widths(242, 258);
+        book_drag_edge(drag, list, 300);
+        book_check_widths(242, 258);
+        // A modal sheet suspends divider edits. Closing it reapplies the
+        // fit for the new viewport. Reset must respect the same minimum.
+        tap("new-note-btn");
+        CHECK(find(window, "new-entry-sheet"));
+        gtk_window_resize(GTK_WINDOW(window), 820 + extra, height);
+        for (int n = 0; n < 50 && gtk_widget_get_allocated_width(port) != 820; ++n) modern_idle(20);
+        CHECK(gtk_widget_get_allocated_width(port) == 820);
         CHECK(gtk_range_get_value(GTK_RANGE(find(window, "sidebar-size"))) == 242);
+        CHECK(gtk_range_get_value(GTK_RANGE(find(window, "list-size"))) == 258);
+        tap("sheet-cancel");
+        book_check_widths(186, 214);
+        GtkWidget *reset = book_command("View", "Reset Pane Widths");
+        CHECK(reset);
+        if (reset) gtk_menu_item_activate(GTK_MENU_ITEM(reset));
+        book_check_widths(186, 214);
+        gtk_window_resize(GTK_WINDOW(window), 920 + extra, height);
+        book_check_widths(216, 280);
+        // Only the contents of individual panes can scroll. A short
+        // window must not place the whole workspace in a tall viewport.
+        for (int h = 540; h <= 580; h += 40) {
+            gtk_window_resize(GTK_WINDOW(window), 920 + extra, h);
+            for (int n = 0; n < 50 && gtk_widget_get_allocated_height(window) != h; ++n) modern_idle(20);
+            int visible = gtk_widget_get_allocated_height(port);
+            CHECK(visible < h);
+            CHECK(gtk_widget_get_allocated_height(find(window, "fieldbook-root")) == visible);
+            CHECK(gtk_widget_get_allocated_height(find(window, "editor-pane")) == visible);
+            CHECK(gtk_widget_get_allocated_height(list) == visible);
+        }
+        gtk_window_resize(GTK_WINDOW(window), 920 + extra, height);
+        modern_idle(100);
+        book_drag_edge(drag, sidebar, 300);
+        book_check_widths(220, 280);
+        book_drag_edge(drag, sidebar, -300);
+        book_check_widths(184, 280);
+        book_drag_edge(drag, list, 300);
+        book_check_widths(184, 316);
+        gtk_window_resize(GTK_WINDOW(window), width, height);
+        for (int n = 0; n < 50 && gtk_widget_get_allocated_width(port) != width - extra; ++n) modern_idle(20);
+        CHECK(gtk_widget_get_allocated_width(port) == width - extra);
+        book_check_widths(184, 316);
+        if (reset) gtk_menu_item_activate(GTK_MENU_ITEM(reset));
+        book_check_widths(216, 280);
     }
     tap("mode-short");
     text("timer-display", "05:00");

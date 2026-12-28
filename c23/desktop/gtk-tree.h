@@ -87,7 +87,7 @@ static void mount_widgets(GtkWidget *scroll) {
 #endif
             if (!strcmp(property(parent, "justify-content"), "center") &&
 #ifdef EX_MODERN_HOST
-#if defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST)
+#if defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_FIELDBOOK_HOST)
                 ex_kind(parent) == EX_ROW &&
 #endif
                 parent != 0 && !ex_rich_button(parent) &&

@@ -93,7 +93,14 @@ static char *normal_whitespace(const char *s, bool keep_lines) {
 
 // The neutral layout reserves a 1.5em line for single-line body text.
 static int body_minimum(int i) {
-#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST)
+#if defined(EX_SHOP_HOST) && defined(EX_HTTP_HOST)
+    if (ex_font_size(i) && !ex_height(i) && !*property(i, "line-height")) {
+        int line = (3 * ex_font_size(i) + 1) / 2;
+        return ex_parent(i) >= 0 && !strcmp(property(ex_parent(i), "justify-content"), "center")
+            ? line : MIN(24, line);
+    }
+#endif
+#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST) || defined(EX_FIELDBOOK_HOST)
     if (ex_font_size(i) && !ex_height(i) && !*property(i, "line-height"))
         return MIN(24, (3 * ex_font_size(i) + 1) / 2);
 #endif
@@ -161,6 +168,9 @@ static void line_minimum(GtkWidget *w, gpointer data) {
     gtk_widget_get_size_request(w, &width, &old);
     int base = body_minimum(i);
     int height = MAX(ex_height(i), base);
+#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST) || defined(EX_FIELDBOOK_HOST)
+    if (base && ex_font_size(i)) height = MAX(height, measured_height(w, -1));
+#endif
     if (g_str_has_suffix(minimum, "lh")) {
         PangoLayout *line = gtk_widget_create_pango_layout(w, "Mg");
         pango_layout_set_attributes(line, gtk_label_get_attributes(GTK_LABEL(w)));
@@ -237,6 +247,17 @@ static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
         // At 1x the recorded card glyphs blend against their moving
         // backdrop once, avoiding a second rounding on overlapping ink.
         if (gtk_widget_get_scale_factor(w) == 1) layer_background(recorder, dest);
+#ifdef EX_FIELDBOOK_HOST
+        // A narrow sidebar can place the start of a label outside its
+        // viewport. Cairo needs that clip when recording the glyph run.
+        GtkWidget *port = gtk_widget_get_ancestor(w, GTK_TYPE_VIEWPORT);
+        int left, top;
+        if (port && gtk_widget_translate_coordinates(port, w, 0, 0, &left, &top)) {
+            cairo_rectangle(recorder, left + overhang, top, gtk_widget_get_allocated_width(port),
+                            gtk_widget_get_allocated_height(port));
+            cairo_clip(recorder);
+        }
+#endif
         render_document_text(w, recorder, layout, x - box.x + overhang, y - box.y, overhang);
         cairo_destroy(recorder);
         cairo_set_source_surface(cr, glyphs, 0, 0);
@@ -366,6 +387,13 @@ static void modern_label(GtkWidget *w, int i) {
 // A single-line GTK field without an authored paint keeps the GTK
 // frame and its native insets. Editor preferences do not style its box.
 static bool native_field(int i) {
+#ifdef EX_FIELDBOOK_HOST
+    if (ex_kind(i) == EX_INPUT && !strcmp(property(i, "type"), "search")) return true;
+#endif
+#ifdef EX_STOCK_HOST
+    // GtkEntry keeps its own frame and insets until the field opts out.
+    if (ex_kind(i) == EX_INPUT && !*ex_tag(i) && !*property(i, "appearance")) return true;
+#endif
     if (ex_kind(i) != EX_INPUT || *ex_tag(i) || *ex_color(i) || *ex_font(i) || ex_font_size(i) ||
         *ex_color(0) || ex_padding(i) || ex_padding_x(i)) return false;
     bool box = !strcmp(property(i, "box-sizing"), "border-box") &&
@@ -402,14 +430,16 @@ static void modern_input(GtkWidget *w, int i) {
     if (!strcmp(caps, "sentences")) hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
     if (!strcmp(property(i, "autocomplete"), "off")) hints |= GTK_INPUT_HINT_NO_SPELLCHECK;
     gtk_entry_set_input_hints(entry, hints);
+    // Setting an empty icon on an untouched entry still reserves its inset.
+    if (!strcmp(property(i, "type"), "search")) {
 #ifdef EX_SHOP_HOST
-    if (!strcmp(property(i, "type"), "search"))
         gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, NULL);
-    else
+#elif !defined(EX_FIELDBOOK_HOST)
+        gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, "edit-find-symbolic");
 #endif
-    if (*property(i, "type"))
-        gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY,
-                                         !strcmp(property(i, "type"), "search") ? "edit-find-symbolic" : NULL);
+    } else if (*property(i, "type") && gtk_entry_get_icon_storage_type(entry, GTK_ENTRY_ICON_PRIMARY) != GTK_IMAGE_EMPTY) {
+        gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, NULL);
+    }
     GdkRGBA color;
     if (paint_color(i, property(i, "placeholder-color"), &color))
         gtk_entry_set_placeholder_text(entry, NULL);
@@ -433,93 +463,7 @@ static gboolean draw_hint(GtkWidget *w, cairo_t *cr, gpointer data) {
     return FALSE;
 }
 
-// Emit local SVG geometry and colors without source URLs or stylesheets.
-static void vector_attr(GString *s, int i, const char *key) {
-    const char *raw = property(i, key);
-    if (!*raw) return;
-    if (!strcmp(key, "fill") || !strcmp(key, "stroke")) {
-        int source = i;
-        if (!strcmp(raw, "currentColor")) {
-            while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
-            if (source >= 0) raw = ex_color(source);
-        }
-        GdkRGBA color;
-        if (source < 0) {
-            int owner = i;
-            while (owner >= 0 && !widgets[owner]) owner = ex_parent(owner);
-            if (owner < 0) return;
-            GtkStyleContext *context = gtk_widget_get_style_context(widgets[owner]);
-            gtk_style_context_get_color(context, gtk_style_context_get_state(context), &color);
-        }
-        if (source < 0 || paint_color(source, raw, &color)) {
-            char *value = gdk_rgba_to_string(&color);
-            g_string_append_printf(s, " %s=\"%s\"", key, value);
-            g_free(value);
-        } else g_string_append_printf(s, " %s=\"none\"", key);
-    } else {
-        char *value = g_markup_escape_text(raw, -1);
-        g_string_append_printf(s, " %s=\"%s\"", key, value);
-        g_free(value);
-    }
-}
-
-static void modern_vector(GtkWidget *w, int i) {
-    int scale = gtk_widget_get_scale_factor(w);
-    GString *s = g_string_new("<svg xmlns=\"http://www.w3.org/2000/svg\"");
-    g_string_append_printf(s, " width=\"%d\" height=\"%d\"", ex_width(i) * scale, ex_height(i) * scale);
-    const char *attrs[] = {"viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"};
-    for (size_t k = 0; k < G_N_ELEMENTS(attrs); ++k) vector_attr(s, i, attrs[k]);
-    g_string_append_c(s, '>');
-    for (int j = i + 1; j < ex_count() && ex_parent(j) == i; ++j) {
-        if (!ex_visible(j)) continue;
-        if (!strcmp(ex_tag(j), "path")) {
-            g_string_append(s, "<path");
-            vector_attr(s, j, "d");
-        } else if (!strcmp(ex_tag(j), "circle")) {
-            g_string_append(s, "<circle");
-            vector_attr(s, j, "cx");
-            vector_attr(s, j, "cy");
-            vector_attr(s, j, "r");
-        } else continue;
-        // Each shape can override the inherited stroke and fill.
-        for (size_t k = 1; k < G_N_ELEMENTS(attrs); ++k) vector_attr(s, j, attrs[k]);
-        g_string_append(s, "/>");
-    }
-    g_string_append(s, "</svg>");
-    if (!g_strcmp0(g_object_get_data(G_OBJECT(w), "source"), s->str)) {
-        g_string_free(s, TRUE);
-        return;
-    }
-#ifdef EX_SVG_ASSET_HOST
-    // Preserve subpixel alpha at high density without a pixbuf round trip.
-    if (scale > 1 && *property(i, "viewBox")) {
-        cairo_rectangle_t area = {0, 0, ex_width(i), ex_height(i)};
-        cairo_surface_t *recording = record_svg((const unsigned char *)s->str, s->len, area);
-        if (recording) {
-            cairo_surface_t *layer = raster_svg(recording, ex_width(i), ex_height(i), scale);
-            cairo_surface_destroy(recording);
-            if (layer) {
-                gtk_image_set_from_surface(GTK_IMAGE(w), layer);
-                cairo_surface_destroy(layer);
-                g_object_set_data_full(G_OBJECT(w), "source", g_string_free(s, FALSE), g_free);
-                return;
-            }
-        }
-    }
-#endif
-    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type("svg", NULL);
-    if (loader) {
-        bool written = gdk_pixbuf_loader_write(loader, (guint8 *)s->str, s->len, NULL);
-        if (gdk_pixbuf_loader_close(loader, NULL) && written) {
-            GdkPixbuf *pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
-            cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(pixbuf, scale, NULL);
-            gtk_image_set_from_surface(GTK_IMAGE(w), surface);
-            cairo_surface_destroy(surface);
-        }
-        g_object_unref(loader);
-    }
-    g_object_set_data_full(G_OBJECT(w), "source", g_string_free(s, FALSE), g_free);
-}
+#include "gtk-modern-vector.h"
 
 static gboolean consume_pointer(GtkWidget *w, GdkEventButton *event, gpointer data) {
     int i = GPOINTER_TO_INT(data);
@@ -1136,6 +1080,7 @@ static GtkWidget *modern_widget(int i) {
     if (!strcmp(ex_id(i), "drag-text")) return files_link(i);
 #endif
 #ifdef EX_FIELDBOOK_HOST
+    if (!strcmp(ex_id(i), "fieldbook-root")) return g_object_new(book_workspace_get_type(), NULL);
     if (!strcmp(ex_tag(i), "range")) return book_scale(i);
 #endif
 #ifdef EX_SDUI_HOST
@@ -1284,7 +1229,7 @@ static void modern_configure(GtkWidget *w, int i) {
     }
     configure_inset(w, i);
     modern_route(w, i);
-#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST)
+#if defined(EX_FRAME_HOST) || defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST)
     module_layout(w, i);
 #endif
     if (GTK_IS_ENTRY(w) && native_field(i)) {
@@ -1411,7 +1356,10 @@ static void modern_update(GtkWidget *w, int i) {
         modern_label(w, i);
         if (!strcmp(property(i, "text-align"), "center")) {
             gtk_label_set_xalign(GTK_LABEL(w), .5);
+#if !defined(EX_BADGE_HOST) && !defined(EX_FRAME_HOST) && !defined(EX_FIELDBOOK_HOST)
+            // Module captions use xalign alone as in desktop/text.rs.
             gtk_label_set_justify(GTK_LABEL(w), GTK_JUSTIFY_CENTER);
+#endif
         }
     }
     if (GTK_IS_ENTRY(w)) modern_input(w, i);

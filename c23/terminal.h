@@ -144,6 +144,17 @@ static const char *terminal_line(int n) {
     integer_text(p,n);
     return text;
 }
+static double terminal_top(const Terminal *v, int shown) {
+    int end=v->count>shown ? v->count-shown : 0;
+    int first=v->count>HISTORY_ROWS ? v->count-HISTORY_ROWS : 0;
+    return v->top<0 || v->top>end ? end : v->top<first ? first : v->top;
+}
+double ex_terminal_offset(int i, int shown) {
+    Terminal *v=terminal_at(i);
+    if (!v || v->frame || shown<1 || shown>HISTORY_ROWS) return 0;
+    double top=terminal_top(v,shown);
+    return top-(int)top;
+}
 const char *ex_terminal_row(int i, int row, int shown) {
     Terminal *v=terminal_at(i);
     if (!v || row<0 || shown<1 || shown>HISTORY_ROWS || row>shown+1) return "";
@@ -154,10 +165,7 @@ const char *ex_terminal_row(int i, int row, int shown) {
         return line;
     }
     v->shown=shown;
-    int end=v->count>shown ? v->count-shown : 0;
-    int first=v->count>HISTORY_ROWS ? v->count-HISTORY_ROWS : 0;
-    int top=v->top<0 || v->top>end ? end : (int)v->top;
-    if (top<first) top=first;
+    int top=(int)terminal_top(v,shown);
     return row<v->count-top ? terminal_line(top+row) : "";
 }
 int ex_terminal_frame(int i) {
@@ -179,8 +187,7 @@ void ex_terminal_scroll(int i,double lines) {
     if (!v || !v->shown || v->frame || !(lines>=-1e9 && lines<=1e9)) return;
     int end=v->count>v->shown ? v->count-v->shown : 0;
     int first=v->count>HISTORY_ROWS ? v->count-HISTORY_ROWS : 0;
-    double top=v->top<0 || v->top>end ? end : v->top<first ? first : v->top;
-    top+=lines;
+    double top=terminal_top(v,v->shown)+lines;
     v->top=top>=end?-1:top<first?first:top;
 }
 #else
@@ -189,5 +196,6 @@ int ex_terminal_frame(int i) { (void)i; return -1; }
 double ex_terminal_size(int i) { (void)i; return 13; }
 void ex_terminal_zoom(int i,double factor) { (void)i; (void)factor; }
 void ex_terminal_scroll(int i,double lines) { (void)i; (void)lines; }
+double ex_terminal_offset(int i,int shown) { (void)i; (void)shown; return 0; }
 const char *ex_terminal_row(int i,int row,int shown) { (void)i; (void)row; (void)shown; return ""; }
 #endif

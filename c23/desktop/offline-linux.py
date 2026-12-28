@@ -57,4 +57,4 @@ if __name__ == "__main__":
     except (AttributeError, OSError, RuntimeError) as error:
         sys.exit(f"--offline requires libseccomp.so.2 and working seccomp filters: {error}")
     if sys.argv[1] != "--check":
-        os.execv(sys.argv[1], [sys.argv[1]])
+        os.execv(sys.argv[1], sys.argv[1:])

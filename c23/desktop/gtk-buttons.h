@@ -4,6 +4,16 @@
 #define ORIGIN_BUTTON_RULES ""
 #endif
 
+static GtkWidget *single_line_field(int i) {
+#ifdef EX_FIELDBOOK_HOST
+    // The workspace draws a plain entry even for the search field.
+    (void)i;
+#else
+    if (!strcmp(ex_tag(i), "search")) return gtk_search_entry_new();
+#endif
+    return gtk_entry_new();
+}
+
 // GTK 4 uses fractional advances and light hinting for text and captions.
 static void label_metrics(GtkWidget *w) {
     cairo_font_options_t *options = cairo_font_options_create();
@@ -433,6 +443,11 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     } else if (ex_dark(GPOINTER_TO_INT(data), system_dark)) {
         if (layer) composed = layer_background(cr, dest);
         cairo_set_source_rgba(cr, 1, 1, 1, 31./255.);
+#ifdef EX_TERMINAL_HOST
+    } else if (!gtk_widget_is_sensitive(w)) {
+        // Adwaita's insensitive light face is flat, including after a press.
+        cairo_set_source_rgb(cr, 250./255., 249./255., 248./255.);
+#endif
     } else {
         bool suggested = gtk_style_context_has_class(gtk_widget_get_style_context(w), "suggested-action");
         button_gradient(cr, height, suggested, false);

@@ -71,6 +71,28 @@ static bool document_text(int i) {
            !*property(i, "min-height") && !*property(i, "line-clamp");
 }
 
+#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST)
+// A scene box is a logical-pixel texture. The host tests pixel centers
+// inside each fitted corner before scaling the whole texture for display.
+static bool rounded_box(cairo_t *dest, int width, int height, int radius, GdkRGBA color) {
+    cairo_surface_t *layer = paint_layer(width, height, 1);
+    if (!layer) return false;
+    cairo_t *cr = cairo_create(layer);
+    scene_outline(cr, width, height, radius);
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    // Scale the covered shape before compositing it with its parent.
+    cairo_rectangle(dest, 0, 0, width, height);
+    cairo_clip(dest);
+    cairo_set_source_surface(dest, layer, 0, 0);
+    cairo_pattern_set_extend(cairo_get_source(dest), CAIRO_EXTEND_PAD);
+    cairo_paint(dest);
+    cairo_surface_destroy(layer);
+    return true;
+}
+#endif
+
 // The GTK 3 X11 renderer rounds coverage differently at rounded edges.
 // Draw simple, solid document fills once against the existing backdrop.
 static gboolean rounded_fill(GtkWidget *w, cairo_t *dest, gpointer data) {
@@ -87,6 +109,12 @@ static gboolean rounded_fill(GtkWidget *w, cairo_t *dest, gpointer data) {
     if (width <= 0 || height <= 0) return FALSE;
     cairo_save(dest);
     cairo_translate(dest, margin.left, margin.top);
+#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST)
+    if (GTK_IS_BOX(w) && radius > 0 && rounded_box(dest, width, height, radius, color)) {
+        cairo_restore(dest);
+        return FALSE;
+    }
+#endif
     cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
     cairo_t *cr = layer ? cairo_create(layer) : dest;
     bool composed = layer && layer_background(cr, dest);
@@ -112,7 +140,10 @@ static void configure_document(GtkWidget *w, int i) {
     int parent = ex_parent(i);
     if (parent < 0 || !widgets[0]) return;
     if ((GTK_IS_BOX(w) || (GTK_IS_BUTTON(w) && !strcmp(property(i, "appearance"), "none"))) &&
-        !strcmp(ex_tag(0), "scroll") && *property(i, "background-color") &&
+#if !defined(EX_BADGE_HOST) && !defined(EX_FRAME_HOST) && !defined(EX_FIELDBOOK_HOST)
+        !strcmp(ex_tag(0), "scroll") &&
+#endif
+        *property(i, "background-color") &&
         pixels(property(i, "border-radius")) > 0 && !*property(i, "border-width") && !*property(i, "border") &&
         !*property(i, "background-image") && !*property(i, "box-shadow") &&
         !*property(i, "filter") && !*property(i, "transition")) {

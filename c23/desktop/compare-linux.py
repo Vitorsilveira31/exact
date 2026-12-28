@@ -42,6 +42,28 @@ def stable_frame(window, expected, output):
     raise RuntimeError(f"Window {window} did not settle at {expected or 'its opening size'}")
 
 
+def open_library(pid, picker, folder):
+    # The published GTK 4 app always asks for a folder before showing
+    # the workspace. Keep both libraries under their temporary homes.
+    sleep(.75)
+    xdo("key", "ctrl+l")
+    sleep(.25)
+    xdo("key", "ctrl+a")
+    xdo("type", "--delay", "0", str(folder))
+    sleep(.4)
+    xdo("key", "Return")
+    deadline = monotonic() + 15
+    while monotonic() < deadline:
+        sleep(.25)
+        try:
+            windows = xdo("search", "--onlyvisible", "--pid", str(pid)).splitlines()
+        except subprocess.CalledProcessError:
+            continue
+        if windows and picker not in windows and any(folder.iterdir()):
+            return windows[-1]
+    raise RuntimeError("Fieldbook did not open the temporary library")
+
+
 def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False, launcher=(),
             interact=None, repaint=False):
     with TemporaryDirectory() as home:
@@ -60,11 +82,20 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                 f"[Settings]\ngtk-theme-name=Adwaita\n{motion}"
                 f"gtk-application-prefer-dark-theme={str(scheme == 'dark').lower()}\n"
             )
-        with subprocess.Popen([*launcher, binary], cwd=home, env=env) as app:
+        argv = [*launcher, binary]
+        if interact == "fieldbook":
+            folder = Path(home) / "Library"
+            folder.mkdir(mode=0o700)
+            if variant == "c23":
+                argv.extend(["--library", folder])
+        with subprocess.Popen(argv, cwd=home, env=env) as app:
             try:
                 window = xdo("search", "--sync", "--onlyvisible", "--pid", str(app.pid)).splitlines()[-1]
                 away = ("mousemove", str(1500 * scale), str(1000 * scale))
                 xdo("windowfocus", window, *away)
+                if interact == "fieldbook" and variant == "rust":
+                    window = open_library(app.pid, window, folder)
+                    xdo("windowfocus", window, *away)
                 prefix = f"{variant}-{scheme}"
                 frames = {}
 
@@ -111,9 +142,41 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
 
                 # The Vulkan surface can initially show an empty slot while
                 # the driver loads. Compare settled clients after startup.
-                if interact == "surface-meter":
+                if interact in ("surface-meter", "surface-terminal"):
                     sleep(2.25)
-                opening = save("opening")
+                if interact == "surface-terminal":
+                    # The first pane streams a different number of lines on
+                    # each run. Stop it and close it using the actual controls.
+                    def tap(x, y, wait):
+                        xdo("mousemove", "--window", window, str(x * scale), str(y * scale),
+                            "click", "1", *away)
+                        sleep(wait)
+
+                    tap(245, 27, .5)
+                    tap(496, 70, .6)
+                    opening = save("closed")
+                    exercise([("reopened", 40, 25)], "closed", size)
+                    tap(178, 27, .9)
+                    tap(245, 27, 2.25)
+                    # Drag the first visible HTTP 500 to the bottom of the
+                    # pane. Compare the entire window, including its header.
+                    (width, height), rgb = stable_frame(window, opening[0], None)
+                    error = next((j // 3 // width for j in range(0, len(rgb), 3)
+                                  if rgb[j] > rgb[j + 1] + 50), None)
+                    if error is None:
+                        raise RuntimeError(f"{prefix}: missing failed request in the log")
+                    xdo("mousemove", "--window", window, str(50 * scale), str(error), "mousedown", "1",
+                        "sleep", ".12", "mousemove", "--window", window, str(50 * scale), str(height - 30 * scale),
+                        "sleep", ".12", "mouseup", "1", *away)
+                    sleep(2.25)
+                    review = save("review", opening[0])
+                    xdo("mousemove", "--window", window, str(124 * scale), str(200 * scale),
+                        "click", "--repeat", "12", "--delay", "60", "4", *away)
+                    sleep(2.25)
+                    if save("wheel", opening[0]) == review:
+                        raise RuntimeError(f"{prefix}: scrolling did not change the visible history")
+                else:
+                    opening = save("opening")
                 if interact == "product-tabs":
                     exercise([("reviews", 180, 22), ("open", 270, 110),
                               ("sort", 90, 154), ("upload", 180, 282)], "opening", size)
@@ -164,7 +227,15 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                 elif interact == "apple-navigation":
                     exercise([("detail", 270, 125), ("back", 42, 25)], "opening", size)
                 resize(size)
+                if interact == "surface-terminal":
+                    sleep(2.25)
                 save("resized", size)
+                if interact == "fieldbook":
+                    minimum = (820 * scale, 540 * scale)
+                    resize(minimum)
+                    save("minimum", minimum)
+                    resize(size)
+                    save("restored", size)
                 if interact == "tier2-text":
                     exercise([("190pt", 58, 222), ("270pt", 123, 222), ("330pt", 186, 222)],
                              "resized", opening[0])
@@ -203,7 +274,7 @@ def main():
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
                                                "apple-vectors", "apple-appearance", "apple-tabs",
                                                "apple-navigation", "notebook", "notes", "apple-gestures",
-                                               "surface-meter"),
+                                               "surface-meter", "surface-terminal", "fieldbook"),
                         help="exercise the original example's controls and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",
@@ -237,7 +308,11 @@ def main():
     if args.out:
         args.out.mkdir(parents=True)
     passed = True
-    for scheme, size in [("light", (390, 810)), ("dark", (1024, 810))]:
+    sizes = [("light", (390, 810)), ("dark", (1024, 810))]
+    if args.interact == "fieldbook":
+        # The declared desktop minimum is 820 × 540.
+        sizes = [("light", (1024, 810)), ("dark", (1280, 900))]
+    for scheme, size in sizes:
         pixels = tuple(value * args.scale for value in size)
         options = (scheme, pixels, args.out, args.scale, args.reduced_motion, launcher, args.interact, args.repaint)
         rust = capture(args.rust.resolve(), "rust", *options)

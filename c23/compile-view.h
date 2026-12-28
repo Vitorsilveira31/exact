@@ -929,7 +929,7 @@ static void view(int parent, int level, char *visible) {
                 }
                 if(caltrain)rows=eq(s->name,"Station")?(eq(list,"&train_nearby")?3:9):(eq(nodes[parent].tag?nodes[parent].tag:"","canvas")?7:35);
                 if (shop_app) {
-                    if(eq(s->name,"Collection"))rows=strstr(list,"slice_rows(")?1:12;
+                    if(eq(s->name,"Collection"))rows=strstr(list,"slice_rows(")?1:shop_collections();
                     if(eq(s->name,"Card"))rows=in_repeat?2:10;
                     if(eq(s->name,"ProductOption"))rows=1;
                     if(eq(s->name,"Line"))rows=4;

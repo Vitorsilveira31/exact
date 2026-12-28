@@ -38,6 +38,9 @@ static void check_badge(void) {
     CHECK(initial_width == 540 && initial_height == 480);
     CHECK(gtk_window_get_titlebar(GTK_WINDOW(window)));
     badge_wait_frame(initial_width, initial_height);
+    GtkWidget *caption = named_widget(window, "Crop the illustration");
+    CHECK(caption && gtk_label_get_xalign(GTK_LABEL(caption)) == .5 &&
+          gtk_label_get_justify(GTK_LABEL(caption)) == GTK_JUSTIFY_LEFT);
     int width = gtk_widget_get_allocated_width(image), height = gtk_widget_get_allocated_height(image);
     CHECK(width > height);
     CHECK(width + 2 * 24 == gtk_widget_get_allocated_width(body));

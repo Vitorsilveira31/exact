@@ -217,10 +217,13 @@ static void terminal(void) {
     CHECK(ex_terminal_size(i)==13);
     CHECK(ex_terminal_tick(i,100) && text("shell 1: 10000 lines")>=0);
     CHECK(strstr(ex_terminal_row(i,19,20),"#9999"));
-    ex_terminal_scroll(i,-20);
+    ex_terminal_scroll(i,-19.5);
     CHECK(strstr(ex_terminal_row(i,19,20),"#9979"));
+    CHECK(ex_terminal_offset(i,20)==.5 && ex_terminal_offset(i,40)==0);
+    CHECK(strstr(ex_terminal_row(i,21,20),"#9981"));
     press("newest");
     ex_terminal_tick(i,200);
+    CHECK(ex_terminal_offset(i,20)==0);
     CHECK(strstr(ex_terminal_row(i,19,20),"#10000"));
     ex_terminal_zoom(i,.1);
     CHECK(ex_terminal_size(i)==6);

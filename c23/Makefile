@@ -364,7 +364,7 @@ test-linux-persist: build/contract
 		trap '$(RM) -r "$$settings"' EXIT; \
 		build/gtk/persist/check edit; build/gtk/persist/check reload
 
-test: test-compiler
+test: test-compiler test-shop-home
 	@set -e; for name in $(APPS); do \
 		dir=build/tests/$$name; mkdir -p "$$dir"; \
 		build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
@@ -603,4 +603,13 @@ test-samples: build/contract
 		SAMPLE_DATA=1 build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
 		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c tests/samples.c -o "$$dir/check" -lm; \
 		"$$dir/check" "$$name"; \
+	done
+
+.PHONY: test-shop-home
+test-shop-home: build/contract
+	@set -e; dir=build/shop-home; mkdir -p "$$dir"; \
+	for mode in 1 0; do \
+		SAMPLE_DATA=$$mode build/contract --target linux ../apps/shop/app.contract > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c tests/shop-home.c -o "$$dir/check" -lm; \
+		if test $$mode = 1; then "$$dir/check" local; else "$$dir/check"; "$$dir/check" full; fi; \
 	done

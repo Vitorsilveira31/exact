@@ -4,6 +4,7 @@ extern void test_camera_allow(bool allowed);
 extern void test_camera_video(GdkPixbuf *image);
 extern const char *stock_clip(void);
 extern char *stock_file(void);
+extern bool stock_has_mask_encoder(void);
 extern char *stock_decode(const unsigned char *gray, int width, int height);
 
 static GtkWidget *label_area(GtkWidget *w) {
@@ -32,6 +33,17 @@ static GdkPixbuf *label_frame(int size, const char *code) {
     int stride = cairo_image_surface_get_stride(surface);
     for (int y = 0; y < size; ++y)
         for (int x = 0; x < size; ++x) gray[y * size + x] = rgb[y * stride + x * 4];
+    // Both labels fit version 1. The public fallback uses level M and
+    // chooses its own mask. Read the format prefix before decoding.
+    int step = size / (21 + 8), first = (size - 21 * step) / 2 + step / 2;
+    int format = 0;
+    for (int x = 0; x < 5; ++x)
+        format = 2 * format + (gray[(first + 8 * step) * size + first + x * step] < 128);
+    format ^= 0x5412 >> 10;
+    if (stock_has_mask_encoder()) {
+        CHECK((format >> 3) == 2);
+        if (!strcmp(code, "LIME-42")) CHECK((format & 7) == 3);
+    } else CHECK((format >> 3) == 0);
     char *decoded = stock_decode(gray, size, size);
     CHECK(!g_strcmp0(code, decoded));
     g_free(decoded);
@@ -47,11 +59,26 @@ static GdkPixbuf *label_frame(int size, const char *code) {
 
 static void check_stock(void) {
     CHECK(!stock_file());
+    GtkWidget *field = find(window, "code");
+    GtkWidget *scan = find(window, "scan");
+    // Fit follows the window decoration resize and the next GTK allocation.
+    for (int n = 0; n < 50 && scan && gtk_widget_get_allocated_height(scan) != 27; ++n) modern_idle(20);
+    CHECK(field && gtk_style_context_has_class(gtk_widget_get_style_context(field), "native-field"));
+    CHECK(field && gtk_widget_get_allocated_height(field) == 54);
+    CHECK(scan && gtk_widget_get_allocated_height(scan) == 27);
     GdkPixbuf *sample = label_frame(154, "LIME-42");
+    gtk_window_resize(GTK_WINDOW(window), 390, 810);
+    for (int n = 0; n < 50 && scan && gtk_widget_get_allocated_height(scan) != 54; ++n) modern_idle(20);
+    CHECK(scan && gtk_widget_get_allocated_height(scan) == 54);
     tap("sample");
     text("selected", "LIME-42");
     text("quantity", "1");
     text("total", "Total units · 1");
+    GtkWidget *less = find(window, "less");
+    GtkWidget *more = find(window, "more");
+    for (int n = 0; n < 50 && less && gtk_widget_get_allocated_width(less) <= 1; ++n) modern_idle(20);
+    CHECK(less && more && gtk_widget_get_allocated_width(less) > 1 &&
+          gtk_widget_get_allocated_width(less) == gtk_widget_get_allocated_width(more));
     char *path = stock_file();
     CHECK(path);
     if (!path) {

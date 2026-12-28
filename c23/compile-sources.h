@@ -543,7 +543,7 @@ static void api_decl(void) {
 }
 static char *source_name(void) {
     char *id=name();
-    if (web_target && take(".")) return format("%s.%s",id,name());
+    if ((web_target || (shop_http && eq(id,"shopApi"))) && take(".")) return format("%s.%s",id,name());
     return id;
 }
 static int resource_index(char *id) {
@@ -742,7 +742,7 @@ static void resource_decl(void) {
         if (take("?")) result |= OPTIONAL;
         if (result != s->result) fail("incorrect response type for '%s'", id);
         if (result==NUMBERS && !open_number_list) fail("expected number[] response");
-    } else if (!web_target) fail("expected resource shape");
+    } else if (!web_target && !(shop_http && eq(s->name,"shopApi.home"))) fail("expected resource shape");
     char *value=format("source_value(&resources[%d])",i);
     if (take("else")) {
         need("empty"); need("(");

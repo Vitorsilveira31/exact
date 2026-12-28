@@ -363,12 +363,18 @@ static gboolean finder_focus(GtkWidget *window, GdkEventFocus *e, gpointer data)
     return FALSE;
 }
 
+static gboolean paint_finder(GtkWidget *w, cairo_t *dest, gpointer data) {
+    if (finder.paused || (!finder.shot && !scanner.frame))
+        return module_drawing(w, dest, data, draw_finder);
+    return draw_finder(w, dest, data);
+}
+
 static GtkWidget *make_finder(int i) {
     scanner.node = i;
     finder.view = gtk_drawing_area_new();
     gtk_widget_add_events(finder.view, GDK_BUTTON_RELEASE_MASK | GDK_BUTTON_PRESS_MASK);
     g_signal_connect(finder.view, "button-release-event", G_CALLBACK(finder_click), NULL);
-    g_signal_connect(finder.view, "draw", G_CALLBACK(draw_finder), NULL);
+    g_signal_connect(finder.view, "draw", G_CALLBACK(paint_finder), NULL);
     atk_object_set_role(gtk_widget_get_accessible(finder.view), ATK_ROLE_IMAGE);
     GtkWidget *window = gtk_widget_get_toplevel(widgets[0]);
     g_signal_connect(window, "focus-in-event", G_CALLBACK(finder_focus), NULL);

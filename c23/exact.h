@@ -294,6 +294,8 @@ EX_API(ex_terminal_frame) int ex_terminal_frame(int i);
 EX_API(ex_terminal_size) double ex_terminal_size(int i);
 EX_API(ex_terminal_zoom) void ex_terminal_zoom(int i, double factor);
 EX_API(ex_terminal_scroll) void ex_terminal_scroll(int i, double lines);
+// Fraction of the first row above the visible grid for a native renderer.
+double ex_terminal_offset(int i, int shown);
 EX_API(ex_terminal_row) const char *ex_terminal_row(int i, int row, int shown);
 EX_API(ex_page_html) const char *ex_page_html(const char *path);
 EX_API(ex_report_start) int ex_report_start(int i, int token, double epoch_ms);

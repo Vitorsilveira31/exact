@@ -91,6 +91,9 @@ static Transport request_type(int source, const char *url, const char *method) {
     if (post && !strcmp(url, "http://127.0.0.1:11434/api/chat")) return CHAT;
     return REJECT;
 #endif
+#ifdef EX_SHOP_HOST
+    if (post && !strcmp(url, "https://shop.example/api")) return REMOTE;
+#endif
     if (studio_route(url, get, post)) return STUDIO;
     bool patch = !strcmp(method, "PATCH");
     if (numbered_route("http://127.0.0.1:43189/api/items", url, get, patch)) return INVENTORY;
@@ -329,6 +332,9 @@ static void start_requests(void) {
         const char *body = "";
 #ifdef EX_MODERN_HOST
         if (transport == STUDIO || transport == INVENTORY || transport == NOTES || transport == CHAT) body = ex_request_body(i);
+#ifdef EX_SHOP_HOST
+        if (transport == REMOTE && !strcmp(method, "POST")) body = ex_request_body(i);
+#endif
 #endif
         size_t bytes = strlen(body) + 1;
         Request *request = g_malloc0(sizeof *request + size + bytes);

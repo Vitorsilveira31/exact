@@ -481,7 +481,7 @@ static void generate(void) {
             printf("#define train_%s act%td\n",events[i],a-actions);
         }
     }
-    if (shop_app) puts("#define EX_SHOP 1");
+    if (shop_app) printf("#define EX_SHOP 1\n#define EX_SHOP_COLLECTIONS %d\n",shop_collections());
     if (sheet_app) puts("#define EX_SHEET 1");
     if (files_app) puts("#define EX_FILES 1");
     if (player) puts("#define EX_PLAYER 1");
@@ -838,8 +838,9 @@ static void generate(void) {
     }
 
     if(caltrain)printf("train_render(%s,%s,%s);\n",lookup("selectedId")->value.code,lookup("query")->value.code,lookup("nowMs")->value.code);
-    if(shop_app)printf("shop_render(nav_top(&model.tabs[model.nav.selected]),%s,%s);\n",
-        lookup("submitted")->value.code,lookup("sort")->value.code);
+    if(shop_app)printf("shop_render(nav_top(&model.tabs[model.nav.selected]),%s,%s,%s);\n",
+        lookup("submitted")->value.code,lookup("sort")->value.code,
+        shop_http?format("source_value(&resources[%d])",shop_home_slot):"shop_records[0]");
     if (derived_guard) puts("bool redirected=false; project:;");
     if (derived_guard && guard_sources)
         puts("for(int j=0;j<EX_SOURCES;++j) if (EX_SESSION_READS & (1u<<j)) resources[j].member=true;");

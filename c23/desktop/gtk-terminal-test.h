@@ -24,12 +24,39 @@ static void check_terminals(void) {
         CHECK(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(area), "line-height")) == 17);
     tap("rest");
     modern_idle(80);
+    CHECK(rest && !gtk_widget_is_sensitive(rest));
+    if (rest) CHECK(pixel(rest, 10, 4) == pixel(rest, 10, 30));
+    if (gtk_widget_get_scale_factor(area) == 1) {
+        // At 8 pixels per cell the line number starts just outside column 45.
+        // A partly visible next column does not receive a glyph.
+        gtk_window_resize(GTK_WINDOW(window), 390, 480);
+        modern_idle(100);
+        CHECK(gtk_widget_get_allocated_width(area) == 366);
+        CHECK(pixel(area, 363, 9) == ground);
+        gtk_window_resize(GTK_WINDOW(window), 540, 480);
+        modern_idle(100);
+        CHECK(pixel(area, 363, 9) != ground);
+    }
     char *newest = g_strdup(ex_terminal_row(node, 0, 15));
     CHECK(*newest && strstr(newest, " ms "));
     GtkGesture *drag = g_object_get_data(G_OBJECT(area), "terminal-drag");
     GtkGesture *zoom = g_object_get_data(G_OBJECT(area), "terminal-zoom");
     CHECK(drag && zoom);
     if (!drag || !zoom) { g_free(newest); return; }
+    if (gtk_widget_get_scale_factor(area) == 1) {
+        // A gesture carries the text by the requested number of pixels, even
+        // when that leaves a partial row above and below the complete rows.
+        unsigned ink = pixel(area, 1, 7);
+        CHECK(ink != ground);
+        g_signal_emit_by_name(drag, "drag-update", 0., 3.);
+        CHECK(pixel(area, 1, 10) == ink);
+        tap("newest");
+        GdkEventScroll wheel = {.type = GDK_SCROLL, .direction = GDK_SCROLL_UP};
+        gboolean handled = FALSE;
+        g_signal_emit_by_name(area, "scroll-event", &wheel, &handled);
+        CHECK(handled && ex_terminal_offset(node, 15) > 0);
+        tap("newest");
+    }
     g_signal_emit_by_name(drag, "drag-update", 0., 180.);
     CHECK(strcmp(ex_terminal_row(node, 0, 15), newest));
     tap("newest");

@@ -772,7 +772,7 @@ static void neutral_look(GtkWidget *window) {
         ".exact viewport > box.page { background-color: @page; }"
         ".exact button.content { border:none; padding:0; min-height:0; min-width:0; color:inherit; font-weight:normal; }"
         ".exact entry.native-field { font-size:10pt; background-color:@field; }"
-        ".exact button.content image { -gtk-icon-shadow:none; }"
+        ".exact button image { -gtk-icon-shadow:none; }"
         ".exact button.native { border:none; padding:0; min-height:34px; min-width:64px; border-radius:5px;"
         "  font-weight:normal; color:@ink; background:none;"
         "  box-shadow:0 1px 0 transparent; transition:none; }"
@@ -831,13 +831,16 @@ static void neutral_look(GtkWidget *window) {
         ".exact .tab-bar button:hover { color: @ink; }"
         ".exact .tab-bar button:checked { background: transparent; color: @accent; }"
         ".exact .tab-bar button:disabled { color: @gray; }";
-    // Exact's GTK 4 host inherits the theme foreground in automatic
-    // light mode. A pinned scheme or a dark desktop uses the palette.
+    // Only automatic light mode inherits the theme foreground.
     GdkRGBA foreground;
     bool inherit = !dark && ex_dark(0, true) && gtk_style_context_lookup_color(context, "theme_fg_color", &foreground);
     const char *text = inherit ? ".exact, .exact viewport, .exact button.native:not(:disabled) { color: @theme_fg_color; }" : "";
     GtkCssProvider *sheet = gtk_css_provider_new();
-    char *css = g_strconcat(colors, rules, text, NULL);
+    char *css = g_strconcat(colors, rules, text,
+#ifdef EX_TERMINAL_HOST
+        ".exact button.native:disabled { background:transparent; color:", dark ? "#fff; }" : "#929595; }",
+#endif
+        NULL);
     gtk_css_provider_load_from_data(sheet, css, -1, NULL);
     gtk_style_context_add_class(context, "exact");
     gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window),
@@ -1105,7 +1108,7 @@ static GtkWidget *make_widget(int i) {
                 g_signal_connect(w, "focus-out-event", G_CALLBACK(focus_out), GINT_TO_POINTER(i));
             break;
         }
-        w = !strcmp(ex_tag(i), "search") ? gtk_search_entry_new() : gtk_entry_new();
+        w = single_line_field(i);
         gtk_entry_set_width_chars(GTK_ENTRY(w), 8);
 #ifdef EX_HISTORY_HOST
         g_signal_connect(w, "activate", G_CALLBACK(history_submit), GINT_TO_POINTER(i));
@@ -1249,10 +1252,6 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         }
     }
 #ifdef EX_MODERN_HOST
-#ifdef EX_STOCK_HOST
-    if (parent >= 0 && ex_kind(i) == EX_COLUMN && ex_flex(i) && !strcmp(property(i, "justify-content"), "center"))
-        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
-#endif
     if (parent < 0 && !strcmp(property(i, "justify-content"), "center"))
         gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
     if (parent >= 0 && !strcmp(property(parent, "align-items"), "start"))
@@ -1406,8 +1405,7 @@ int main(int argc, char **argv) {
 #ifdef EX_TYPE_HOST
     if (ex_face_count() && ex_wants_viewport()) return run_poster(window, argc == 2 ? argv[1] : "");
 #endif
-    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-    GtkWidget *root = scroll;
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL), *root = scroll;
     for (int i = 0; i < ex_count(); ++i) {
         if (!is_layer(i)) continue;
         root = overlay = gtk_overlay_new();
@@ -1424,6 +1422,9 @@ int main(int argc, char **argv) {
     g_signal_connect(window, "key-release-event", G_CALLBACK(navigation_key), NULL);
     g_signal_connect(window, "button-press-event", G_CALLBACK(navigation_mouse), NULL);
 
+#ifdef EX_FIELDBOOK_HOST
+    root = book_shell(root);
+#endif
     gtk_container_add(GTK_CONTAINER(window), root);
     widgets = g_new0(GtkWidget *, ex_count());
     mount_widgets(scroll);

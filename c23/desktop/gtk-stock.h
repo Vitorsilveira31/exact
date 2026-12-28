@@ -89,6 +89,10 @@ typedef struct {
     GModule *encoder, *decoder;
     StockQR *(*encode)(const char *, int, int, int, int);
     void (*release)(StockQR *);
+    void *(*input)(int, int);
+    int (*append)(void *, int, int, const unsigned char *);
+    void (*free_input)(void *);
+    StockQR *(*encode_mask)(void *, int);
     void *(*new_scanner)(void);
     void (*free_scanner)(void *);
     void *(*new_image)(void);
@@ -116,6 +120,10 @@ static void start_labels(void) {
     if (!load_symbols(labels.encoder, "QRcode_encodeString", &labels.encode) ||
         !load_symbols(labels.encoder, "QRcode_free", &labels.release))
         labels.encode = NULL;
+    if (load_symbols(labels.encoder, "QRinput_new2", &labels.input) &&
+        load_symbols(labels.encoder, "QRinput_append", &labels.append) &&
+        load_symbols(labels.encoder, "QRinput_free", &labels.free_input))
+        load_symbols(labels.encoder, "QRcode_encodeMask", &labels.encode_mask);
     labels.decoder = g_module_open("libzbar.so.0", G_MODULE_BIND_LOCAL);
 #define BAR(name, member) load_symbols(labels.decoder, "zbar_" #name, &labels.member)
     if (BAR(image_scanner_create, new_scanner) && BAR(image_scanner_destroy, free_scanner) &&
@@ -145,14 +153,102 @@ static char *scan_gray(const unsigned char *gray, int width, int height) {
     return code;
 }
 
+// Evaluate an ISO QR row or column. Count a 1:1:3:1:1 finder-like pattern
+// in both directions, treating the outside of the symbol as clear space.
+static int label_line(const unsigned char *p, int n, int stride) {
+    int run[177 + 2] = {0}, last = 0, score = 0;
+    for (int i = 0; i < n; ++i) {
+        if ((p[i * stride] & 1) != (last & 1)) ++last;
+        if (++run[last] >= 5) score += run[last] == 5 ? 3 : 1;
+    }
+    run[0] += n;
+    if (last & 1) ++last;
+    run[last] += n;
+    for (int i = 1; i + 5 <= last; i += 2) {
+        int unit = run[i];
+        if (run[i + 1] != unit || run[i + 2] != 3 * unit || run[i + 3] != unit ||
+            run[i + 4] != unit) continue;
+        if (run[i - 1] >= 4 * unit && run[i + 5] >= unit) score += 40;
+        if (run[i + 5] >= 4 * unit && run[i - 1] >= unit) score += 40;
+    }
+    return score;
+}
+
+static int label_penalty(StockQR *qr) {
+    int n = qr->width, score = 0, dark = 0;
+    for (int y = 0; y < n; ++y) {
+        const unsigned char *row = qr->data + y * n;
+        score += label_line(row, n, 1) + label_line(qr->data + y, n, n);
+        for (int x = 0; x < n; ++x) {
+            int bit = row[x] & 1;
+            dark += bit;
+            if (x && y && (row[x - 1] & 1) == bit &&
+                (row[x - n] & 1) == bit && (row[x - n - 1] & 1) == bit) score += 3;
+        }
+    }
+    int area = n * n;
+    return score + 10 * ((abs(20 * dark - 10 * area) - 1) / area);
+}
+
+static void *label_input(const char *code, int level) {
+    size_t len = strlen(code);
+    int mode = strspn(code, "0123456789") == len ? 0 :
+               strspn(code, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:") == len ? 1 : 2;
+    void *in = labels.input(0, level);
+    if (in && labels.append(in, mode, (int)len, (const unsigned char *)code)) {
+        labels.free_input(in);
+        return NULL;
+    }
+    return in;
+}
+
+// Match the module's single-segment encoder. Choose the smallest version
+// at level M, then use any spare capacity for stronger error correction.
+static StockQR *label_encode(const char *code) {
+    if (!labels.encode_mask) return labels.encode(code, 0, 1, 2, 1);
+    void *input = label_input(code, 1);
+    if (!input) return NULL;
+    StockQR *best = labels.encode_mask(input, 0);
+    if (!best) {
+        labels.free_input(input);
+        return NULL;
+    }
+    for (int level = 3; level > 1; --level) {
+        void *candidate = label_input(code, level);
+        if (!candidate) continue;
+        StockQR *qr = labels.encode_mask(candidate, 0);
+        if (qr && qr->width == best->width) {
+            labels.free_input(input);
+            labels.release(best);
+            input = candidate;
+            best = qr;
+            break;
+        }
+        labels.free_input(candidate);
+        if (qr) labels.release(qr);
+    }
+    int lowest = label_penalty(best);
+    for (int mask = 1; mask < 8; ++mask) {
+        StockQR *qr = labels.encode_mask(input, mask);
+        if (!qr) continue;
+        int score = label_penalty(qr);
+        if (score < lowest) {
+            labels.release(best);
+            best = qr;
+            lowest = score;
+        } else labels.release(qr);
+    }
+    labels.free_input(input);
+    return best;
+}
+
 static gboolean draw_label(GtkWidget *w, cairo_t *cr, gpointer data) {
     int i = GPOINTER_TO_INT(data);
     const char *code = property(i, "code");
     cairo_set_source_rgb(cr, 1, 1, 1);
     cairo_paint(cr);
     if (!*code || !labels.encode) return TRUE;
-    // Version 0 auto-selects capacity. Level M, case-sensitive byte input.
-    StockQR *qr = labels.encode(code, 0, 1, 2, 1);
+    StockQR *qr = label_encode(code);
     if (!qr) return TRUE;
     int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
     int n = qr->width, step = MIN(width, height) / (n + 8);
@@ -175,6 +271,7 @@ static void reply_flag(int i, int token, bool ok) {
 
 #ifdef EX_GTK_TEST
 static char *copied_label;
+bool stock_has_mask_encoder(void) { return labels.encode_mask != NULL; }
 const char *stock_clip(void) { return copied_label; }
 char *stock_file(void) { return stock_folder ? g_build_filename(stock_folder, stock_name, NULL) : NULL; }
 char *stock_decode(const unsigned char *gray, int width, int height) {
@@ -200,7 +297,208 @@ static bool copy_label(int i) {
     return true;
 }
 
+// A GtkBox treats a requested height as a hard minimum. In the Contract
+// a row can shrink down to its tallest child and a button to its text.
+typedef struct { int index, basis, minimum; } StockFlex;
+
+static gboolean stock_fit(gpointer data) {
+    GtkWidget *viewport = data;
+    g_object_set_data(G_OBJECT(viewport), "stock-fit", NULL);
+    if (!gtk_widget_get_mapped(viewport)) return G_SOURCE_REMOVE;
+    int height, width = gtk_widget_get_allocated_width(viewport);
+    gtk_widget_get_preferred_height_for_width(widgets[0], width, &height, NULL);
+    int deficit = height - gtk_widget_get_allocated_height(viewport), basis = 0;
+    StockFlex *rows = g_new(StockFlex, ex_count());
+    int count = 0;
+    for (int i = 1; i < ex_count(); ++i) {
+        if (ex_parent(i) || !ex_visible(i) || !ex_height(i) || !widgets[i]) continue;
+        int minimum = 0;
+        if (ex_kind(i) == EX_ROW) {
+            for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+                if (ex_parent(j) != i || !widgets[j] || !ex_visible(j)) continue;
+                int h;
+                gtk_widget_get_preferred_height_for_width(widgets[j],
+                    gtk_widget_get_allocated_width(widgets[j]), &h, NULL);
+                minimum = MAX(minimum, h);
+            }
+        } else if (ex_kind(i) == EX_BUTTON) minimum = (3 * ex_font_size(i) + 1) / 2;
+        if (!minimum || minimum > ex_height(i)) continue;
+        int current;
+        gtk_widget_get_size_request(widgets[i], NULL, &current);
+        rows[count++] = (StockFlex){i, ex_height(i), minimum};
+        deficit += ex_height(i) - current;
+        basis += ex_height(i);
+    }
+    // Freeze items at their minimum, then redistribute the remaining deficit.
+    deficit = MAX(0, deficit);
+    for (int j = 0; j < count && basis;) {
+        StockFlex *row = &rows[j];
+        int room = row->basis - row->minimum;
+        if (row->basis && (double)deficit * row->basis >= (double)room * basis) {
+            basis -= row->basis;
+            deficit -= room;
+            row->basis = 0;
+            j = 0;
+        } else ++j;
+    }
+    for (int j = 0; j < count; ++j) {
+        StockFlex row = rows[j];
+        GtkWidget *w = widgets[row.index];
+        int old, requested, next = row.minimum;
+        if (row.basis) {
+            int shrink = (int)round((double)deficit * row.basis / basis);
+            next = row.basis - shrink;
+            deficit -= shrink;
+            basis -= row.basis;
+        }
+        gtk_widget_get_size_request(w, &requested, &old);
+        if (old != next) gtk_widget_set_size_request(w, requested, next);
+    }
+    g_free(rows);
+    // The sampled border extends beyond the entry's own damage rectangle.
+    if (gtk_widget_get_scale_factor(viewport) > 1) gtk_widget_queue_draw(widgets[0]);
+    return G_SOURCE_REMOVE;
+}
+
+static void stock_resize(GtkWidget *viewport, GtkAllocation *a, gpointer data) {
+    (void)a;
+    (void)data;
+    if (g_object_get_data(G_OBJECT(viewport), "stock-fit")) return;
+    g_object_set_data(G_OBJECT(viewport), "stock-fit", GINT_TO_POINTER(1));
+    g_idle_add_full(G_PRIORITY_HIGH_IDLE, stock_fit, g_object_ref(viewport), g_object_unref);
+}
+
+static gboolean rounded_fill(GtkWidget *, cairo_t *, gpointer);
+static void button_layout(GtkWidget *, GtkAllocation *, gpointer);
+
+static void stock_css(GtkWidget *w, const char *css) {
+    GtkCssProvider *sheet = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(sheet, css, -1, NULL);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(w), GTK_STYLE_PROVIDER(sheet),
+                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    g_object_unref(sheet);
+}
+
+// In a three-item space-between row, give the middle item the extra
+// width as empty space on both sides. Keep both end controls intrinsic.
+static void stock_space(GtkWidget *row) {
+    GList *children = gtk_container_get_children(GTK_CONTAINER(row));
+    if (g_list_length(children) == 3 && GTK_IS_BUTTON(children->data) &&
+        GTK_IS_LABEL(children->next->data) && GTK_IS_BUTTON(children->next->next->data)) {
+        GtkBox *box = GTK_BOX(row);
+        gtk_box_set_child_packing(box, children->data, FALSE, FALSE, 0, GTK_PACK_START);
+        gtk_box_set_child_packing(box, children->next->data, TRUE, TRUE, 0, GTK_PACK_START);
+        gtk_widget_set_halign(children->next->data, GTK_ALIGN_CENTER);
+        gtk_box_set_child_packing(box, children->next->next->data, FALSE, FALSE, 0, GTK_PACK_START);
+    }
+    g_list_free(children);
+}
+
+static gboolean stock_panel(GtkWidget *w, cairo_t *cr, gpointer data) {
+    int i = GPOINTER_TO_INT(data), scale = gtk_widget_get_scale_factor(w);
+    int width = gtk_widget_get_allocated_width(w) * scale;
+    int height = gtk_widget_get_allocated_height(w) * scale;
+    GdkRGBA color;
+    if (!paint_color(i, property(i, "background-color"), &color)) return FALSE;
+    cairo_save(cr);
+    cairo_scale(cr, 1. / scale, 1. / scale);
+    gdk_cairo_set_source_rgba(cr, &color);
+    scene_outline(cr, width, height, pixels(property(i, "border-radius")) * scale);
+    cairo_fill(cr);
+    cairo_restore(cr);
+    return FALSE;
+}
+
+// The neutral scene is sampled in logical pixels behind the native entry.
+// On a HiDPI display bilinear sampling reaches beyond the GTK frame.
+static gboolean stock_field_frame(GtkWidget *row, cairo_t *dest, gpointer data) {
+    int i = GPOINTER_TO_INT(data);
+    if (gtk_widget_get_scale_factor(row) <= 1 || !ex_visible(i)) return FALSE;
+    GtkAllocation a;
+    gtk_widget_get_allocation(widgets[i], &a);
+    int x, y;
+    if (!gtk_widget_translate_coordinates(widgets[i], row, 0, 0, &x, &y)) return FALSE;
+    const char *border = property(i, "border");
+    int parent = ex_parent(i);
+    while (parent >= 0 && !*property(parent, "background-color")) parent = ex_parent(parent);
+    GdkRGBA edge, ground;
+    if (parent < 0 || !paint_color(parent, property(parent, "background-color"), &ground) ||
+        !g_str_has_prefix(border, "1px solid ") || !paint_color(i, border + strlen("1px solid "), &edge))
+        return FALSE;
+    cairo_surface_t *layer = paint_layer(a.width + 2, a.height + 2, 1);
+    if (!layer) return FALSE;
+    cairo_t *cr = cairo_create(layer);
+    gdk_cairo_set_source_rgba(cr, &ground);
+    cairo_paint(cr);
+    cairo_translate(cr, 1, 1);
+    scene_outline(cr, a.width, a.height, pixels(property(i, "border-radius")));
+    gdk_cairo_set_source_rgba(cr, &edge);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    cairo_save(dest);
+    cairo_set_source_surface(dest, layer, x - 1, y - 1);
+    cairo_pattern_set_extend(cairo_get_source(dest), CAIRO_EXTEND_PAD);
+    cairo_pattern_set_filter(cairo_get_source(dest), CAIRO_FILTER_BILINEAR);
+    cairo_rectangle(dest, x - 1, y - 1, a.width + 2, a.height + 2);
+    cairo_rectangle(dest, x, y, a.width, a.height);
+    cairo_set_fill_rule(dest, CAIRO_FILL_RULE_EVEN_ODD);
+    cairo_fill(dest);
+    cairo_restore(dest);
+    cairo_surface_destroy(layer);
+    return FALSE;
+}
+
+static void stock_layout(void) {
+    GtkWidget *viewport = gtk_widget_get_ancestor(widgets[0], GTK_TYPE_VIEWPORT);
+    if (!viewport || g_object_get_data(G_OBJECT(viewport), "stock-layout")) return;
+    g_object_set_data(G_OBJECT(viewport), "stock-layout", GINT_TO_POINTER(1));
+    g_signal_connect_after(viewport, "size-allocate", G_CALLBACK(stock_resize), NULL);
+    for (int i = 1; i < ex_count(); ++i) {
+        GtkWidget *w = widgets[i];
+        if (!w) continue;
+        if (GTK_IS_BOX(w) && ex_kind(i) == EX_ROW && !strcmp(property(i, "justify-content"), "space-between"))
+            stock_space(w);
+        if (!strcmp(property(i, "overflow-y"), "auto") && GTK_IS_VIEWPORT(gtk_widget_get_parent(w)))
+            stock_css(gtk_widget_get_parent(w), "viewport { background: transparent; }");
+        if (ex_kind(i) == EX_COLUMN && ex_flex(i) && !strcmp(property(i, "justify-content"), "center"))
+            g_signal_connect_after(w, "size-allocate", G_CALLBACK(button_layout), GINT_TO_POINTER(i));
+        if ((GTK_IS_BUTTON(w) || GTK_IS_BOX(w)) && *property(i, "background-color") &&
+            pixels(property(i, "border-radius")) > 0 && !*property(i, "border") && !*property(i, "border-width") &&
+            !g_object_get_data(G_OBJECT(w), "rounded-fill")) {
+            g_signal_connect(w, "draw", GTK_IS_BOX(w) ? G_CALLBACK(stock_panel) : G_CALLBACK(rounded_fill),
+                             GINT_TO_POINTER(i));
+            g_object_set_data(G_OBJECT(w), "rounded-fill", GINT_TO_POINTER(1));
+        }
+        if (GTK_IS_ENTRY(w) && ex_font_size(i) && !*property(i, "appearance")) {
+            GString *css = g_string_new(NULL);
+            g_string_append_printf(css, "entry.native-field {font-size:%dpx;", ex_font_size(i));
+            GdkRGBA ink;
+            if (system_dark && paint_color(i, ex_color(i), &ink)) add_color(css, "color", &ink);
+            g_string_append(css, "}");
+            stock_css(w, css->str);
+            g_string_free(css, TRUE);
+        }
+        if (GTK_IS_ENTRY(w) && ex_height(i) && strcmp(property(i, "box-sizing"), "border-box")) {
+            int border = 0, used = 0;
+            if (sscanf(property(i, "border"), "%4dpx solid %n", &border, &used) == 1 && used && border > 0) {
+                gtk_widget_set_size_request(w, -1, ex_height(i) + 2 * border);
+                g_signal_connect_after(widgets[0], "draw", G_CALLBACK(stock_field_frame), GINT_TO_POINTER(i));
+            }
+        }
+        if (GTK_IS_BUTTON(w) && ex_height(i) && ex_kind(ex_parent(i)) == EX_ROW &&
+            !*property(ex_parent(i), "align-items")) gtk_widget_set_valign(w, GTK_ALIGN_START);
+        if (GTK_IS_LABEL(w) && ex_font_size(i) && !ex_height(i) && !*property(i, "line-height")) {
+            gtk_widget_set_size_request(w, -1, (3 * ex_font_size(i) + 1) / 2);
+            gtk_label_set_yalign(GTK_LABEL(w), .5);
+            if (*property(i, "font-weight")) g_object_set_data(G_OBJECT(w), "record-glyphs", GINT_TO_POINTER(1));
+            if (ex_kind(ex_parent(i)) == EX_ROW && !strcmp(property(ex_parent(i), "align-items"), "center"))
+                gtk_widget_set_valign(w, GTK_ALIGN_FILL);
+        }
+    }
+}
+
 static void stock_services(void) {
+    stock_layout();
     for (int i = 0; i < ex_service_count(); ++i) {
         int token = ex_service_token(i);
         if (token <= 0) continue;
