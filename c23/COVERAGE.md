@@ -413,6 +413,16 @@ presses before activation and switching between SVG and an image.
 The C23 test delays WebAssembly initialization while the Rust test
 delays the region download. These are separate from the 223 cases.
 
+With the original [stream manifest](../web/tests/fixtures/live-replies/app.json),
+[Live Replies](tests/live-replies.mjs) matched six PNGs across startup,
+formatted text, a bad event, a closed connection and a burst of 40 events
+with and without a hovered control. Both builds receive real HTTP
+responses on loopback. An earlier capture left the mouse over a moving
+button and differed. The paired check now puts the pointer outside the
+page or explicitly over Reconnect on both sides. The C23 test also checks
+[six stream endings](tests/stream-end.mjs) from the original browser
+suite, including a rejected action and refresh with no new message.
+
 **Startup.** A separate audit built HTML and unoptimized Wasm for all
 **223** shared cases. All 223 modules instantiated and returned a ready,
 nonempty tree after `ex_init`. This checks startup before the browser

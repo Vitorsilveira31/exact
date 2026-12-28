@@ -107,8 +107,9 @@ CHROMIUM_PATH=/usr/bin/chromium make -C c23 compare-contract-web \
 
 To compare the original `web/tests` programs and the nested examples
 under `apps/`, run the following commands in sequence from the repository
-root. The control group also includes a design-dependent example outside
-the standalone survey. See [the comparison method](COVERAGE.md#standalone-web-sources)
+root. The control group also includes examples with their original design,
+local packages and stream declarations. Install the upstream TypeScript
+tools for the Rust package build. See [the comparison method](COVERAGE.md#standalone-web-sources)
 for the exact coverage and individual commands.
 
 ~~~sh
@@ -199,6 +200,13 @@ permission dialogs and available capture surfaces.
   results. Custom native implementations and non-scalar signatures need
   separate support. The paired Rust test uses the upstream TypeScript
   tools via `EXACT_TS_TOOLS_DIR` or the default cache.
+* Web [server-sent events](../web/tests/fixtures/live-replies) use
+  `event_streams` in `app.json` and a GET source from the serving origin
+  or HTTPS. The browser requests `text/event-stream` without credentials.
+  C23 validates each JSON event before applying the declared root action.
+  Closing, cancellation, idle deadlines and manual refresh are covered.
+  This path excludes automatic reconnect, WebSockets, NDJSON and
+  per-row subscriptions. The example also opts into live Markdown.
 * [Sentry](../apps/sentry) is an optional checkout example. The C23
   reporter requires both `local/reporter` in the manifest's `packages`
   and a `startReporting()` resource. The compiler rejects this resource

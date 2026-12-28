@@ -45,6 +45,7 @@ const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.e
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
 const flags = readFileSync('build/wasm/app.h','utf8');
 const localReads=JSON.parse(flags.match(/^#define EX_LOCAL_READS (.+)$/m)?.[1] || 'null');
+const streams=JSON.parse(flags.match(/^#define EX_EVENT_STREAMS (.+)$/m)?.[1] || 'null');
 const frameTasks = ex.ex_timer_frame
   ? Array.from({length:ex.ex_timer_count()}, (_, i) => !!ex.ex_timer_frame(i))
   : false;
@@ -392,11 +393,12 @@ if (ex.ex_build_page || snapshots) {
   if (!duo && indices.some(i=>Array.from({length:ex.ex_style_count(i)},
       (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
     resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
-  const opening=sources && !localReads && flags.includes('#define EX_CLIENT_ROUTES 1') && wasm.length<8*1024*1024 &&
+  const opening=sources && !localReads && !streams && flags.includes('#define EX_CLIENT_ROUTES 1') && wasm.length<8*1024*1024 &&
     !ex.ex_wants_viewport() && !ex.ex_live_page && !ex.ex_wall && !offsets && !persist && !localized &&
     !history && !chat && !identity && !player && !sdui && !book && !files && !sheet && !shop && !train && !duo;
   const defs = {
     OPENING: opening,
+    EVENT_STREAMS: streams, STREAM_MARKDOWN: !!streams && app.web_live_markdown===true,
     LOCAL_READS: localReads && localReads.map(([, ,params])=>params),
     OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,

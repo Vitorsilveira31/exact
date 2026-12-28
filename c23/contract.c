@@ -1116,7 +1116,7 @@ typedef struct {
     char *name, *params[MAX_ARGS];
     Type types[MAX_ARGS];
     int count;
-    bool web_reachable;
+    bool web_reachable,refreshes;
     int focus_line;
     const char *focus_path;
     struct ActionLink *calls;
@@ -1473,6 +1473,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    check_event_streams();
     if (web_target && focus_used) check_web_focus();
     if (property_path) {
         path = entry_path;

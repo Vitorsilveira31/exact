@@ -1,3 +1,5 @@
+import {readEvents} from './event-streams.js';
+
 async function readPackage(url) {
   const which=Number(/^read\/([0-9]+)$/.exec(url.pathname)?.[1]);
   const fields=LOCAL_READS[which];
@@ -19,6 +21,8 @@ export function sources(ex, read, refresh, opening) {
   const identity = IDENTITY && import('../../apps/process-identity/modules/diagnostics/web/index.mjs');
   let frame;
   async function run(i, request) {
+    if (EVENT_STREAMS && EVENT_STREAMS[i])
+      return readEvents(ex,read,refresh,pending,i,request,EVENT_STREAMS[i],RESPONSE_LIMIT);
     const { token, controller } = request;
     let bytes, timeout, length = 0, status = 0;
     try {

@@ -909,6 +909,7 @@ int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
 #ifdef EX_STORM
 #include "storm-http.h"
 #elif defined(EX_SOURCES)
+#include "event-streams.h"
 int ex_request_count(void) { return EX_SOURCES; }
 #ifdef EX_WEB_SNAPSHOTS
 #ifdef EX_ROUTES

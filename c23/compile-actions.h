@@ -200,6 +200,7 @@ static void body(int parent) {
         } else if (take("setMode")) {
             emit(set_mode());
         } else if (take("refresh")) {
+            if (current_action) current_action->refreshes=true;
             char *which=name();
             // Device facts already sample the current host state on every commit.
             if (wall_binding(which)) emit("request_wall_sample();");

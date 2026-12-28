@@ -20,6 +20,9 @@ typedef struct {
     int visit, next_visit;
 #endif
     bool changed, failed;
+#ifdef EX_EVENT_STREAMS
+    bool stream,received;
+#endif
     const Json *value;
     Document doc;
 #ifdef EX_HTTP_READS
@@ -122,6 +125,9 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
 }
 [[maybe_unused]] static const Json *source_value(const Resource *r) {
     if (!r->value || r->value->kind==J_NULL) return NULL;
+#ifdef EX_EVENT_STREAMS
+    if (r->stream && source_same(r)) return r->value;
+#endif
 #ifdef EX_HTTP_MEMBERS
     if (r->member && source_same(r)) return r->value;
 #endif
@@ -148,10 +154,17 @@ static void source_visit(Resource *r,int visit) {
 #endif
     if (*sequence == 2147483647) *sequence = 0;
     r->token = *r->desired ? ++*sequence : 0;
-#ifdef EX_HTTP_MEMBERS
-    if (!r->member || !source_same(r))
+    bool retain=false;
+#ifdef EX_EVENT_STREAMS
+    // Refresh retires the reader. The last accepted event remains current
+    // for the same address even if the replacement connection ends empty.
+    r->received=false;
+    retain=r->stream;
 #endif
-        r->value = NULL;
+#ifdef EX_HTTP_MEMBERS
+    retain|=r->member;
+#endif
+    if (!retain || !source_same(r)) r->value=NULL;
     r->failed = r->changed = false;
     copy_text(r->url, r->desired);
 #ifdef EX_HTTP_READS
@@ -233,8 +246,8 @@ static Document *source_document(Resource *r) {
 #endif
     return &r->doc;
 }
-[[maybe_unused]] static const Json *source_read(Resource *r, Source source, const char *bytes, int len) {
-    const Json *v = json_read(source_document(r), bytes, len);
+static const Json *source_decode(Document *doc, Source source, const char *bytes, int len) {
+    const Json *v = json_read(doc, bytes, len);
     // A GraphQL response may have both partial data and a failed
     // operation. Inspect the envelope before following the data pointer.
     if (source.graphql && json_item(json_member(v,"errors"),0)) return NULL;
@@ -264,6 +277,9 @@ static Document *source_document(Resource *r) {
     return v;
 }
 
+[[maybe_unused]] static const Json *source_read(Resource *r, Source source, const char *bytes, int len) {
+    return source_decode(source_document(r),source,bytes,len);
+}
 #include "parse-number.h"
 [[maybe_unused]] static const Json *parse_numeric(const char *s) {
     static Json value;

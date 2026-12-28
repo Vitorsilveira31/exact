@@ -419,7 +419,7 @@ function inline(parent,line,offset,reader,style={},level=0,target) {
     }
     if ((!level && c==='h') || c==='<') {
       const link=c==='<' ? angleLink(line,i) : (!i || /[\s(]/.test(line[i-1])) ? implicit(line,i) : links?.get(i);
-      if (link) {
+      if (link && !reader.inert) {
         flush(i);
         draw(link.text,style,safeLink(link.href) ? link.href : '');
         start=i=link.end;
@@ -431,6 +431,11 @@ function inline(parent,line,offset,reader,style={},level=0,target) {
       if (link) {
         flush(i);
         const {label,href,end,image,close,note}=link;
+        if (reader.inert) {
+          draw(line.slice(i,end),style,'');
+          start=i=end;
+          continue;
+        }
         if (note) {
           draw(ordinal(reader,note),noteStyle,'');
           start=i=end;
@@ -633,9 +638,9 @@ function listItem(parent,stack,block,bars,space) {
   return item;
 }
 
-export function markdownNodes(source,table,press) {
+export function markdownNodes(source,table,press,inert=false) {
   const kinds=new Map((table ? JSON.parse(table) : []).map(row=>[row.link,row]));
-  const reader={kinds,press,notes:new Map(),definitions:[]};
+  const reader={kinds,press,inert,notes:new Map(),definitions:[]};
   const out={children:[]}, quotes=[out], lists=[];
   let previous;
   const rows=blocks(source);
@@ -699,7 +704,7 @@ export function markdownNodes(source,table,press) {
   return out.children;
 }
 
-export function atomMarkdown(el,source,table,press) {
+export function atomMarkdown(el,source,table,press,inert=false) {
   function render({name,attrs,text,style,children}) {
     const element=document.createElement(name);
     for (const [key,value] of Object.entries(attrs)) element.setAttribute(key,value);
@@ -709,6 +714,6 @@ export function atomMarkdown(el,source,table,press) {
     return element;
   }
   const fragment=document.createDocumentFragment();
-  for (const node of markdownNodes(source,table,press)) fragment.append(render(node));
+  for (const node of markdownNodes(source,table,press,inert)) fragment.append(render(node));
   el.replaceChildren(fragment);
 }

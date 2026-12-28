@@ -586,6 +586,7 @@ function refresh(link=false) {
       else if (FILES && node.markup==='markdown') files.markdown(el,text);
       else if (LOCAL_CHAT && node.markup==='markdown') chat.markdown(el,text);
       else if (DUO && node.markup==='markdown') duo.markdown(el,text);
+      else if (STREAM_MARKDOWN && node.markup==='markdown') atomMarkdown(el,text,null,false,true);
       else if (MARKUP && node.markup==='markdown') atomMarkdown(el,text);
       else el.textContent = text;
     }

@@ -16,7 +16,7 @@ typedef struct {
     const char *url_literal;
     bool in_address[MAX_ARGS], in_header[MAX_ARGS], templated;
     Type types[MAX_ARGS], result;
-    bool post, json, patch, compound, payload, local;
+    bool post, json, patch, compound, payload, local, serving,accept_json;
     char *graphql;
     char *headers[8], *values[8], *normalized[8];
     int header_count;
@@ -26,6 +26,7 @@ typedef struct {
     char *name, *prepare;
     SourceDecl *source;
     int completion, after;
+    const struct Json *events;
     unsigned refresh;
     bool family, conditional;
 } ResourceDecl;
@@ -347,18 +348,31 @@ static void source_at(int parent,const char *api,const char *origin) {
         space();
         if (p[0]!='"' || p[1]!='/' || p[2]=='/') fail("expected an absolute API path");
         p=format("\"%s%s",origin,p+1);
-    } else need("url");
+    } else {
+        if (web_target && take("origin")) {
+            need("serving");
+            s->serving=true;
+            next();
+            if (indent!=level) fail("expected a serving origin URL");
+        }
+        need("url");
+    }
     space();
     bool loopback=!strncmp(p,"\"http://127.0.0.1:",sizeof "\"http://127.0.0.1:"-1);
-    if (loopback) {
+    if (s->serving) {
+        if (p[0]!='"' || p[1]!='/' || p[2]=='/' || strchr(p,'\\') || strchr(p,'#'))
+            fail("expected an absolute path within the serving origin");
+    } else if (loopback) {
         const char *port=p+sizeof "\"http://127.0.0.1:"-1;
         if (!digit(*port) || port[strspn(port,"0123456789")]!='/')
             fail("expected a numeric loopback port and local path");
     } else if (web_target && !strncmp(p,"\"http://127.0.0.1/",sizeof "\"http://127.0.0.1/"-1)) loopback=true;
     else if (strncmp(p, "\"https://", 9)) fail("only HTTPS or loopback sources supported");
-    const char *authority = p + (loopback?8:9);
-    int len = strcspn(authority, "/?\"");
-    if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
+    if (!s->serving) {
+        const char *authority = p + (loopback?8:9);
+        int len = strcspn(authority, "/?\"");
+        if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
+    }
     if (eq(p,"\"http://127.0.0.1:11434/api/chat\"")) local_chat=true;
     s->url_literal = p;
     s->url = string();
@@ -377,6 +391,7 @@ static void source_at(int parent,const char *api,const char *origin) {
         if (take("header")) {
             if (!accept && take("\"Accept\"")) {
                 need("\"application/json\"");
+                s->accept_json=true;
                 accept=true;
             } else {
                 // Permit printable X-* metadata, never transport overrides.
@@ -416,6 +431,7 @@ static void source_at(int parent,const char *api,const char *origin) {
         } else fail("duplicate or unsupported source directive");
         next();
     }
+    if (s->serving && (s->post || s->header_count)) fail("serving streams require an uncredentialed GET");
     if (s->json && !s->post) fail("expected POST for body");
     if (s->templated) {
         if (!s->json) fail("header arguments require a JSON body");
@@ -463,6 +479,10 @@ static Expr resource_status(char *key) {
     if (resources[i].family) {
         if (eq(key,"failed")) return (Expr){BOOL,format("(family%d.failed>=0)",i)};
         return (Expr){BOOL,format("family%d.%s",i,key)};
+    }
+    if (resources[i].events) {
+        if (eq(key,"pending")) return (Expr){BOOL,format("(resources[%d].changed || (resources[%d].token && !resources[%d].received))",i,i,i)};
+        if (eq(key,"current")) return (Expr){BOOL,format("(source_value(&resources[%d])!=NULL)",i)};
     }
     if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
     return (Expr){BOOL, eq(key, "current") ? format("source_current(&resources[%d])", i)
@@ -576,11 +596,16 @@ static void resource_decl(void) {
         return;
     }
     if (s->post && (!s->json || s->patch)) fail("expected a JSON POST query");
+    if (web_target) r->events=json_member(json_member(manifest,"event_streams"),r->name);
+    if (s->serving && !r->events) fail("expected event_streams for a serving source");
+    if (r->events && (s->post || s->local || s->accept_json || s->header_count || !s->url_literal))
+        fail("event streams require an uncredentialed GET");
     need("(");
     space();
     if (!s->post && s->count==1 && alpha(*p)) {
         char *saved=p, *item=name();
         if (take(")") && take("for")) {
+            if (r->events) fail("event stream families are unsupported");
             member_resource(i,s,item);
             return;
         }
@@ -604,7 +629,7 @@ static void resource_decl(void) {
     if (result != s->result) fail("incorrect response type for '%s'", id);
     if (result==NUMBERS && !open_number_list) fail("expected number[] response");
     if (take("else")) { need("empty"); need("("); need(")"); }
-    take("keep");
+    if (take("keep") && r->events) fail("event streams cannot use keep");
     if (s->post)
         r->prepare=format("source_post(&resources[%d],&query_bodies[%d],(%s)?%s:\"\",%s,model.refresh[%d]);",
                           i,post_reads++,active,s->url,args,i);

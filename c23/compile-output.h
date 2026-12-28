@@ -15,6 +15,7 @@ static void emit_row_match(RowSet *r) {
     printf("},%d,fields,sizeof fields/sizeof *fields/%d); }\n",r->count,r->count);
 }
 #include "compile-cldr.h"
+#include "compile-event-streams.h"
 // Forward references are legal. Only check a literal target after all
 // views have expanded. Dynamic IDs are resolved by the host at delivery.
 static bool scroll_target(ScrollTarget target) {
@@ -347,6 +348,7 @@ static void generate(void) {
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
     if (failure_handlers) puts("#define EX_FAILURE_HANDLERS 1");
     emit_local_reads();
+    emit_event_streams();
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (graphql_used) puts("#define EX_GRAPHQL 1");
     if (visit_reads) puts("#define EX_VISIT_READS 1");
@@ -541,6 +543,8 @@ static void generate(void) {
     if (resource_count)
         puts("for(int i=0;i<EX_SOURCES;++i) { resources[i].url[0]=0; resources[i].token=0;"
              "resources[i].value=NULL; resources[i].failed=0; }");
+    for (int i=0;i<resource_count;++i)
+        if (resources[i].events) printf("resources[%d].stream=true;\n",i);
     if (router) puts("nav_initial(route_table,&model.nav,model.tabs);");
     for (int i = 0; i < states;) {
         if (mounts[i].end) i=mounts[i].end;
@@ -560,6 +564,7 @@ static void generate(void) {
     emit_calls();
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
+    emit_stream_actions();
     if (presentation) {
         puts("static void dialog_listener(int i,int cancel) { (void)cancel;switch(i){");
         for(int i=0;i<count;++i)
