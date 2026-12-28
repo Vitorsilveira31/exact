@@ -950,6 +950,7 @@ class ExactFieldHost {
         var portScale = 1f
         var portScaleY = 1f
         val drawInPort get() = port != 0
+        val drawnBounds = android.graphics.RectF()
         var viewportClip: android.graphics.Rect? = null
     }
     class FieldBinding
@@ -958,6 +959,7 @@ class ExactFieldHost {
 // ShortcutsStub.kt names them.
 open class AudioActivity : android.app.Activity()
 class ExactDialogHost
+typealias LaunchQueueActivity = android.app.Activity
 typealias LabelPaint = android.text.TextPaint
 internal const val FONT_LINES = false
 internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
@@ -1083,6 +1085,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPredictiveBackStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FilePickerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextLineInkStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollClipStub.kt"))
@@ -1158,7 +1161,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScreenTurnStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
-            .arg(root.join("app/src/main/java/exact/android/CanonicalStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/UniformStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/RevealResultsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
