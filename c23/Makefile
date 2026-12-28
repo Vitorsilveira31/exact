@@ -23,6 +23,8 @@ build/contract: compile-ids.h compile-inference.h compile-list-state.h
 build/contract: compile-control-input.h compile-fragments.h
 build/contract: compile-origin.h compile-account.h compile-identity.h compile-check.h
 build/contract: compile-package-target.h compile-check-android.h
+build/contract: compile-bake-inputs.h
+build/contract: compile-ts-worker.h compile-worker-exports.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
@@ -217,6 +219,9 @@ test-compiler: build/contract test-android-images test-account-model
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/package_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/check_bake.py build/contract
+	python3 -B tests/check_ts_worker.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/check_exports.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_origin.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_books.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

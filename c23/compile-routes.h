@@ -40,6 +40,7 @@ static RouteDecl routes[256];
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
 static bool client_routes;
 static bool tabbed, fragment_read, stack_read, depth_read;
+static bool route_address_read;
 static bool declared_splits, split_outlet;
 static RouteDecl *screen_route;
 static char *guard_pending, *guard_id, *guard_target, *guard_test;
@@ -633,6 +634,7 @@ static Expr route_member(Expr x) {
             return (Expr){STRING,location_string(span)};
         }
         if (eq(field, "id")) return (Expr){NUMBER, format("(%s)->id", x.code)};
+        if (eq(field,"url") || eq(field,"fragment")) route_address_read=true;
         if (eq(field, "name") || eq(field, "tab") || eq(field, "url") || eq(field,"fragment"))
             return (Expr){STRING, format("(%s)->%s", x.code, field)};
     }

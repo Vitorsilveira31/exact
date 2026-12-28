@@ -174,6 +174,7 @@ static char *send_stmt(void) {
     Type t = mutations[i].type;
     need("=");
     char *op = source_name();
+    if (check_only) app_worker_use(op);
     need("(");
     char *call;
     if (origin.account) {

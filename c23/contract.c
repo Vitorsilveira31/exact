@@ -1154,6 +1154,7 @@ static Type shop_type(const char *name) {
 static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-web-styles.h"
+#include "compile-bake-inputs.h"
 #include "compile-actions.h"
 
 #include "compile-media.h"
@@ -1320,17 +1321,7 @@ static void parse(void) {
     while (indent == level) {
         if (duo && take("resource")) {duo_resource();continue;}
         if (caltrain && take("resource location")) {
-            // Resolve the bundled schedule together, once per render.
-            skip_line();
-            need("derive"); need("selectedId"); need("=");
-            bind("selectedId",expression(0),false); next();
-            const char *keys[]={"station","northBoard","southBoard","nearby","allStations","matches","delivery"};
-            const char *values[]={"","&train_north","&train_south","&train_nearby","&train_stations","&train_matches","NULL"};
-            for(int k=0;k<7;++k) {
-                need("resource");need(keys[k]);need("=");skip_line();
-                if(k)bind((char*)keys[k],(Expr){k==6?shop_type("DeliveryState"):
-                    (Type)(ARRAY|shop_type(k<3?"Departure":"Station")),(char*)values[k]},false);
-            }
+            schedule_resources();
             continue;
         }
         if (take("mutation")) {

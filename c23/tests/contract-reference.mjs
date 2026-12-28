@@ -36,6 +36,12 @@ export function checkWeb(executable,app,publish=false,compiler=null,verify=null)
       const code=(result.stderr+result.stdout).match(/error\[([\w.-]+)\]/)?.[1];
       if (result.status!==0 && !(result.status===1 && code))
         throw Error(app+' unexpected Rust result: '+(result.stderr+result.stdout).slice(0,320));
+      const checked=spawnSync(resolve(compiler),['--check','web','app.contract'],{cwd:dir,encoding:'utf8'});
+      if (checked.error) throw checked.error;
+      if (checked.stdout || checked.status!==result.status ||
+          (checked.status===1 && !/\.contract:\d+: /.test(checked.stderr)))
+        throw Error(app+' check mismatch: Rust '+(code || result.status)+', C23 '+
+          checked.status+' '+(checked.stderr+checked.stdout).slice(0,320));
       const header=spawnSync(resolve(compiler),['--target','web','app.contract'],
         {cwd:dir,encoding:'utf8',stdio:['ignore','ignore','pipe']});
       if (header.error) throw header.error;

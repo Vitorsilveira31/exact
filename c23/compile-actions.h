@@ -373,6 +373,7 @@ static void body(int parent) {
             }
             as(rhs, b->value.type);
             style_write(b);
+            if (check_only) record_worker_write(b);
             if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || stored_text(rhs.type)) &&
                 !eq(rhs.code,b->value.code)) {
                 if (write_count==MAX_LINES) fail("too many state assignments");

@@ -187,6 +187,7 @@ static void module_import(void) {
         while (exports[k] && !eq(names[j], exports[k]))
             ++k;
         if (!exports[k]) fail("unsupported module export '%s'", names[j]);
+        if (check_only) app_module_import(aliases[j]);
     }
     next();
 }

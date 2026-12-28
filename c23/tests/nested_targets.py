@@ -80,7 +80,7 @@ def main():
             print(mode, host, *(f'{key} {counts[mode, host, key]}'
                                 for key in ('both', 'Rust only', 'C23 only', 'neither')))
     if any(n for (mode, host, key), n in counts.items()
-           if key == 'Rust only' or (not args.examples and mode == 'check' and key == 'C23 only')):
+           if key == 'Rust only' or (mode == 'check' and key == 'C23 only')):
         raise SystemExit('An Exact check disagrees or a Rust-accepted app cannot generate a C23 header')
 
 

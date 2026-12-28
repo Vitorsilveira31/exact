@@ -25,6 +25,10 @@ static void check_target_service(const char *operation) {
 }
 
 #include "compile-package-target.h"
+#ifndef _WIN32
+#include "compile-ts-worker.h"
+#include "compile-worker-exports.h"
+#endif
 #include "compile-check-android.h"
 // The Web publisher can switch between text and password without
 // replacing the form control. Check result arms, never the condition.
@@ -93,7 +97,9 @@ static bool web_sibling(const char *url) {
 }
 
 static void check_target_modules(void) {
+    if (web_target) check_fixed_inputs();
     if (web_target && route_count==1 && !routes[0].build && !client_routes &&
+        !route_address_read && !fragment_read &&
         !query_count && !location_count && !stack_read && !guard_route && !navigate_call &&
         !action_count && !resource_count && !provider_count && !states && !viewport_used)
         fail("web.static-required: Route %s needs request-time route enumeration",routes[0].pattern_text);
@@ -117,8 +123,15 @@ static void check_target_modules(void) {
                          json_text(json_member(entry,"kind")));
             }
     }
-    check_local_packages();
     if (eq(target,"android")) check_android_manifest();
+    char *worker=check_local_packages();
+#ifndef _WIN32
+    if (worker && app_worker_count) {
+        if (web_target) check_ts_worker(worker);
+        else if (eq(target,"android")) check_worker_exports(worker);
+    }
+#endif
+    free(worker);
     // Also reject an unsupported package left in the manifest when
     // there are no service sites.
     if (eq(target,"linux") && location_package)

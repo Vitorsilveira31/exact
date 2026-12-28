@@ -25,6 +25,38 @@ static int stream_count;
 static bool meter_used;
 static bool flow_used, scheme_used, reflow_used;
 static int after_derive[MAX_PROVIDERS];
+
+// Match exact_core_plan::app_source_names. A host or imported module
+// supplies its own operations, and declared requests bypass the worker.
+static const char *app_module_names[MAX_LINES], *app_worker_names[MAX_LINES];
+static int app_module_count, app_worker_count;
+
+static void app_module_import(const char *alias) {
+    for (int i=0;i<app_module_count;++i)
+        if (eq(alias,app_module_names[i])) return;
+    if (app_module_count==MAX_LINES) fail("too many module imports");
+    app_module_names[app_module_count++]=alias;
+}
+
+static void app_worker_use(const char *id) {
+    // plan/src/sources.rs: runner-owned and account sources.
+    static const char *const host[]={
+        "exactDelivery","exactViewport","exactGeometry","exactNativeChain","exactPage",
+        "exactSurface","exactCanvasPerformance","exactTime","exactTransport","exactMIDI",
+        "exactActivities","startActivity","updateActivity","endActivity","commitTextRange",
+        "@share","exactAccount","exactSignIn","exactSignOut",NULL
+    };
+    for (int i=0;host[i];++i) if (eq(id,host[i])) return;
+    for (int i=0;i<source_count;++i) if (eq(id,sources[i].name)) return;
+    for (int i=0;i<app_module_count;++i) if (eq(id,app_module_names[i])) return;
+    // Multiple resources or actions can use one operation.
+    int i=0;
+    while (i<app_worker_count && strcmp(app_worker_names[i],id)<0) ++i;
+    if (i<app_worker_count && eq(app_worker_names[i],id)) return;
+    if (app_worker_count==MAX_LINES) fail("too many app sources");
+    for (int j=app_worker_count++;j>i;--j) app_worker_names[j]=app_worker_names[j-1];
+    app_worker_names[i]=id;
+}
 #include "compile-modules.h"
 #include "compile-account.h"
 static void provider_field(Type t, const char *key, Type expected) {
@@ -124,6 +156,7 @@ static void require_module(const char *module, const char *op) {
     fail("missing grant for %s.%s",module,op);
 }
 static void provider_decl(char *binding, char *id) {
+    if (check_only) app_worker_use(id);
     if (provider_count == MAX_PROVIDERS) fail("too many local sources");
     int i = provider_count++;
     provider_names[i]=binding;

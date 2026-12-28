@@ -118,6 +118,13 @@ def test(compiler, rust, work):
     check('web', link('/helper'), 'Unreachable link', meta=sibling)
     check('web', 'routes nav:\n  home "/" render=build\n' + view('text "Hello"'))
     check('web', 'routes nav:\n  home "/"\n' + view('text "Hello"'), 'route enumeration')
+    for kind in ['', 'tab ']:
+        header = 'routes nav:\n  ' + kind + 'home "/" render=request\n'
+        for dynamic in ['top(nav).url', 'top(nav).fragment', 'fragment(top(nav))',
+                        'encodeRouteSegment("x" + top(nav).fragment)', 'searchParam(top(nav), "q")']:
+            check('web', header + view('text ' + dynamic))
+        for fixed in ['top(nav).name', 'top(nav).tab', '`${top(nav).id}`', '`${depth(nav)}`']:
+            check('web', header + view('text ' + fixed), 'route enumeration')
     check('linux', view('column box-shadow="none":\n      text "Card"'), 'BoxShadow')
     for url in ['/', '/books?id=1', 'https://example.org', 'https://[::1]:443/path#fragment',
                 'https://example.org:65535/?id=1', 'https://example.org/a b',

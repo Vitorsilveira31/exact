@@ -9,6 +9,7 @@ fixtures are separate from these 39 apps.
 of these directly from its original Contract. The port still accepts a
 subset of Exact 3. A successful build does not establish that a new
 app's imports, providers or UI work on its target platform. See
+[host checks](#top-level-compiler-comparison),
 [nested Web entry points](#nested-web-entry-points) and
 [language checks](#language-checks) for the broader tests. The
 [standalone Web survey](#standalone-web-sources) explains the checks.
@@ -220,6 +221,20 @@ debug APKs with the SDK and NDK. It covered `web-fixture/expr`,
 Contract extracted from the Linux tests. Widget checks ran separately
 in Robolectric on the host JVM.
 
+### Top-level compiler comparison
+
+All **117** host checks agreed for the 39 non-game apps. This brings
+the combined total to **306 of 306** across 102 inputs on three hosts.
+Both compilers accepted 243 cases and refused 63. C23 can also generate
+headers in 54 of those refused cases. See [host checks](HOST_CHECKS.md)
+for the worker restrictions and steps to repeat the comparison.
+
+| Host | Both checks accept | Both checks refuse | C23 headers generated |
+| --- | ---: | ---: | ---: |
+| Web | 20 | 19 | 39 |
+| Linux | 26 | 13 | 39 |
+| Android | 25 | 14 | 39 |
+
 ### Account Notes on Linux
 
 The original [release Contract](../apps/notes/release/app.contract)
@@ -248,7 +263,10 @@ exercise encrypted per-account snapshots, changed files, lost keys,
 failed writes, real Secret Service round trips and locking.
 The [Debian packaging test](tests/account-package.py) reproduced the
 archive byte for byte and checked permissions, dependencies, launcher
-and callback registration. It never installs a package or changes the
+and callback registration. With GCC 14.2 and `-Os`, the Linux executable
+measured 292,800 bytes and the Debian package 125,358 bytes. These sizes
+exclude installed system libraries and the test issuer. The packaging
+test never installs a package or changes the
 desktop defaults. See [setup and limits](desktop/README.md#account-notes).
 
 ### Local Notebook on Linux
@@ -1377,7 +1395,10 @@ runs. The remaining differences cover 626 shadow pixels in Forma Starter
 and 125 pixels on text edges in Tier2 Text.
 With `--full-redraw` on both GTK hosts, all **116/116** matched without
 an intervening resize. That option changes repaint cost. The comparison
-keeps incremental redraws as its default.
+keeps incremental redraws as its default. In a separate 1× comparison
+of Tier2 Text at 190, 270 and 330 pt, the C23 pixels on the disputed
+glyph edges matched the full Rust repaint. The default Rust captures
+had white pixels in those positions.
 
 ### Android
 

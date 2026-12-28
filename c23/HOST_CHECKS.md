@@ -1,0 +1,95 @@
+# Exact 3 host checks
+
+Use [the C23 compiler](README.md#build-an-app) to check a Contract for a target.
+The results below cover the [original examples](COVERAGE.md) and
+[63 nested entry points](COVERAGE.md#nested-compiler-comparison).
+
+## Top-level compiler comparison
+
+The [survey](tests/nested_targets.py) can check all 39 original
+non-game apps. It compares the exit status of the Rust CLI and the C23
+compiler on each host. The C23 check reads the Contract, the manifest
+and selected project files. It runs without Rust, Node or a JS engine.
+For Tier2 Text the survey supplies a temporary app identity to both
+compilers. The Web check in Rust also needs the generated reporter SDK.
+
+| Host | Both checks accept | Both checks refuse | C23 headers generated |
+| --- | ---: | ---: | ---: |
+| Web | 20 | 19 | 39 |
+| Linux | 26 | 13 | 39 |
+| Android | 25 | 14 | 39 |
+
+Together with the 63 nested entry points, **243** host checks accepted
+the input and **63** refused it on both compilers. All **306** decisions
+agreed. These are 102 inputs tested on three platforms. This compares
+acceptance only. It does not compare diagnostic wording, program output,
+screenshots or network requests. Normal C23 builds still have additional
+providers and controls and can generate headers in 54 of the refused cases.
+
+## Workers and local modules
+
+The following examples illustrate why header generation can succeed
+for an app that fails the host check.
+
+* On Web, [Sheet](../apps/sheet/app.ts) declares mutable arrays at the
+  top level. [Fieldbook](../apps/fieldbook/app.ts) initializes a constant
+  from an imported alias. The [Web tests](tests/check_ts_worker.py)
+  also cover local variables, comments, literals and allowed initializers.
+* On Android, Fieldbook's TypeScript entry point lacks six operations,
+  including `listNotes` and `saveNote`. The Linux store supplies them
+  on Linux. The [export tests](tests/check_exports.py) also exercise
+  aliases, re-exports and repeated uses of one operation.
+* On Web, the [Caltrain](../apps/caltrain/app.contract) station query
+  reads a selection that can change at runtime. The Rust Web publisher
+  cannot precompute that query once for the life of the page.
+  The [argument tests](tests/check_bake.py) also use the data fixture's
+  original Rust module with direct, derived and unrelated state writes.
+
+The [host](tests/check_targets.py), [Android](tests/check_android.py),
+[example](tests/check_apps.py) and [package](tests/package_targets.py)
+probes cover further cases. Local provider and worker inspection uses
+POSIX file APIs. It handles a subset of direct imports, declarations and
+exports. It does not typecheck a TypeScript project, traverse all imports,
+build Cargo dependencies or evaluate arbitrary app code. C23 only runs
+operations with an implementation in its compiler and hosts.
+
+## Isolated Web inputs
+
+The [Web comparison](tests/contract-reference.mjs) tests both C23
+`--check web` and header generation against `exact check web`. The
+inputs use temporary app identities without sibling data or assets.
+The 254 Web tests, 93 engine fixtures and 34 native host inputs gave
+**311 shared acceptances and 70 shared refusals**. For example,
+[literal-encoder](../web/tests/route-requests/literal-encoder.contract)
+reads the fragment of the current address. A single route that depends
+on the incoming URL can render at request time even with no actions or
+authored state. The [interaction test](tests/query-window.mjs) opens six
+fragment variants in Chromium.
+
+## Repeating the comparisons
+
+To repeat the comparison from `c23/`, prepare the upstream TypeScript
+tools, the Stocktake dependencies, the reporter SDK, `exact-web-bake`
+and its Rust `wasm32-unknown-unknown` build dependencies. Set
+`RUST_EXACT` and `EXACT_WEB_BAKE` to absolute executable paths.
+Set `SENTRY_SDK` to the generated `sdk.generated.mjs` if it is outside
+the original app. The survey stops on a missing tool or a mismatch.
+
+~~~sh
+make build/contract
+python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT" \
+  --examples --sentry-sdk "$SENTRY_SDK"
+python3 -B tests/check_bake.py build/contract --rust "$RUST_EXACT"
+~~~
+
+For the three isolated Web surveys, install Bun and the Web test
+dependencies and export `RUST_EXACT` in the shell. The last command
+also needs Chromium. Set `CHROMIUM_PATH` to the local executable.
+
+~~~sh
+make -s survey-web
+bun tests/engine-frames.mjs --list
+bun tests/host-contracts.mjs --list
+bun tests/contract-views.mjs --compare-controls route-requests/literal-encoder
+~~~

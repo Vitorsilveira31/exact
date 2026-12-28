@@ -63,7 +63,7 @@ if (fixtures) {
     ' of those '+accepted.length+'** and refused **'+gaps.length+'**.\n');
   console.log('Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. '+
     'This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. '+
-    'These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. '+
+    'C23 `--check web` agreed with `exact check web` on all inputs. The table compares those decisions with C23 header generation. It does not measure working apps, Wasm builds or UI matches. '+
     'See [runtime and visual checks](COVERAGE.md).\n');
   console.log('| Rust check | C23 header | Files |\n| --- | --- | ---: |');
   console.log('| Pass | Yes | '+both+' |\n| Pass | No | '+gaps.length+' |\n| Fail | Yes | '+extra.length+' |\n| Fail | No | '+refused.length+' |\n');

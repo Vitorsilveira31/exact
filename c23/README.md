@@ -74,7 +74,9 @@ run `make -C c23 check HOST=linux APP=../apps/hello/app.contract`.
 This uses the C23 compiler alone. It checks a subset of the same rules
 as Rust's `exact check`. The normal build targets still allow C23
 extensions. See [host compatibility checks](COVERAGE.md#nested-compiler-comparison)
-for the tested inputs and the limits of this comparison.
+and the [39 original apps](COVERAGE.md#top-level-compiler-comparison)
+for the results. A passing check does not guarantee that a custom
+TypeScript worker, external service or native module has a C implementation.
 
 ## Stocktake dependencies
 

@@ -627,6 +627,7 @@ static Expr source_argument(SourceDecl *source,int index) {
     return expression(0);
 }
 #include "compile-providers.h"
+static void checked_provider(char *binding,char *id);
 // read(id) for id in ids: reserve one host slot per distinct, live key.
 // The family is prepared at its last slot, after any derives read by ids.
 static void member_resource(int i, SourceDecl *s, char *item) {
@@ -673,6 +674,7 @@ static void resource_decl(void) {
         if (eq(sources[j].name, id)) r->source = &sources[j];
     SourceDecl *s = r->source;
     if (!s && eq(id,"readHost")) {
+        if (check_only) app_worker_use(id);
         static SourceDecl identity={.name="readHost",.result=STRING,.pointer="\"\"",
                                     .url="\"local:processIdentity\""};
         s=r->source=&identity;
@@ -687,7 +689,7 @@ static void resource_decl(void) {
     }
     if (!s || s==account_profile) {
         --resource_count;
-        provider_decl(r->name, id);
+        checked_provider(r->name, id);
         return;
     }
     if (check_only) check_target_request(s,r->name);

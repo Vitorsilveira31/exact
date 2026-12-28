@@ -251,31 +251,38 @@ static bool package_worker_reference(const char *worker,const char *id) {
     }
     return false;
 }
+
+static char *worker_source(void) {
+    package_id="app.ts";
+    int app=package_app();
+    char *worker=package_kind(app,"app.ts") ? package_document(app,"app.ts") : NULL;
+    close(app);
+    return worker;
+}
 #endif
 
-static void check_local_packages(void) {
-    if (!package_target()) return;
-    const Json *packages=json_member(manifest,"packages");
-    if (!packages) return;
-#ifndef _WIN32
+// Read app.ts once, either for used worker operations or to check direct
+// imports of local packages. The caller owns the optional source buffer.
+static char *check_local_packages(void) {
+    if (!package_target()) return NULL;
     char *worker=NULL;
+    const Json *packages=json_member(manifest,"packages");
+#ifndef _WIN32
+    bool inspected=app_worker_count && (web_target || eq(target,"android"));
+    if (inspected) worker=worker_source();
 #endif
-    for (const Json *item=packages->first;item;item=item->next) {
+    for (const Json *item=packages?packages->first:NULL;item;item=item->next) {
         const char *id=package_name(packages,item);
         if (strncmp(id,"local/",6)) continue;
         package_id=id;
         package_slug(id);
 #ifndef _WIN32
-        if (!worker) {
-            int app=package_app();
-            if (!package_kind(app,"app.ts")) { close(app); continue; }
-            worker=package_document(app,"app.ts");
-            close(app);
+        if (!inspected) {
+            worker=worker_source();
+            inspected=true;
         }
-        if (package_worker_reference(worker,id)) package_provider(id,true);
+        if (worker && package_worker_reference(worker,id)) package_provider(id,true);
 #endif
     }
-#ifndef _WIN32
-    free(worker);
-#endif
+    return worker;
 }

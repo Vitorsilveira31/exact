@@ -2,7 +2,7 @@
 
 Rust accepted **223 of 254** files. C23 emitted headers for **223 of those 223** and refused **0**.
 
-Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. These counts compare `exact check web` with C23 header generation. They do not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
+Each [Web test source](../web/tests) runs as `app.contract` with the same minimal `app.json` in a fresh directory. This excludes sibling imports, assets and custom providers. Some files are fragments or deliberate refusal cases. C23 `--check web` agreed with `exact check web` on all inputs. The table compares those decisions with C23 header generation. It does not measure working apps, Wasm builds or UI matches. See [runtime and visual checks](COVERAGE.md).
 
 | Rust check | C23 header | Files |
 | --- | --- | ---: |
@@ -17,7 +17,7 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 
 | Source | Rust error code | C23 diagnostic |
 | --- | --- | --- |
-| [auth-cookie/app.contract](../web/tests/auth-cookie/app.contract) | <code>check.finding</code> | <code>app.contract:37: unsupported data provider 'exactAccount'</code> |
+| [auth-cookie/app.contract](../web/tests/auth-cookie/app.contract) | <code>check.finding</code> | <code>app.contract:37: expected one account-partitioned collection</code> |
 | [auth-cookie/routed.contract](../web/tests/auth-cookie/routed.contract) | <code>check.finding</code> | <code>app.contract:23: serving streams require an uncredentialed GET</code> |
 | [caltrain-home/app.contract](../web/tests/caltrain-home/app.contract) | <code>web.static-required</code> | <code>app.contract:53: unsupported data provider 'defaultLocation'</code> |
 | [caltrain-home/drawing-regressions.contract](../web/tests/caltrain-home/drawing-regressions.contract) | <code>web.static-required</code> | <code>app.contract:63: unsupported tag 'canvas'</code> |
