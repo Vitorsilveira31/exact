@@ -73,6 +73,7 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     }
     let reset =
       fresh || availableDateRange != range || limits?.calendar.timeZone != value.calendar.timeZone
+      || limits?.dayStep != value.dayStep || limits?.dayBase != value.dayBase
     var page: DateComponents?
     if reset {
       if !fresh, limits != nil {
@@ -105,6 +106,12 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
         ?? value.calendar.dateComponents([.year, .month, .day], from: value.lower ?? value.chosen)
     }
     selection.setSelectedDates(chosen, animated: false)
+  }
+
+  func multiDateSelection(
+    _ selection: UICalendarSelectionMultiDate, canSelectDate day: DateComponents
+  ) -> Bool {
+    limits?.selectedDay(day) != nil
   }
 
   func multiDateSelection(

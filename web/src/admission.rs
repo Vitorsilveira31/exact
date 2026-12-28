@@ -257,6 +257,18 @@ fn authored_nodes(
                 }
             }
         }
+        if let Some(binding) = first_prop(plan, &node, PropId::NavigationDetent) {
+            if !exact_core_plan::native_tables::names_known_stops(plan, &node, &binding) {
+                let mut diagnostic = refusal(
+                    STATIC,
+                    "`navigationDetent` names a height that the sheet’s route does not declare.",
+                    "In every branch, name one or more heights of the route’s `detents`, spelled as there and each once",
+                );
+                diagnostic.range =
+                    provenance::binding(map, site, &binding, app).map(|(_, range)| range);
+                census.record_refusal(format!("node:{site}:navigationDetent"), diagnostic);
+            }
+        }
         if node.node_type == NodeType::TextInput as u8 {
             if let Err(why) = props::password_type(plan, site) {
                 let mut diagnostic = refusal(

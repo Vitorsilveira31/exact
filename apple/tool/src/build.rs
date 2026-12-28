@@ -478,7 +478,7 @@ fn build_at(
                 || search
                 || own.config.composition
                 || hooks.paste
-                || hooks.field_selection
+                || own.config.selection_events
                 || hooks.growing_textarea
                 || canvas_field_events
                 || hooks.native_views
@@ -1126,6 +1126,10 @@ fn build_at(
             app_bytecode.as_deref(),
             own.packages.launches(),
         )?;
+        if app_http && !hooks.background_tasks.is_empty() {
+            header += http_links::WAKE_HTTP_HEADER;
+            sources.swift(true, "background/WakeHTTP");
+        }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(
             &own.config,

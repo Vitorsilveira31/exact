@@ -321,7 +321,7 @@ pub mod authored;
 mod columns;
 mod links;
 pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
-pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
+pub use columns::{carried_kind, needs_columns, ColumnLink, ColumnState, COLUMNS};
 #[cfg(exact_live_reads)]
 pub use exact_core_data::feeds::{Heard, Hearing};
 pub use exact_core_data::host_facts;
@@ -1163,7 +1163,8 @@ impl Links {
                     && (matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) || authored && !cfg!(exact_native))
                     && key == "command.forget"))
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
-                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
+                .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
+                .or_else(|| metadata(host == AdmissionHost::Gtk && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))

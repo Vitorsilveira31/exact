@@ -176,6 +176,8 @@ impl<
             editor: None,
             blur: None,
             closed: false,
+            #[cfg(feature = "commands")]
+            unselected: false,
             #[cfg(feature = "kept-window")]
             asked_window: None,
             #[cfg(feature = "full-screen")]

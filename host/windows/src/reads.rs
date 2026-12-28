@@ -172,14 +172,15 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
     for read in plan.fetches.iter() {
         if plan.str(read.method) != "GET"
             || !plan.str(read.body).is_empty()
-            || !read.headers.is_empty()
+            || !exact_linux_api::request_headers(plan, &read)
             || plan.str(read.origin) == Plan::SERVING_ORIGIN
             || !exact_linux_api::read_url(plan.str(read.url))
         {
             return Err(format!(
-                "`{}` {}: Windows needs GET over HTTPS or numeric loopback HTTP without a body or custom headers",
+                "`{}` {}: Windows needs GET over HTTPS or numeric loopback HTTP without a body. {}",
                 plan.str(read.method),
-                plan.str(read.url)
+                plan.str(read.url),
+                exact_linux_api::HEADERS_REPAIR
             ));
         }
     }

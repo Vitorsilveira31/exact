@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 // + memory that Android's window system shows: made, held, let go, imported and freed (5).
 const BASE: usize = 95 + 3 + 11 + 5 + 5 + 5;
 // LLP 1187.003 adds two production call sites and five driver-fixture calls.
-const SCOPED: [(&str, usize); 10] = [
+const SCOPED: [(&str, usize); 12] = [
     ("src/ffi.rs", 12), // Includes the original eleven loader calls.
     ("src/ffi/provider.rs", 1),
     ("src/ffi/borrowed.rs", 0),
@@ -15,10 +15,12 @@ const SCOPED: [(&str, usize); 10] = [
     ("src/ffi/mesh_pipeline.rs", 3), // Registration, feature query and mesh draw.
     ("src/ffi/rate.rs", 1),          // Enumerate supported fragment shading rates.
     ("src/ffi/copies.rs", 9),        // Eight existing calls and counted draws.
-    ("src/ffi/resources/atlas.rs", 3), // Sparse format query, creation and binding.
+    ("src/ffi/adapter.rs", 5),       // Four existing calls and the sparse format query.
+    ("src/ffi/resources/atlas.rs", 4), // Sparse limits, image, allocation and queue.
+    ("src/ffi/resources/buffer_pages.rs", 1), // Sparse allocation handle.
     ("src/ffi/resources.rs", 9),     // Eight existing calls and the alias format query.
 ];
-const CEILING: usize = BASE + 2 + 5 + 3 + 1 + 1 + 1 + 3;
+const CEILING: usize = BASE + 2 + 5 + 3 + 1 + 1 + 1 + 4 + 1 + 1;
 
 fn blocks(path: &Path, source: &str) -> Result<usize, String> {
     let ffi = path == Path::new("src/ffi.rs") || path.starts_with("src/ffi");
@@ -104,7 +106,7 @@ fn unsafe_code_stays_in_the_ffi_module() {
         outside_scoped -= count;
     }
     assert!(
-        outside_scoped <= BASE - 11 - 8 - 8,
+        outside_scoped <= BASE - 11 - 8 - 8 - 4,
         "ordinary executor exceeds its existing allowance"
     );
     let fragment = ["unsafe", "{ run() }"].join(" ");

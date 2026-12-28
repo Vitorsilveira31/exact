@@ -1,3 +1,6 @@
+type Reload = { revision: string, text: string }
+
 module:
+  stream restored: Reload latest-value
   async open() -> string
   async edit(text: string) -> string

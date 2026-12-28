@@ -1,19 +1,15 @@
 import UIKit
 
-/// A revision can close an open row: the app writes the offset, or the row's actions change.
-/// UIKit announces no end for such a move, so report where the row rests once it is applied.
-@MainActor func reportSwipeWrite(
-  _ host: SessionView, _ id: UInt32, _ generation: UInt32, _ scroll: UIScrollView
+/// Layout returned the row to its content. Core knows whether it had rested open.
+@MainActor func reportSwipePlacement(
+  _ scroll: UIScrollView, _ id: UInt32, _ generation: UInt32, _ closed: CGFloat
 ) {
-  guard let site: ExactSceneSite = host.snapshot?.row(id, .site),
-    site.grouped_edges & (256 | 512) != 0
-  else { return }
-  host.reports.moved[id] = generation
-  DispatchQueue.main.async { [weak host, weak scroll] in
-    // The end of a drag or an animation that runs meanwhile reports the row.
-    guard let host, let scroll, !scroll.isDragging, !scroll.isDecelerating,
-      (scroll as? CompletionScroll)?.animatingOffset != true
+  DispatchQueue.main.async { [weak scroll] in
+    guard let scroll, let host = scroll.delegate as? SessionView,
+      host.views[id] === scroll, let scene = host.snapshot,
+      scene.node(id)?.generation == generation,
+      scroll.contentOffset.x == closed, let target = scene.nativeTarget(id)
     else { return }
-    host.enqueueAutoScroll(scroll, interactive: false)
+    host.nativeInput(target, .toggle, value: "open,closed")
   }
 }

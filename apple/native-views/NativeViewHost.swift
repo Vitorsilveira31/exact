@@ -273,8 +273,8 @@ final class SceneNativeViewContainer: ExactNativeView {
     }
   #endif
 
-  func teardown() {
-    mount.teardown()
+  func teardown(keepingDisplay: Bool = false) {
+    mount.teardown(keepingDisplay: keepingDisplay)
     lastMeasurement = (0, 0, nil)
     pendingMeasurement = nil
   }
@@ -370,8 +370,8 @@ extension SessionView {
         .contains { snapshot.displayNone($0) || covered?.contains($0) == true }
     }
 
-    func retireNativeViewChild(_ view: UIView) {
-      (view as? SceneNativeViewContainer)?.teardown()
+    func retireNativeViewChild(_ view: UIView, keepingDisplay: Bool) {
+      (view as? SceneNativeViewContainer)?.teardown(keepingDisplay: keepingDisplay)
     }
 
     func resetRecycledNativeViewChild(_ view: UIView) {

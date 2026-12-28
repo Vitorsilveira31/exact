@@ -75,7 +75,7 @@ impl Preflight<'_> {
 
     fn framebuffer_samples(&self, format: vk::Format) -> vk::SampleCountFlags {
         let limits = &self.cx.properties.limits;
-        if format == vk::Format::D32_SFLOAT {
+        if matches!(format, vk::Format::D32_SFLOAT | vk::Format::D16_UNORM) {
             limits.framebuffer_depth_sample_counts
         } else {
             limits.framebuffer_color_sample_counts

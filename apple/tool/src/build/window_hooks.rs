@@ -1178,52 +1178,6 @@ impl super::SwiftHooks {
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
 
-    fn sidebar_lists(&self) -> bool {
-        self.grouped_rows
-            && self.owner.inspector
-            && self.window_host
-            && self.route_split
-            && self.chrome_badges
-    }
-
-    pub(crate) fn select_list_paint(
-        &mut self,
-        plan: &exact_plan::Plan,
-        dynamic: bool,
-        sources: &mut Vec<PathBuf>,
-    ) {
-        self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
-        self.grouped_rows =
-            self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
-        sources.swift(self.pinned_headers, "list-placement/SectionPinning");
-        sources.swift(self.pinned_headers, "swift/SectionHeaders");
-        self.swipe_actions =
-            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
-        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
-        sources.swift(self.swipe_actions, "swift/SwipeActions");
-        let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
-        sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
-        sources.swift(
-            self.snap && self.row_recycle && self.appearance,
-            "list-placement/PageReuse",
-        );
-        if self.grouped_rows {
-            sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
-            sources.swift(true, "list-placement/GroupedTitle");
-            sources.swift(
-                dynamic || selection::readable_rows(plan),
-                "list-placement/ReadableLines",
-            );
-            self.delete_rows =
-                self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
-            sources.swift(self.delete_rows, "swift/DeleteDismissal");
-            sources.swift(self.sidebar_lists(), "panes/SidebarList");
-            self.sidebar_counts = self.sidebar_lists()
-                && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
-            sources.swift(self.sidebar_counts, "panes/SidebarCount");
-        }
-    }
-
     pub(super) fn emit_scroll_base(&self, out: &mut String, scroll: &str) {
         return_if!(!self.appearance);
         if self.grouped_rows {
@@ -1436,6 +1390,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection",
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
+            hooks.select_paragraph_reports(plan, reloadable, sources);
             let undo = reloadable || crate::selection::undo_button(plan);
             sources.swift(undo, "selection/ParagraphUndo");
             sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");

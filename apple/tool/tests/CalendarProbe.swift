@@ -101,6 +101,8 @@ func isSystemPicker(_ host: SessionView, _ button: UIView) -> Bool { button is S
     announcements.append(argument as! String)
   }
   var acceptedEvents = 2
+  var holdActions = false
+  var finishAction: ((Bool) -> Void)?
   func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     precondition(target.target.generation == snapshot?.generation)
     if target.target.node == 9 || target.target.node == 10 {
@@ -122,7 +124,7 @@ func isSystemPicker(_ host: SessionView, _ button: UIView) -> Bool { button is S
     precondition(
       shown && (events == ["filecancel"] || events == ["fileerror"] || events.count == 2))
     precondition(activation == (events.count == 2))
-    completion?(true)
+    if holdActions { finishAction = completion } else { completion?(true) }
   }
 }
 
@@ -244,7 +246,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       precondition(time.configuration?.title == nil && time.titleLabel?.window == nil)
       precondition(time.accessibilityLabel == "Sample date" && time.accessibilityValue == nil)
     }
-    func openTime() async -> (UIDatePicker, UIBarButtonItem, UIBarButtonItem) {
+    func openTime() async -> UIDatePicker {
       await wait { self.owner.presentedViewController == nil }
       host.timeAuthority = scene.authority
       time.sendActions(for: .primaryActionTriggered)
@@ -257,12 +259,16 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       let wheel = page.view as! UIDatePicker
       precondition(wheel.datePickerMode == .time && wheel.preferredDatePickerStyle == .wheels)
       precondition(wheel.calendar.identifier == .gregorian && wheel.timeZone == .gmt)
-      return (
-        wheel, page.navigationItem.leftBarButtonItem!, page.navigationItem.rightBarButtonItem!
-      )
+      precondition(
+        !panel.isNavigationBarHidden && panel.popoverPresentationController?.sourceView === time)
+      precondition(panel.presentationController is UIPopoverPresentationController)
+      precondition(
+        page.navigationItem.leftBarButtonItem == nil
+          && page.navigationItem.rightBarButtonItem != nil)
+      return wheel
     }
-    func tap(_ item: UIBarButtonItem) {
-      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    func turn(_ wheel: UIDatePicker) {
+      wheel.sendActions(for: .valueChanged)
     }
     update("")
     empty()
@@ -272,7 +278,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.authority = NSObject()
     precondition(host.timeAuthority == nil)
     owner.refuse = false
-    let (_, _, dismissed) = await openTime()
+    let dismissed = await openTime()
     let panel = owner.presentedViewController!
     let presentation = panel.presentationController!
     panel.dismiss(animated: false)
@@ -282,80 +288,117 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.authority = NSObject()
     if host.timeAuthority != nil { report("Dismissed time still owns input") }
     empty()
-    let (draft, cancel, cancelled) = await openTime()
-    tap(dismissed)
-    precondition(draft.minimumDate == nil && draft.maximumDate == nil)
-    draft.setDate(Date(timeIntervalSince1970: 3660), animated: false)
-    draft.sendActions(for: .valueChanged)
-    update("")
-    tap(cancel)
-    await wait { self.owner.presentedViewController == nil }
-    empty()
-    let (suggestion, _, done) = await openTime()
+    precondition(host.events.isEmpty)
+    func done() {
+      let panel = owner.presentedViewController as! UINavigationController
+      guard let item = panel.topViewController?.navigationItem.rightBarButtonItem else {
+        report("The suggested minute has no Done button")
+      }
+      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    }
+    let untouched = await openTime()
+    let shown = PickerValue.display(untouched.date, .time)!
+    done()
+    precondition(host.events == ["controlinput " + shown, "controlchange " + shown])
+    host.events.removeAll()
+    let suggestion = await openTime()
+    turn(dismissed)
+    precondition(suggestion.minimumDate == nil && suggestion.maximumDate == nil)
+    suggestion.setDate(Date(timeIntervalSince1970: 3660), animated: false)
     let minute = PickerValue.display(suggestion.date, .time)!
     scene.header.revision += 3
     scene.authority = NSObject()
     update("")
-    tap(cancelled)
     precondition(host.events.isEmpty)
-    tap(done)
-    tap(done)
+    host.holdActions = true
+    turn(suggestion)
+    turn(suggestion)
+    host.holdActions = false
+    host.finishAction?(false)
     precondition(host.events == ["controlinput " + minute, "controlchange " + minute])
     empty()
     host.events.removeAll()
+    host.acceptedEvents = 0
+    turn(suggestion)
+    precondition(host.events == ["controlinput " + minute, "controlchange " + minute])
+    host.acceptedEvents = 2
+    host.events.removeAll()
+    scene.header.revision += 1
+    update("")
+    if owner.presentedViewController == nil || suggestion.window == nil {
+      report("An unrelated redraw dismissed the time wheel")
+    }
+    turn(suggestion)
+    if host.events != ["controlinput " + minute, "controlchange " + minute] {
+      report("A rejected minute could not be chosen again")
+    }
+    host.events.removeAll()
     update(minute)
+    precondition(suggestion.window != nil)
+    done()
+    precondition(host.events.isEmpty)
+    await wait { self.owner.presentedViewController == nil }
     precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
     precondition(time.titleLabel?.text == time.configuration?.title)
     precondition(time.accessibilityValue == time.titleLabel?.text)
+    update("08:00")
+    let retry = await openTime()
+    for (minutes, text) in [(45, "08:45"), (0, "08:00"), (45, "08:45")] {
+      retry.setDate(Date(timeIntervalSince1970: Double((480 + minutes) * 60)), animated: false)
+      turn(retry)
+      precondition(host.events == ["controlinput " + text, "controlchange " + text])
+      host.events.removeAll()
+    }
+    await cancel()
     scene.language = "ar"
     scene.flags = SceneFlag.layoutRtl
     update("13:30")
     precondition(time.titleLabel?.text != nil && time.accessibilityValue == time.titleLabel?.text)
-    let (arabic, _, saved) = await openTime()
+    let arabic = await openTime()
     checkArabic(arabic, arabic.locale)
     scene.language = nil
     scene.flags = 0
     update("")
     await wait { self.owner.presentedViewController == nil }
     empty()
-    let (_, _, stale) = await openTime()
+    let stale = await openTime()
     scene.generation += 1
     update("")
-    let (_, _, reused) = await openTime()
+    let reused = await openTime()
     host.views[9] = nil
     host.views[10] = time
     time.tag = 10
     update("")
-    let (_, _, unbounded) = await openTime()
+    let unbounded = await openTime()
     scene.limits = .init(flags: 24, min: 60, max: 90)
     update("")
-    let (limited, cancelLimit, _) = await openTime()
+    let limited = await openTime()
     precondition((3600...5400).contains(limited.date.timeIntervalSince1970))
-    tap(cancelLimit)
+    await cancel()
     update("09:30")
-    let (wheel, _, accept) = await openTime()
+    let wheel = await openTime()
     precondition(wheel.minimumDate?.timeIntervalSince1970 == 3600)
     precondition(wheel.maximumDate?.timeIntervalSince1970 == 5400)
     precondition(
       wheel.date.timeIntervalSince1970 == 5400 && time.accessibilityValue == time.titleLabel?.text)
-    for old in [saved, stale, reused, unbounded] { tap(old) }
+    for old in [arabic, stale, reused, unbounded] { turn(old) }
     wheel.setDate(Date(timeIntervalSince1970: 3660), animated: false)
-    wheel.sendActions(for: .valueChanged)
     precondition(host.events.isEmpty)
-    tap(accept)
+    turn(wheel)
     precondition(host.events == ["controlinput 01:01", "controlchange 01:01"])
     host.events.removeAll()
-    let (_, _, disabled) = await openTime()
+    await cancel()
+    let disabled = await openTime()
     time.isEnabled = false
-    tap(disabled)
+    turn(disabled)
     time.isEnabled = true
-    let (_, _, blocked) = await openTime()
+    let blocked = await openTime()
     scene.blocked = true
-    tap(blocked)
+    turn(blocked)
     scene.blocked = false
-    let (_, _, detached) = await openTime()
+    let detached = await openTime()
     time.removeFromSuperview()
-    tap(detached)
+    turn(detached)
     precondition(host.events.isEmpty)
   }
   func checkDateTime() async {
@@ -701,6 +744,18 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       return selection.selectedDates.compactMap(limits.selectedDay).sorted()
     }
     zone("America/Los_Angeles")
+    // These minima are both shown as October 15. Only the second is nine days before it.
+    func allowsFifteenth() -> Bool {
+      days.apply(host, 7)
+      let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+      let date = DateComponents(year: 1582, month: 10, day: 15)
+      return selection.delegate?.multiDateSelection?(selection, canSelectDate: date) ?? true
+    }
+    scene.limits = .init(flags: 64 | 8, min: -141437, max: 0, step: 3)
+    if allowsFifteenth() { report("Multiple selection ignored the step") }
+    scene.limits?.min = -141436
+    if !allowsFifteenth() { report("Multiple selection kept the old step base") }
+    scene.limits = nil
     scene.day = "1582-10-15"
     days.apply(host, 7)
     precondition(selected() == [scene.day] && host.events.isEmpty)
@@ -810,8 +865,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     precondition(next.selectedDate?.day == 8 && host.events.isEmpty)
     await cancel()
 
+    scene.limits = .init(flags: 8, min: 20520, max: 0, step: 3)
+    update("2026-03-08")
+    let suggested = await open()
+    guard accepts(suggested, 8), !accepts(suggested, 15), accepts(suggested, 11)
+    else { report("Suggestions ignored the step") }
+    await cancel()
     scene.history = []
     scene.limits = .init(flags: 32, min: 0, max: 0)
+    update("2026-03-08")
     let empty = await open()
     precondition(!accepts(empty, 8) && host.events.isEmpty)
     await cancel()
@@ -939,6 +1001,24 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     let exact = await open()
     picker.dateSelection(exact, didSelectDate: DateComponents(year: 2024, month: 1, day: 1))
     precondition(host.events == ["controlinput 2024-01-01", "controlchange 2024-01-01"])
+    host.events.removeAll()
+    await wait { self.owner.presentedViewController == nil }
+    scene.limits = .init(flags: 24, min: 19753, max: 19756, step: 3)
+    update("2024-02-01")
+    let offStep = await open()
+    precondition(offStep.selectedDate == nil && host.events.isEmpty)
+    await cancel()
+    update("2024-01-31")
+    let stepped = await open()
+    for day in [1, 2, 4, 3] {
+      let date = DateComponents(year: 2024, month: 2, day: day)
+      let enabled = stepped.delegate?.dateSelection?(stepped, canSelectDate: date) ?? true
+      if enabled != (day == 3) { report("Wrong step on February \(day)") }
+      if enabled {
+        stepped.delegate?.dateSelection(stepped, didSelectDate: date)
+      }
+    }
+    precondition(host.events == ["controlinput 2024-02-03", "controlchange 2024-02-03"])
     host.events.removeAll()
     await wait { self.owner.presentedViewController == nil }
     scene.limits = .init(flags: 24, min: -141437, max: -141428)

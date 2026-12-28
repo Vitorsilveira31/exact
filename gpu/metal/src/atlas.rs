@@ -10,20 +10,40 @@ impl MetalDevice {
         size: Size,
         budget: usize,
     ) -> Result<Option<Size>, String> {
-        self.create_atlas_texture(handle, atlas_texture(size), budget)
+        self.create_texture_atlas(handle, AtlasDesc::color(size), budget)
+            .map(|b| b.tile_size())
     }
 
     /// Sparse Depth32Float tile dimensions in texels, without allocating an atlas.
     /// Allocation can still fall back to dense storage for a particular size or budget.
     pub fn depth_atlas_tile_size(&self) -> Option<Size> {
+        let desc = depth_atlas_texture(Size {
+            width: 1,
+            height: 1,
+        });
+        self.atlas_tile_size(desc.format, desc.usage).ok()
+    }
+
+    /// Sparse geometry for this format and usage. Allocation can still select
+    /// dense backing for a particular image size, heap budget or mip tail.
+    /// Automatic sparse heaps cannot back storage writes on Metal.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> Result<Size, AtlasFallback> {
         if self.lost {
-            return None;
+            return Err(AtlasFallback::UnsupportedDevice);
         }
-        ffi::native("query depth atlas tile size", || {
-            ffi::atlas_tile_size(&self.raw, Format::Depth32Float, self.zeros.length())
+        // Automatic Metal sparse heaps reject ShaderWrite. Without API
+        // validation a texture can still be created but stores can be lost.
+        if usage.contains(TextureUsage::STORAGE_BINDING) || !AtlasDesc::supports(format, usage) {
+            return Err(AtlasFallback::UnsupportedFormat);
+        }
+        ffi::native("query atlas tile size", || {
+            ffi::atlas_tile_size(&self.raw, format, self.zeros.length())
         })
-        .ok()
-        .flatten()
+        .map_err(|_| AtlasFallback::UnsupportedFormat)?
     }
 
     /// Like create_atlas, for a sampled Depth32Float render attachment.
@@ -33,15 +53,27 @@ impl MetalDevice {
         size: Size,
         budget: usize,
     ) -> Result<Option<Size>, String> {
-        self.create_atlas_texture(handle, depth_atlas_texture(size), budget)
+        self.create_texture_atlas(handle, AtlasDesc::depth(size), budget)
+            .map(|b| b.tile_size())
     }
 
-    fn create_atlas_texture(
+    /// Create an initially unmapped atlas, or initialize the entire image
+    /// when dense. Newly mapped tiles receive the requested word. Unmapped
+    /// tiles read as zero and discard shader writes. Uploads and copies into
+    /// the atlas require full residency of the destination region.
+    /// The budget counts resident tiles. Metal reserves one extra heap page
+    /// for mapping headroom and one tile of staging for a nonzero initial word.
+    pub fn create_texture_atlas(
         &mut self,
         handle: Handle<Texture>,
-        desc: TextureDesc,
+        atlas: AtlasDesc,
         budget: usize,
-    ) -> Result<Option<Size>, String> {
+    ) -> Result<AtlasBacking, String> {
+        atlas.validate()?;
+        let AtlasDesc {
+            texture: desc,
+            init,
+        } = atlas;
         if self.layer_memory.contains_key(&handle.index) {
             return Err("layer memory cannot back an atlas".into());
         }
@@ -50,20 +82,16 @@ impl MetalDevice {
             bytes: vec![],
         };
         let (changes, ..) = self.check(&frame).map_err(|r| r.reason)?;
-        let sparse = if budget == 0 {
-            None
-        } else {
-            ffi::native("create sparse atlas", || {
-                ffi::sparse_atlas(&self.raw, &desc, budget, self.zeros.length())
-            })
-            .ok()
-            .flatten()
+        let sparse = self.allocate_sparse_atlas(&desc, init, budget);
+        let backing = match &sparse {
+            Ok((_, state)) => AtlasBacking::Sparse(state.residency.tile_size()),
+            Err(reason) => AtlasBacking::Dense(*reason),
         };
-        if sparse.is_none() && self.flight.len() >= IN_FLIGHT_LIMIT {
+        if sparse.is_err() && self.flight.len() >= IN_FLIGHT_LIMIT {
             self.wait_atlas(self.flight[0].serial)?;
         }
         let (texture, clear) = ffi::native("create atlas", || -> Result<_, String> {
-            if let Some((raw, state)) = sparse {
+            if let Ok((raw, state)) = sparse {
                 return Ok((
                     TextureData {
                         layer_backed: false,
@@ -76,6 +104,7 @@ impl MetalDevice {
                 ));
             }
             let raw = ffi::texture(&self.raw, &desc, 1).ok_or("dense atlas allocation failed")?;
+            let clear = ffi::atlas_clear(&self.raw, &self.zeros, desc.size, desc.format, init)?;
             let t = TextureData {
                 layer_backed: false,
                 raw,
@@ -88,7 +117,7 @@ impl MetalDevice {
                 .commandBuffer()
                 .ok_or("atlas command buffer unavailable")?;
             let blit = cmd.blitCommandEncoder().ok_or("atlas clear unavailable")?;
-            transfer::clear_texture_mip(&blit, &self.zeros, &t, 0);
+            transfer::clear_texture_mip(&blit, &clear, &t, 0);
             blit.endEncoding();
             Ok((t, Some(cmd)))
         })??;
@@ -96,18 +125,40 @@ impl MetalDevice {
             self.submit_atlas(cmd)?;
             self.wait_atlas(self.serial)?;
         }
-        let tile = texture.sparse.as_ref().map(|r| r.residency.tile_size());
         self.resources.insert(
             (Kind::Texture as u32, handle.index),
             Object::Texture(texture),
         );
         self.table.commit(changes);
-        self.count.allocations(1);
-        Ok(tile)
+        self.count.allocations(1 + u64::from(init.word() != 0));
+        Ok(backing)
+    }
+
+    fn allocate_sparse_atlas(
+        &self,
+        desc: &TextureDesc,
+        init: AtlasInit,
+        budget: usize,
+    ) -> Result<(Obj<dyn MTLTexture>, ffi::SparseAtlas), AtlasFallback> {
+        if budget == 0 {
+            return Err(AtlasFallback::Disabled);
+        }
+        let tile = self.atlas_tile_size(desc.format, desc.usage)?;
+        let count = u64::from(desc.size.width.div_ceil(tile.width))
+            * u64::from(desc.size.height.div_ceil(tile.height));
+        if count <= budget as u64 {
+            return Err(AtlasFallback::BudgetCoversImage);
+        }
+        ffi::native("create sparse atlas", || {
+            let clear = ffi::atlas_clear(&self.raw, &self.zeros, tile, desc.format, init)
+                .map_err(|_| AtlasFallback::Allocation)?;
+            ffi::sparse_atlas(&self.raw, desc, budget, tile, clear)
+        })
+        .map_err(|_| AtlasFallback::Allocation)?
     }
 
     /// Replace the entire sparse working set. This maintenance operation waits
-    /// for the queue. A successful return makes newly mapped tiles zero-filled.
+    /// for the queue. New tiles receive the initial value chosen at creation.
     pub fn set_atlas_tiles(
         &mut self,
         handle: Handle<Texture>,
@@ -116,7 +167,7 @@ impl MetalDevice {
         self.update_atlas_tiles(handle, AtlasUpdate::Replace(tiles))
     }
 
-    /// Update residency synchronously. New tiles start at zero.
+    /// Update residency synchronously. Retained tiles keep their contents.
     pub fn update_atlas_tiles(
         &mut self,
         handle: Handle<Texture>,
@@ -183,7 +234,7 @@ impl MetalDevice {
         Ok(())
     }
 
-    /// Schedule mapping and zeroing before subsequent work on this device.
+    /// Schedule mapping and initialization before subsequent work on this device.
     /// Poll as for normal submissions. On AtlasEnqueue::Busy, retry after
     /// progress. A failed command buffer invalidates the device generation.
     pub fn enqueue_atlas_tiles(
@@ -212,6 +263,10 @@ impl MetalDevice {
         if self.serial == u64::MAX {
             return Err("completion serial exhausted".into());
         }
+        let discarded = self
+            .discarded
+            .iter()
+            .position(|&key| key == (handle.index, 0));
         let cmd = ffi::native("update atlas", || -> Result<_, String> {
             let cmd = self
                 .queue
@@ -243,14 +298,24 @@ impl MetalDevice {
                 encoder.endEncoding();
                 has_mapping_change = true;
             }
-            if add.clone().next().is_some() {
+            // Resolve a lazy discard on the retained intersection. A later
+            // full-image zero would erase the initial word of the new tiles.
+            let retained = discarded
+                .into_iter()
+                .flat_map(|_| current.resident().intersection(next.resident()))
+                .map(|&tile| (tile, &self.zeros));
+            let mut clear = retained
+                .chain(add.map(|tile| (tile, &atlas.clear)))
+                .peekable();
+            if clear.peek().is_some() {
                 let blit = cmd.blitCommandEncoder().ok_or("atlas clear unavailable")?;
                 blit.waitForFence(&atlas.fence);
-                for tile in add {
+                for (tile, buffer) in clear {
                     let rect = next.region(tile).unwrap();
-                    let pitch = (rect.width as usize * 4).next_multiple_of(256);
+                    let pitch =
+                        (t.desc.format.row_bytes(rect.width) as usize).next_multiple_of(256);
                     ffi::TextureCopy {
-                        buffer: &self.zeros,
+                        buffer,
                         offset: 0,
                         pitch,
                         texture: &t.raw,
@@ -267,6 +332,9 @@ impl MetalDevice {
         // A failed submit invalidates the whole generation, including this snapshot.
         *current = next;
         self.submit_atlas(cmd)?;
+        if let Some(i) = discarded {
+            self.discarded.swap_remove(i);
+        }
         Ok(AtlasEnqueue::Queued)
     }
 

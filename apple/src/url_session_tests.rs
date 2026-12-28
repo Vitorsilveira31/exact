@@ -415,6 +415,35 @@ fn only_a_streaming_reply_without_a_download_gets_the_stream_marker() {
     assert!(captured_head(&hop).starts_with("stream\nhttp://"));
 }
 
+/// The sender of a background wake has no callbacks for app files.
+#[test]
+fn a_wake_refuses_app_files_and_names_the_foreground() {
+    unsafe extern "C" fn start(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: *const c_void,
+        _: Event,
+    ) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    let sender = Sender::<()> {
+        owner: Default::default(),
+        start,
+        control,
+        upload: None,
+        download: None,
+    };
+    for refusal in [
+        sender.open_file("app:/data/clip").err().unwrap(),
+        sender.stage_file("app:/data/clip").err().unwrap(),
+    ] {
+        assert!(refusal.contains("in the foreground"), "{refusal}");
+    }
+}
+
 #[test]
 fn https_names_use_the_relay_unless_the_system_bypasses_it() {
     let mut hop = request("https://localhost/", "localhost", 443);
@@ -531,7 +560,7 @@ fn cancellation_stops_a_hop_before_the_reply(sender: &Sender<()>) {
     .encode();
     let module = format!(
         r#"import {{ fetch }} from "exact:http";
-function save() {{ return fetch("{origin}/save", "POST", ""); }}
+function save() {{ return "" + fetch("{origin}/save", {{method: "POST"}}).status; }}
 export {{ save }};"#
     );
     let range = module.rfind("export").unwrap()..module.len();
@@ -543,6 +572,60 @@ export {{ save }};"#
         .unwrap()
         .with_fetch_grants(&[format!("net.fetch {origin}")])
         .bytes;
+
+    // A fresh wake may use the same grant. Expiry must close its pending hop.
+    for expire in [false, true] {
+        use crate::ibex_carrier::{wake_http::*, AppleIbexCarrier};
+        use exact_engine_api::Reply;
+        let mut wake = AppleIbexCarrier::open(&plan, ibc.clone(), Default::default()).unwrap();
+        let ticket = unsafe {
+            exact_wake_http_install(
+                std::ptr::from_mut(&mut wake).cast(),
+                b"save".as_ptr(),
+                4,
+                sender.start,
+                sender.control,
+            )
+        };
+        assert!(!ticket.is_null());
+        let none = std::ptr::null_mut();
+        let absent = unsafe {
+            exact_wake_http_install(none, b"save".as_ptr(), 4, sender.start, sender.control)
+        };
+        assert!(absent.is_null());
+        let raw = std::ptr::from_mut(&mut wake).cast();
+        let absent = unsafe {
+            exact_wake_http_install(raw, std::ptr::null(), 4, sender.start, sender.control)
+        };
+        assert!(absent.is_null());
+        let reply = std::thread::scope(|scope| {
+            let calls = unsafe { &*ticket };
+            let server = scope.spawn(|| {
+                let mut socket = accept(&listener);
+                assert!(read_head(&mut socket).starts_with("POST /save "));
+                if expire {
+                    unsafe { exact_wake_http_cancel(calls) };
+                    assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+                } else {
+                    socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        .unwrap();
+                }
+            });
+            let reply = wake.call("save", &[6, 0, 0, 0, 0]);
+            server.join().unwrap();
+            reply
+        });
+        unsafe { exact_wake_http_free(ticket) };
+        if expire {
+            assert!(matches!(reply, Reply::Called(Err(_))));
+        } else {
+            assert_eq!(
+                reply,
+                Reply::Called(Ok(exact_plan::Value::str("200").to_bytes()))
+            );
+        }
+    }
 
     for replace in [false, true] {
         let mut session = crate::Session::boot::<true>(

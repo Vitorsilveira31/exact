@@ -4,7 +4,7 @@ mod limits;
 mod pipelines;
 
 pub(super) use limits::{
-    Formats, Minimums, check_shader_capabilities, check_shader_features, formats, minimums,
+    Formats, Minimums, check_shader_capabilities, check_shader_images, formats, minimums,
 };
 pub(in crate::preflight) use limits::{
     binding, footprint, layout_totals, vertex_alignment, vertex_width,
@@ -63,6 +63,7 @@ pub(super) struct Preflight<'a> {
     caps: Capabilities,
     modules: BTreeMap<u32, ShaderKey>,
     buffer_sizes: BTreeMap<u32, u64>,
+    dynamic_layouts: BTreeMap<u32, limits::DynamicBuffers>,
     /// This frame's samplers: comparison, and linear filtering at any level.
     samplers: BTreeMap<u32, (bool, bool)>,
     mesh_pipelines: std::collections::BTreeSet<u32>,
@@ -98,6 +99,7 @@ impl<'a> Preflight<'a> {
             compute_groups: Slots::default(),
             compute_checked: false,
             buffer_sizes: BTreeMap::new(),
+            dynamic_layouts: BTreeMap::new(),
             presented_surfaces: std::collections::BTreeSet::new(),
             pass: Pass::default(),
         }
@@ -159,6 +161,17 @@ impl<'a> Preflight<'a> {
         }
     }
 
+    fn atlas_write(&self, handle: &Handle<Texture>, region: &Rect) -> Result<(), String> {
+        if let Some(Object::Texture(t)) = self.live.get(&(Kind::Texture as u32, handle.index))
+            && let resources::TextureImage::Allocated(image) = &t.raw
+            && let Some(pages) = &image.pages
+            && !pages.pages.borrow().state.covers(region)
+        {
+            return Err("map all atlas tiles before writing".into());
+        }
+        Ok(())
+    }
+
     /// The native check of one command. A bind group and a draw, which a run of draws
     /// repeats, are answered here, where the caller's loop takes them in; `other` answers
     /// the rest.
@@ -166,7 +179,7 @@ impl<'a> Preflight<'a> {
     pub fn command(&mut self, c: &Command, view: ValidationView<'_, '_>) -> Result<(), String> {
         use Command::*;
         match c {
-            SetBindGroup(slot, h) => {
+            SetBindGroup(slot, h) | SetBindGroupOffsets(slot, h, _) => {
                 if *slot >= self.cx.properties.limits.max_bound_descriptor_sets {
                     return Err(
                         "Vulkan bind group slot limit; fix: use a slot inside the device limit"
@@ -211,7 +224,7 @@ impl<'a> Preflight<'a> {
                     self.compute_checked = false;
                 }
             }
-            SetComputeBindGroup(slot, h) => {
+            SetComputeBindGroup(slot, h) | SetComputeBindGroupOffsets(slot, h, _) => {
                 if *slot >= limits.max_bound_descriptor_sets {
                     return Err(
                         "Vulkan compute bind group slot limit; fix: use a slot inside the device limit"
@@ -295,15 +308,6 @@ impl<'a> Preflight<'a> {
                     "unknown Vulkan shader key; fix: register the baked shader before creating its module",
                 )?;
                 check_shader_capabilities(&shader.artifact, self.caps)?;
-                for binding in shader
-                    .artifact
-                    .reflection
-                    .entries
-                    .iter()
-                    .flat_map(|e| &e.bindings)
-                {
-                    self.writable(binding.kind.storage_format())?;
-                }
                 self.modules.insert(h.index, *key);
             }
             CreateBuffer(h, d) => {
@@ -329,6 +333,22 @@ impl<'a> Preflight<'a> {
                     self.writable(entry.kind.storage_format())?;
                 }
             }
+            CreateDynamicBindGroupLayout(h, entries, dynamic) => {
+                for entry in entries {
+                    self.writable(entry.kind.storage_format())?;
+                }
+                if self
+                    .cx
+                    .mesh_program()
+                    .and_then(|p| p.storage)
+                    .is_some_and(|s| s.matches(entries))
+                {
+                    return Err("Vulkan mesh storage requires fixed bindings; fix: use a static mesh group layout".into());
+                }
+                let counts = limits::DynamicBuffers::count(entries, dynamic);
+                counts.check(limits)?;
+                self.dynamic_layouts.insert(h.index, counts);
+            }
             CreateBindGroup(_, layout, entries) => {
                 let layout = view.bindings(layout)?;
                 for entry in entries {
@@ -341,16 +361,25 @@ impl<'a> Preflight<'a> {
                         BindingResource::Buffer(_, offset, size) => {
                             binding(kind, offset, size, limits)?
                         }
-                        BindingResource::TextureHeap(_) => {
+                        BindingResource::TextureHeap(_) | BindingResource::TextureHeap8(_) => {
                             if !self.cx.sampled_indexing {
                                 return Err("sampled image non-uniform indexing unavailable".into());
                             }
                         }
                         BindingResource::Texture(v) => {
                             let desc = view.attachment(&v)?;
+                            if kind == BindingKind::StorageTextureAtomicR32Uint
+                                && !self
+                                    .formats
+                                    .optimal(vk::Format::R32_UINT)
+                                    .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+                            {
+                                return Err(
+                                    "Vulkan R32Uint storage image atomics unavailable".into()
+                                );
+                            }
                             if desc.samples != SampleCount::One
-                                || (desc.format == Format::Depth32Float)
-                                    != (kind == BindingKind::DepthTexture)
+                                || desc.format.is_depth() != (kind == BindingKind::DepthTexture)
                             {
                                 return Err("Vulkan sampled image kind mismatch; fix: use a single-sample view of the declared kind".into());
                             }
@@ -380,6 +409,22 @@ impl<'a> Preflight<'a> {
                     .map(|g| view.bindings(g))
                     .collect::<Result<Vec<_>, _>>()?;
                 layout_totals(&sets, limits)?;
+                let mut total = limits::DynamicBuffers::default();
+                for (group, entries) in groups.iter().zip(&sets) {
+                    let counts = if let Some(&counts) = self.dynamic_layouts.get(&group.index) {
+                        counts
+                    } else if let Some(Object::BindGroupLayout(layout)) =
+                        self.live(Kind::BindGroupLayout, group.index)
+                    {
+                        limits::DynamicBuffers::count(entries, &layout.dynamic)
+                    } else {
+                        // A new static layout needs no entry in dynamic_layouts.
+                        continue;
+                    };
+                    total.uniform += counts.uniform;
+                    total.storage += counts.storage;
+                }
+                total.check(limits)?;
                 if let Some(storage) = self.cx.mesh_program().and_then(|p| p.storage) {
                     let matches = sets.iter().filter(|s| storage.matches(s)).count();
                     if matches > 1 {
@@ -498,17 +543,24 @@ impl<'a> Preflight<'a> {
                     return Err("Vulkan viewport limit; fix: reduce viewport bounds".into());
                 }
             }
-            CopyTexture { target, .. } => {
-                if let Some(Object::Texture(t)) =
-                    self.live.get(&(Kind::Texture as u32, target.index))
-                    && let resources::TextureImage::Allocated(image) = &t.raw
-                    && image.pages.is_some()
-                {
-                    // Depth copies cover the whole image, which exceeds the sparse budget.
-                    return Err("map all atlas tiles before writing".into());
-                }
+            CopyTexture {
+                target,
+                x,
+                y,
+                region,
+                ..
+            } => {
+                self.atlas_write(
+                    target,
+                    &Rect {
+                        x: *x,
+                        y: *y,
+                        ..*region
+                    },
+                )?;
             }
             WriteTexture(h, area, ..) | WriteTextureMip(h, area, ..) => {
+                self.atlas_write(h, area)?;
                 let format = view.texture(h)?.format;
                 let size = Size {
                     width: area.width,
@@ -744,7 +796,9 @@ impl Preflight<'_> {
                         let (compare, filtered) = self.sampler(s.index);
                         linear |= filtered && !compare;
                     }
-                    BindingResource::Texture(_) | BindingResource::TextureHeap(_) => {
+                    BindingResource::Texture(_)
+                    | BindingResource::TextureHeap(_)
+                    | BindingResource::TextureHeap8(_) => {
                         for v in b.resource.sampled_views() {
                             let format = view.attachment(v)?.format;
                             if !self

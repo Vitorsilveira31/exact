@@ -46,9 +46,21 @@ extension SessionView {
         return true
       }
       // UIKit can end a composition in an editor of its own without a report.
-      if case .inserting(_, _, nil) = edit, length > limit.units {
-        settleFieldLength(input)
-        if input.textInputText != whole { return false }
+      let backspace = text.isEmpty && range.length > 0 && input.selectedTextRange?.isEmpty == true
+      if let corrected = settleFieldRange(input, range) {
+        // The proposed deletion can fall entirely in the cut. Let UIKit find the character
+        // before the corrected caret, including any combining marks.
+        if backspace && corrected.length == 0 {
+          input.selectedTextRange = input.textInputRange(corrected)
+          input.deleteBackward()
+          return false
+        }
+        let room = limit.units - input.textInputText.utf16.count + corrected.length
+        let kept = limit.fitting(text, room)
+        if !kept.isEmpty || corrected.length > 0, let target = input.textInputRange(corrected) {
+          input.replace(target, withText: kept)
+        }
+        return false
       }
       if text.isEmpty || text.utf16.count <= room {
         if edit != nil { forgetFieldLength(input) }
@@ -128,6 +140,26 @@ extension SessionView {
 
   private func remember(_ input: TextInputView, _ edit: FieldEdit?) {
     objc_setAssociatedObject(input, FieldEdit.key, edit, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  // A silent commit can leave UIKit's next edit in the old coordinates. Collapse each
+  // endpoint inside the cut to its start and shift the suffix back by the removed length.
+  func settleFieldRange(_ input: TextInputView, _ range: NSRange) -> NSRange? {
+    guard
+      case .inserting(_, let tail, nil) = objc_getAssociatedObject(input, FieldEdit.key)
+        as? FieldEdit,
+      input.markedTextRange == nil
+    else { return nil }
+    let before = input.textInputText.utf16.count
+    guard let limit = lengthLimit(input), before > limit.units else { return nil }
+    settleFieldLength(input)
+    let after = input.textInputText.utf16.count
+    guard after < before else { return nil }
+    func position(_ offset: Int) -> Int {
+      let shifted = min(offset, max(after - tail, offset - (before - after)))
+      return min(after, max(0, shifted))
+    }
+    return NSRange(position(range.location)..<position(NSMaxRange(range)))
   }
 
   // UIKit makes the editor of a header search and of a prompt, so `limitMark` does not reach

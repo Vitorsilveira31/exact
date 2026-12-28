@@ -336,8 +336,8 @@ fn dynamic_sample_rate_reconfigure_and_pause_interrupt_fade_work_cleanly() {
 
 #[test]
 fn rate_changes_reuse_the_registered_samples() {
-    let clip = Samples::mono(48_000, vec![100; 64]);
-    let samples = clip.data.clone();
+    let samples: Arc<[i16]> = vec![100; 64].into();
+    let clip = Samples::mono(48_000, samples.clone());
     let audio = bank().sound("clip", Source::Samples(clip));
     let sound = Sound::new(&audio, Session::new(0, 0).reader());
     let node = AudioRenderNode::from_bank(sound.bank(), HZ, 0, true).unwrap();

@@ -557,13 +557,13 @@ struct Runner {
     host.textInputDidEnd(own)
     check(own.text == "h" && host.postedTexts.last?.1 == "h",
       "limit a composition in an editor of UIKit when editing ends: \(own.text ?? "")")
-    for (key, range) in [("", NSRange(location: 4, length: 1)), (" ", NSRange(location: 5, length: 0))] {
+    for (key, range, expected) in [("", NSRange(4..<5), ""), (" ", NSRange(5..<5), "h")] {
       own.text = ""
       own.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
       host.edit(own)
       own.unmarkText()
       let accepted = host.textField(own, shouldChangeCharactersIn: range, replacementString: key)
-      check(!accepted && own.text == "h",
+      check(!accepted && own.text == expected,
         "limit a composition in an editor of UIKit before the next edit: \(own.text ?? "")")
     }
     own.text = ""
@@ -576,6 +576,18 @@ struct Runner {
     check(own.text == "h",
       "limit a composition in an editor of UIKit before a paste: \(own.text ?? "")")
     check(own.tokens.count == 2, "maxlength removed a search token")
+
+    // The limit can fall below the length of the text after the mark.
+    snap.hints[1]!.max_length_plus_one = 10
+    own.text = "end"
+    own.selectedTextRange = own.textInputRange(NSRange(0..<0))
+    own.setMarkedText("hello", selectedRange: NSRange(5..<5))
+    host.edit(own)
+    snap.hints[1]!.max_length_plus_one = 2
+    own.unmarkText()
+    let corrected = host.settleFieldRange(own, NSRange(0..<9))
+    check(own.text == "end" && corrected == NSRange(0..<3),
+      "limit a stale range to the remaining text: \(own.text ?? "") \(String(describing: corrected))")
 
     if let search = field as? UISearchTextField {
       host.views[1] = search
@@ -962,7 +974,10 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
             compile(
                 "next",
                 false,
-                Some(("        settleFieldLength(input)\n", "")),
+                Some((
+                    "if let corrected = settleFieldRange(input, range)",
+                    "if false, let corrected = settleFieldRange(input, range)",
+                )),
             ),
             "limit a composition in an editor of UIKit before the next edit",
         ),
@@ -970,7 +985,10 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
             compile(
                 "pasted",
                 false,
-                Some(("    settleFieldLength(input)\n    guard", "    guard")),
+                Some((
+                    "let corrected = settleFieldRange(input, proposed)",
+                    "let corrected: NSRange? = nil",
+                )),
             ),
             "limit a composition in an editor of UIKit before a paste",
         ),

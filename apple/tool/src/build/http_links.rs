@@ -3,6 +3,10 @@
 pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n";
 pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
 
+pub(super) const WAKE_HTTP_HEADER: &str = "void *exact_wake_http_install(void *, const uint8_t *, size_t, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n\
+void exact_wake_http_cancel(void *);\n\
+void exact_wake_http_free(void *);\n";
+
 /// Only data actors can read a response without a file destination.
 pub fn http_reader_link(actor: bool) -> &'static str {
     if actor {

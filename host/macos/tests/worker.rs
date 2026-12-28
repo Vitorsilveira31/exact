@@ -1100,6 +1100,47 @@ fn video_list_keeps_the_selected_owner_and_uses_snapshot_media() {
 }
 
 #[test]
+fn only_view_commands_need_a_second_module_drain_and_a_frame_ticket() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    let source = r#"component App:
+  state rows = range(80)
+  mutation answer as shape number
+  action tap:
+    send answer = invoke()
+  view:
+    list virtualized=true height=200:
+      for i in rows key=`r${i}`:
+        row height=40:
+          button "Tap" press=tap
+"#;
+    let config = MacosAppConfig::defaults_for("Calls");
+    for (name, commands) in [("read", false), ("ink-view.undo", true)] {
+        let mut builder = PlanBuilder::from_plan(contract::compile(source).unwrap());
+        let package = ("ink", "local/ink");
+        builder.module(SourcesId(0), package, name, true, false, "", "", "");
+        let plan = builder.finish().unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.worker_engine && selected.archive_plan.app_modules);
+        let (header, swift) = emit_links(&selected);
+        let flags = selected.archive_plan.product_rustflags();
+        let capture = "func captureMacViewCommands(_ view: SessionView) {\n  view.pumpAppModules()";
+        assert_eq!(swift.contains(capture), commands, "{name}");
+        for source in [header, swift] {
+            assert_eq!(
+                source.contains("exact_worker_app_modules_through"),
+                commands,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            flags.contains(&"exact_mac_view_commands"),
+            commands,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn shop_shapes_balanced_titles_on_the_list_worker_in_release() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/shop");
     let (plan, _) = compile_app_plan(&app).unwrap();
@@ -1440,3 +1481,23 @@ mod pickers;
 mod presses;
 #[path = "worker/viewport.rs"]
 mod viewport;
+
+#[test]
+fn only_a_possible_meter_links_the_numeric_range_reader() {
+    let config = MacosAppConfig::defaults_for("Goal");
+    for (element, meter) in [
+        (r#"box role="group""#, false),
+        (r#"box role="meter""#, true),
+        (r#"box role=(show ? "meter" : "group")"#, true),
+        (r#"box role=(show ? "group" : "note")"#, false),
+        (r#"progress role="meter" value="0.4""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state show = true\n  view:\n    {element} aria-label=\"Goal\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, _) = emit_links(&selected);
+        assert_eq!(header.contains("exact_snapshot_meter("), meter, "{element}");
+    }
+}

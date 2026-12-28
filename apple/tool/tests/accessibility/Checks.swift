@@ -77,6 +77,8 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
+    if CommandLine.arguments.contains("--a-rotor-pages") { return checkRotorPages(host) }
+    if CommandLine.arguments.contains("--a-rotor") { return checkRotor(host, snapshot) }
     if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
     if CommandLine.arguments.contains("--access-focus") { return checkFocus(host, snapshot) }
     if CommandLine.arguments.contains("--button-value") { return checkValues(host, snapshot) }
@@ -300,6 +302,143 @@ final class AccessibilityChecks {
       return finish()
     }
     step += 1
+    poll()
+  }
+  private var retainedRotor: UIAccessibilityCustomRotor?
+  private var rotorPage: UIView?
+  private var rotorSheet: UIView?
+
+  private func search(
+    _ rotor: UIAccessibilityCustomRotor?, from start: NSObject? = nil, backwards: Bool = false
+  ) -> NSObject? {
+    let query = UIAccessibilityCustomRotorSearchPredicate()
+    if let start {
+      query.currentItem = UIAccessibilityCustomRotorItemResult(
+        targetElement: start, targetRange: nil)
+    }
+    query.searchDirection = backwards ? .previous : .next
+    return rotor?.itemSearchBlock(query)?.targetElement as? NSObject
+  }
+
+  private func checkRotor(_ host: SessionView, _ snapshot: Snapshot) {
+    func button(_ id: String) -> UIControl? {
+      host.views.values.first { $0.accessibilityIdentifier == id } as? UIControl
+    }
+    let offered = host.accessibilityCustomRotors?.first
+    let actions = ["mark", "update", "hold", "hold", "toggle", "toggle"]
+    switch step {
+    case 0, 3, 5:
+      if offered != nil || search(retainedRotor) != nil {
+        failures.append("Rotor on an empty, inert or missing list at step \(step)")
+      }
+    default:
+      guard let a = button("A"), let update = button("update"),
+        let rotor = offered, rotor.name == "Missed answers",
+        let list = UInt32(exactly: snapshot.parent(a.tag)), let node = snapshot.node(list),
+        let presses = snapshot.order.first(where: { snapshot.text($0).hasPrefix("Presses ") })
+      else {
+        failures.append("Missing rotor or controls at step \(step)")
+        return finish()
+      }
+      if step == 1 {
+        retainedRotor = rotor
+        let stale = MainActor.assumeIsolated {
+          listRotor(host, host, list, node.generation &+ 1, "Missed answers")
+        }
+        if search(stale) != nil { failures.append("Wrong list generation answered") }
+      }
+      if step == 6 {
+        if search(retainedRotor) != nil { failures.append("Retired rotor reached the new list") }
+        host.dispose()
+        if host.accessibilityCustomRotors != nil || search(rotor) != nil {
+          failures.append("Rotor survived disposal")
+        }
+        return finish()
+      }
+      let expected = step == 1 ? ["A", "B", "C", "D"] : ["A", "C", "B", "D"]
+      let rows = snapshot.order.compactMap { id -> String? in
+        guard let view = host.views[id], let key = view.accessibilityIdentifier,
+          expected.contains(key), view.isAccessibilityElement,
+          view.accessibilityTraits.contains(.button)
+        else { return nil }
+        return key
+      }
+      if rows != expected {
+        failures.append("Expected accessible buttons \(expected), got \(rows)")
+      }
+      for start in [nil, update] {
+        if search(rotor, from: start) !== a
+          || search(rotor, from: start, backwards: true) !== button("C")
+        {
+          failures.append(
+            "Wrong endpoints from \(start == nil ? "no item" : "outside") at step \(step)")
+        }
+      }
+      let next = search(retainedRotor, from: a)
+      if step != 1 && search(rotor, from: next) != nil {
+        failures.append("A corrected answer stayed in the rotor")
+      }
+      let prior = search(retainedRotor, from: next, backwards: true)
+      records.append([
+        "next": (next as? UIControl)?.accessibilityIdentifier ?? "",
+        "previous": prior === a ? "A" : "",
+        "presses": snapshot.text(presses),
+      ])
+    }
+    waitingFor = snapshot.header.revision
+    button(actions[step])?.sendActions(for: .touchUpInside)
+    step += 1
+    poll()
+  }
+
+  private func checkRotorPages(_ host: SessionView) {
+    func button(_ id: String) -> UIControl? {
+      host.views.values.first { $0.accessibilityIdentifier == id } as? UIControl
+    }
+    guard let window = host.window, let root = window.rootViewController,
+      let control = button(["open", "show", "done", "leave", "open"][step]),
+      control.window === window,
+      let page = sequence(first: control as UIResponder, next: \.next)
+        .compactMap({ $0 as? UIViewController }).first,
+      page.transitionCoordinator == nil, !page.isBeingPresented
+    else { return poll() }
+    if step == 1 || step == 2 {
+      let sheet = step == 2
+      let prefix = sheet ? "sheet" : ""
+      guard let a = button(prefix + "A"), let b = button(prefix + "B"),
+        a.isDescendant(of: page.view), b.isDescendant(of: page.view)
+      else { return poll() }
+      guard let rotors = page.view.accessibilityCustomRotors, rotors.count == 1,
+        let rotor = rotors.first, let start = sheet ? a : button("moreA")
+      else {
+        failures.append("Missing or duplicate rotor at step \(step)")
+        return finish()
+      }
+      let next = search(rotor, from: start)
+      let prior = search(rotor, from: b, backwards: true)
+      records.append(["name": rotor.name, "next": next === b, "previous": prior === a])
+      if sheet {
+        rotorSheet = page.view
+        if rotorPage?.accessibilityCustomRotors != nil || search(retainedRotor) != nil {
+          failures.append("Covered page answered")
+        }
+      } else {
+        rotorPage = page.view
+        retainedRotor = rotor
+      }
+    } else if step == 3 {
+      guard root.presentedViewController == nil else { return poll() }
+      if rotorSheet?.accessibilityCustomRotors != nil || search(retainedRotor) !== button("A") {
+        failures.append("Dismissal did not restore the page rotor")
+      }
+    } else if step == 4 {
+      if rotorPage?.accessibilityCustomRotors != nil || search(retainedRotor) != nil {
+        failures.append("Popped page answered")
+      }
+      return finish()
+    }
+    step += 1
+    control.sendActions(for: .touchUpInside)
     poll()
   }
   /// The names that Voice Control and VoiceOver get, before and after a press and a removal.
@@ -1044,3 +1183,9 @@ final class AccessibilityChecks {
 }
 
 private func watchAccessFocus(_: some UIView) {}
+
+private func listRotor(_: some UIView, _: UIView, _: UInt32, _: UInt32, _: String)
+  -> UIAccessibilityCustomRotor
+{
+  preconditionFailure("The rotor fixture must link the list reader")
+}

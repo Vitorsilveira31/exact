@@ -772,7 +772,7 @@ fn compute_volume_depth_shrinks_while_array_layers_stay_constant() {
 fn visibility_atomic_image_binding() {
     use Command::*;
     let table = ResourceTable::new(1, Capabilities::default());
-    let check = |format, usage, visibility| {
+    let check = |kind, format, usage, visibility| {
         let frame = Frame {
             bytes: vec![],
             commands: vec![
@@ -795,7 +795,7 @@ fn visibility_atomic_image_binding() {
                     vec![BindingLayout {
                         binding: 0,
                         visibility,
-                        kind: BindingKind::StorageTextureAtomicR64Uint,
+                        kind,
                     }],
                 ),
                 CreateBindGroup(
@@ -812,9 +812,35 @@ fn visibility_atomic_image_binding() {
         validate(&frame, &table).map(|_| ())
     };
     let storage = TextureUsage::STORAGE_BINDING;
-    check(Format::R64Uint, storage, Stages::Compute).unwrap();
+    for (kind, format, wrong) in [
+        (
+            BindingKind::StorageTextureAtomicR32Uint,
+            Format::R32Uint,
+            Format::R64Uint,
+        ),
+        (
+            BindingKind::StorageTextureAtomicR64Uint,
+            Format::R64Uint,
+            Format::R32Uint,
+        ),
+    ] {
+        check(kind, format, storage, Stages::Compute).unwrap();
+        assert_eq!(
+            check(kind, format, storage, Stages::Fragment)
+                .unwrap_err()
+                .command_index,
+            2
+        );
+        assert_eq!(
+            check(kind, wrong, storage, Stages::Compute)
+                .unwrap_err()
+                .command_index,
+            3
+        );
+    }
     assert_eq!(
         check(
+            BindingKind::StorageTextureAtomicR64Uint,
             Format::R64Uint,
             storage | TextureUsage::RENDER_ATTACHMENT,
             Stages::Compute
@@ -822,17 +848,5 @@ fn visibility_atomic_image_binding() {
         .unwrap_err()
         .command_index,
         0
-    );
-    assert_eq!(
-        check(Format::R64Uint, storage, Stages::Fragment)
-            .unwrap_err()
-            .command_index,
-        2
-    );
-    assert_eq!(
-        check(Format::R32Uint, storage, Stages::Compute)
-            .unwrap_err()
-            .command_index,
-        3
     );
 }

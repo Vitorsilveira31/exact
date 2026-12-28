@@ -1,5 +1,11 @@
 component App:
   state selected: string? = some("w-42")
+  state grown = false
+  state shifted = false
+  action grow:
+    grown = true
+  action shift:
+    shifted = true
   state moved = false
   state swapped = false
   state tall = false
@@ -16,6 +22,8 @@ component App:
     tall = !tall
   view:
     column width="100%":
+      button "Grow" height=(grown ? 100 : 40) background-color="#aaccee" transition="height 2000s linear -1000s" press=grow testId="grow"
+      button "Shift" margin-top=(shifted ? 28 : 8) press=shift testId="shift"
       button "Move" press=move testId="move"
       button "Jump" press=jump testId="jump"
       button "Swap" press=swap testId="swap"

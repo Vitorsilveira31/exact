@@ -26,7 +26,9 @@ mod host;
 pub use host::HostLayer;
 mod indirect;
 pub use indirect::CountedDrawPath;
+mod pipeline_cache;
 mod planner;
+mod prepared;
 mod submission;
 pub use submission::MetalSubmission;
 mod mesh;
@@ -195,11 +197,13 @@ pub struct MetalDevice {
     /// What a pipeline without depth sets: compare always, no writes. An
     /// encoder takes no nil state (Metal's API validation refuses it).
     no_depth: Obj<dyn MTLDepthStencilState>,
+    replay_state: ReplayState,
     table: ResourceTable,
     resources: Map,
     /// Memory for textures that a frame is yet to create, by their handles.
     layer_memory: BTreeMap<u32, LayerMemory>,
     shaders: Libraries,
+    pipeline_cache: pipeline_cache::PipelineCache,
     archive: Option<archive::Archive>,
     /// What converts a presented RGBA8 picture into a BGRA8 window layer, made
     /// when a window is attached.
@@ -322,6 +326,7 @@ impl MetalDevice {
                 event,
                 zeros,
                 no_depth,
+                replay_state: ReplayState::default(),
                 table,
                 max_buffer,
                 max_dimension,
@@ -330,6 +335,7 @@ impl MetalDevice {
                 resources: Map::default(),
                 layer_memory: BTreeMap::new(),
                 shaders: Libraries::new(),
+                pipeline_cache: Default::default(),
                 archive: None,
                 layers: BTreeMap::new(),
                 conversion: None,
@@ -449,6 +455,9 @@ impl MetalDevice {
             }
             Ok(registered)
         })??;
+        if !registered.is_empty() {
+            self.replay_state.invalidate();
+        }
         for (v, l) in registered {
             let seal = v.manifest_sha256;
             let previous = self
@@ -490,7 +499,7 @@ impl MetalDevice {
         }
         self.table.detach(surface);
     }
-    /// Whether four sampled array views can share a native argument buffer.
+    /// Whether four or eight sampled array views can share a native argument buffer.
     pub fn supports_texture_heap(&self) -> bool {
         self.raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2
     }
@@ -621,6 +630,7 @@ impl MetalDevice {
         self.feedback.has_pending_submission(id)
     }
     pub(crate) fn set_initial_generation(&mut self, generation: u32) {
+        self.replay_state.invalidate();
         self.table.reset(generation);
     }
     /// Bypasses the indexed-indirect bounds clamp compute pass (W1 seeded test hook).
@@ -654,6 +664,7 @@ impl MetalDevice {
             self.table.detach(surface);
         }
         self.resources.clear();
+        self.pipeline_cache = Default::default();
         self.discarded.clear();
         self.discarded_scratch.clear();
         self.retired.clear();
@@ -705,32 +716,6 @@ impl MetalDevice {
             *self = next;
             Ok(())
         })?
-    }
-    /// Validate once and reuse the frame scan while the resource set is fixed.
-    /// Pass `&frame` to retain the recording after the template is dropped.
-    /// Each call rechecks its handles against the current device generation.
-    pub fn prepare<'a>(
-        &'a mut self,
-        frame: impl Into<std::borrow::Cow<'a, Frame>>,
-    ) -> Result<CommandTemplate<'a, Self>, Refusal> {
-        let frame = frame.into();
-        let (_, _, _, scan) = self.check(&frame)?;
-        CommandTemplate::checked(self, frame, move |device, id, frame| {
-            let result = if device.lost {
-                Err(Refusal {
-                    command_index: 0,
-                    reason: "device lost; fix: recover and rebuild resources".into(),
-                })
-            } else {
-                Ok((
-                    device.table.unchanged(),
-                    BTreeMap::new(),
-                    BTreeMap::new(),
-                    scan.clone(),
-                ))
-            };
-            device.submit_checked(id, frame, result);
-        })
     }
     fn submit_checked(
         &mut self,
@@ -853,11 +838,16 @@ impl MetalDevice {
                     scan.has_create = true;
                 }
                 Command::CreateBindGroupLayout(_, entries)
-                    if entries
-                        .iter()
-                        .any(|b| b.kind == BindingKind::StorageTextureAtomicR64Uint) =>
+                | Command::CreateDynamicBindGroupLayout(_, entries, _)
+                    if entries.iter().any(|b| {
+                        matches!(
+                            b.kind,
+                            BindingKind::StorageTextureAtomicR64Uint
+                                | BindingKind::StorageTextureAtomicR32Uint
+                        )
+                    }) =>
                 {
-                    return Err(refuse(i, "64-bit image atomics require Vulkan"));
+                    return Err(refuse(i, "image atomics require Vulkan"));
                 }
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
                     if d.format.is_atomic_image() {
@@ -885,16 +875,19 @@ impl MetalDevice {
                 Command::CreateTextureView(..)
                 | Command::CreateTextureViewMip { .. }
                 | Command::CreateComputePipeline(..)
+                | Command::CreateDynamicBindGroupLayout(..)
                 | Command::CreateSampler(..)
                 | Command::CreateAnisotropicSampler(..)
                 | Command::CreateBakedShaderModule(..) => {
                     scan.has_create = true;
                 }
                 Command::CreateBindGroup(_, _, entries) => {
-                    if entries
-                        .iter()
-                        .any(|e| matches!(e.resource, BindingResource::TextureHeap(_)))
-                        && !self.supports_texture_heap()
+                    if entries.iter().any(|e| {
+                        matches!(
+                            e.resource,
+                            BindingResource::TextureHeap(_) | BindingResource::TextureHeap8(_)
+                        )
+                    }) && !self.supports_texture_heap()
                     {
                         return Err(refuse(
                             i,
@@ -1016,6 +1009,7 @@ impl MetalDevice {
         let StagedResources {
             objects: staged,
             archive: descriptors,
+            pipelines,
         } = if scan.has_create {
             self.stage(frame, minimums, compute_minimums)?
         } else {
@@ -1158,6 +1152,7 @@ impl MetalDevice {
             archive.extend(descriptors);
         }
         if scan.has_pipeline {
+            self.pipeline_cache.commit(pipelines);
             for c in &frame.commands {
                 if let Command::CreateRenderPipeline(h, _) = c {
                     self.reply(id, ReplyBody::PipelineReady(*h));
@@ -1174,6 +1169,7 @@ impl MetalDevice {
             }
         }
         if scan.has_destroy {
+            self.replay_state.invalidate();
             for c in &frame.commands {
                 if let Command::Destroy(k, h) = c
                     && let Some(obj) = self.resources.remove(&(*k as u32, h.index))

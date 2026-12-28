@@ -10,9 +10,9 @@ export function webGpuDeviceDescriptor(adapter,optionalFeatures=[]) {
 }
 const extendedStorage=raw=>computeCommands&&!!raw.features?.has('texture-formats-tier1');
 const tier1StorageFormat=name=>name==='R8Unorm'||name==='Rg16Float';
-const storageWriteSupported=(raw,name)=>computeCommands&&(
-  ['Rgba8Unorm','Rgba16Float','R32Float','R32Uint'].includes(name)||
-  (tier1StorageFormat(name)&&extendedStorage(raw)));
+const storageWriteSupported=(raw,name,layers=0)=>computeCommands&&(
+  ['Rgba8Unorm','Rgba16Float','R32Float'].includes(name)||
+  (!layers&&(name==='R32Uint'||tier1StorageFormat(name)&&extendedStorage(raw))));
 const capabilitiesOf=raw=>{
   const f=raw?.features;let bits=0;
   if(f?.has){for(const [k,v] of FEATURES)if(f.has(k))bits|=v;if(gpuTimestamps&&f.has('timestamp-query'))bits|=256;}
@@ -96,6 +96,18 @@ function tsReadback(device,slot,passes,id,live,reply){
 /* TIMESTAMPS_END */
 /* COMPUTE */
 function preflightCompute(c,frame,limits,desc,arena){
+  if(c.name==='BeginComputePass') {
+    // A u32 texture extent has at most 32 mips. Reads may alias each other,
+    // but a write must be disjoint from every preceding read and write.
+    const used=new Map();
+    for(const write of [false,true])for(const h of write?c.desc.writes:c.desc.reads) {
+      const {texture,base,count}=desc('TextureView',h),d=desc('Texture',texture),levels=count??d.mips??1;
+      if(write?!(d.usage&32)||levels!==1:!(d.usage&4))fail('compute pass usage','sample readable views and write single-mip storage views');
+      const mask=(2**levels-1)<<base,previous=used.get(texture.index)??0;
+      if(write&&(previous&mask))fail('compute pass overlap','keep each written texture mip disjoint from reads and other writes');
+      used.set(texture.index,previous|mask);
+    }
+  }
   if(c.name==='CreateComputePipeline')arena(frame,c.desc.entry);
   if(c.name==='CreateTextureViewMip') {
     const d=desc('Texture',c.texture),mips=d.mips??1;
@@ -215,7 +227,8 @@ export function recordedFrame(input,arenaLength) {
 const choice=v=>v.name.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase();
 const format=v=>{const m={Astc4x4Unorm:'astc-4x4-unorm',Astc4x4UnormSrgb:'astc-4x4-unorm-srgb',Astc8x8Unorm:'astc-8x8-unorm',Astc8x8UnormSrgb:'astc-8x8-unorm-srgb',Bc4RUnorm:'bc4-r-unorm',Bc5RgUnorm:'bc5-rg-unorm',Bc7RgbaUnorm:'bc7-rgba-unorm',Bc7RgbaUnormSrgb:'bc7-rgba-unorm-srgb'};return m[v.name]??v.name.toLowerCase().replace('srgb','-srgb');};
 const blockSize=name=>name.startsWith('Astc8x8')?8:name.startsWith('Astc4x4')||name.startsWith('Bc')?4:1;
-const blockBytes=name=>name==='Bc4RUnorm'?8:blockSize(name)>1?16:name==='R8Unorm'?1:name==='Rgba16Float'?8:4;
+const isDepth=name=>name.startsWith('Depth');
+const blockBytes=name=>name==='Depth16Unorm'?2:name==='Bc4RUnorm'?8:blockSize(name)>1?16:name==='R8Unorm'?1:name==='Rgba16Float'?8:4;
 function blockCopy(c,src,d) {
   const block=blockSize(d.format.name),bytes=blockBytes(d.format.name),mip=c.mip??0,layer=c.layer??0;
   const {x,y,width,height}=c.region??{x:0,y:0,...d.size};
@@ -490,7 +503,7 @@ export class RingDevice {
         for(const e of c.entries) {
           if(e.kind.tag===13)noHeap();
           if(!(e.visibility.tag<3||(computeCommands&&e.visibility.tag===3)))fail('binding visibility');
-          if(!(e.kind.tag<7||e.kind.tag===17||(computeCommands&&e.kind.tag<=24)))fail('binding kind');
+          if(!(e.kind.tag<7||e.kind.tag===17||(computeCommands&&(e.kind.tag<=24||e.kind.tag===30))))fail('binding kind');
         }break;
       case 'CreateTextureView':get('Texture',c.texture);break;
       case 'CreateBindGroup':
@@ -529,8 +542,7 @@ export class RingDevice {
         case 'CreateComputePipeline':get('PipelineLayout',c.desc.layout);get('ShaderModule',c.desc.shader);break;
         case 'BeginComputePass':
           if(s.pass||s.cpass)fail('nested compute pass');
-          for(const h of c.desc.reads)get('TextureView',h);
-          for(const h of c.desc.writes)get('TextureView',h);
+          for(const views of [c.desc.reads,c.desc.writes])for(const h of views)get('Texture',get('TextureView',h).desc.texture);
           s.cpass=true;break;
         case 'SetComputePipeline':if(!s.cpass)fail('pass ordering');get('ComputePipeline',c.handle);break;
         case 'SetComputeBindGroup':if(!s.cpass)fail('pass ordering');get('BindGroup',c.handle);break;
@@ -546,6 +558,7 @@ export class RingDevice {
     if(kind) {
       // Deferred draws keep this entry. Staging fills it only after the whole frame passes.
       c.entry={generation:this.#epoch,desc:c.desc??c.entries};
+      if(computeCommands&&kind==='TextureView')c.entry.desc={texture:c.texture,base:c.base_mip??0,count:c.mip_count};
       this.#insert(overlay,kind,c.handle.index,c.entry);
     }
   }
@@ -584,9 +597,10 @@ export class RingDevice {
         const block=blockSize(d.format.name);
         if(block>1&&(!(this.#caps&(d.format.name.startsWith('Bc')?64:32))||d.size.width%block||d.size.height%block||d.samples.tag!==1||d.usage&56))
           fail('compressed texture descriptor','enable compression and use block-aligned single-sample dimensions');
-        if(computeCommands&&d.usage&32&&!storageWriteSupported(this.#raw,d.format.name))
-          fail(tier1StorageFormat(d.format.name)?'storage format requires texture-formats-tier1':'unsupported storage format','choose a supported storage format');
-        if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||block>1||d.format.name==='Depth32Float'))fail('invalid volume texture');
+        if(computeCommands&&d.usage&32&&(d.samples.tag!==1||d.usage&16))fail('storage texture descriptor','use a single-sample non-transient texture');
+        if(computeCommands&&d.usage&32&&!storageWriteSupported(this.#raw,d.format.name,d.layers))
+          fail(!d.layers&&tier1StorageFormat(d.format.name)?'storage format requires texture-formats-tier1':'unsupported storage format','choose a supported storage format');
+        if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||block>1||isDepth(d.format.name)))fail('invalid volume texture');
         if(mipCommands) {
           d.mips=c.levels??1;
           if(d.mips<1||d.mips>Math.floor(Math.log2(side))+1||(d.mips>1&&d.samples.tag!==1))fail('texture mip count; fix: supply a single-sample mip chain');
@@ -598,7 +612,7 @@ export class RingDevice {
       if(c.name==='WriteTexture'||(mipCommands&&c.name==='WriteTextureMip')) {
         const d=desc('Texture',c.texture),r=c.region,mip=mipCommands?(c.mip??0):0,side=n=>Math.max(1,Math.floor(n/2**mip));
         const bs=blockSize(d.format.name),bpb=blockBytes(d.format.name),row=Math.ceil(r.width/bs)*bpb,rows=Math.ceil(r.height/bs);
-        if(!(d.usage&2)||d.samples.tag!==1||d.format.name==='Depth32Float')fail('texture write usage; fix: use a single sample color COPY_DST texture');
+        if(!(d.usage&2)||d.samples.tag!==1||isDepth(d.format.name))fail('texture write usage; fix: use a single sample color COPY_DST texture');
         if(mip>=(d.mips??1)||c.layer>=(d.usage&64?side(d.layers):Math.max(1,d.layers))||!r.width||!r.height||r.x+r.width>side(d.size.width)||r.y+r.height>side(d.size.height))fail('texture write bounds; fix: write inside an allocated level and layer');
         if(c.bytes_per_row<row||c.bytes.length<c.bytes_per_row*(rows-1)+row)fail('texture write rows; fix: supply complete rows');
         if(bs>1&&(r.x%bs||r.y%bs||(r.width%bs&&r.x+r.width!==side(d.size.width))||(r.height%bs&&r.y+r.height!==side(d.size.height))))fail('compressed texture write alignment; fix: align region origin and interior extent to block size');
@@ -617,12 +631,12 @@ export class RingDevice {
         if(a.format.name!==b.format.name||c.source.index===c.target.index)fail('copy textures');
         if(!r.width||!r.height||r.x+r.width>a.size.width||r.y+r.height>a.size.height||c.x+r.width>b.size.width||c.y+r.height>b.size.height)fail('copy region');
         const whole=(x,y,d)=>!x&&!y&&r.width===d.size.width&&r.height===d.size.height;
-        if(a.format.name==='Depth32Float'&&!(whole(r.x,r.y,a)&&whole(c.x,c.y,b)))fail('depth copy region');
+        if(isDepth(a.format.name)&&!(whole(r.x,r.y,a)&&whole(c.x,c.y,b)))fail('depth copy region');
         const bs=blockSize(a.format.name);if(bs>1&&(r.x%bs||r.y%bs||c.x%bs||c.y%bs||r.width%bs||r.height%bs))fail('compressed copy alignment; fix: align copy origins and extent to block size');
       }
       if(c.name==='Present') {
         const d=desc('Texture',c.target.texture??c.target.image.texture);
-        if(d.format.name==='Depth32Float'||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');
+        if(isDepth(d.format.name)||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');
         if(blockSize(d.format.name)>1)fail('present format; fix: present an uncompressed color texture');
       }
       if(c.name==='Present'&&c.target.name==='Surface') {
@@ -843,6 +857,7 @@ export class RingDevice {
               const [shape,format]=e.kind.name.slice('StorageTexture'.length).split('Write');
               b.storageTexture={access:'write-only',format:format.toLowerCase(),...(shape?{viewDimension:shape==='3d'?'3d':'2d-array'}:{})};
             }
+            else if(e.kind.name==='TextureArrayUnfilterable')b.texture={sampleType:'unfilterable-float',viewDimension:'2d-array'};
             else if(e.kind.name==='Texture3dUnfilterable')b.texture={sampleType:'unfilterable-float',viewDimension:'3d'};
             else if(e.kind.name==='TextureUnfilterable')b.texture={sampleType:'unfilterable-float'};
             else if(e.kind.name==='TextureUint')b.texture={sampleType:'uint'};
@@ -1007,7 +1022,7 @@ export class RingDevice {
     const entry=this.#lookup('Texture',c.texture,staged),d=entry.desc,{width,height}=d.size;
     const row=width*blockBytes(d.format.name),pitch=rowPitch(row);
     const raw=this.#raw,epoch=this.#epoch,buffer=raw.createBuffer({size:pitch*height,usage:9});
-    const encoder=raw.createCommandEncoder();encoder.copyTextureToBuffer({texture:entry.value,aspect:d.format.name==='Depth32Float'?'depth-only':'all'},{buffer,bytesPerRow:pitch},{width,height});raw.queue.submit([encoder.finish()]);
+    const encoder=raw.createCommandEncoder();encoder.copyTextureToBuffer({texture:entry.value,aspect:isDepth(d.format.name)?'depth-only':'all'},{buffer,bytesPerRow:pitch},{width,height});raw.queue.submit([encoder.finish()]);
     const live=()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch;
     this.#track(buffer.mapAsync(1).then(()=>{
       if(live()) {

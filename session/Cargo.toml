@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+tz-rs = { version = "0.7.3", default-features = false }
 tzdb = { version = "0.7.4", default-features = false }
 base64 = "0.23"
 png = "0.18"
@@ -25,7 +26,7 @@ exact-engine-api = { path = "../engine/api" }
 exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 exact-js-value = { path = "../js/value" }
 exact-js-api = { path = "../js/api" }
-exact-js-ibex = { path = "../js/ibex" }
+exact-js-ibex = { path = "../js/ibex", features = ["test-zone"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-location = { path = "../location" }

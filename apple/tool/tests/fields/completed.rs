@@ -1268,3 +1268,31 @@ fn mounted_field_actions() -> Result<()> {
 fn scan_text_reaches_only_its_editor() -> Result<()> {
     run_editors("scan-text", include_str!("scan-text.contract"))?.delete()
 }
+
+#[test]
+#[ignore = "selects text in a mounted UIKit paragraph"]
+fn paragraph_selection() -> Result<()> {
+    // The mounted editor harness also exercises a field after the paragraph reports.
+    let fixture = include_str!("paragraph.contract").replace(
+        "  view:",
+        r#"  state draft = "field"
+  action moved(e: InputEvent):
+    reading = `field ${e.selectionStart}:${e.selectionEnd}`
+  view:"#,
+    );
+    let fixture = format!(
+        r#"atom badge link="badge:"
+{fixture}      article user-select="text":
+        text "A  B\nC" selectionchange=capture white-space="normal" width=240
+        button "Save phrase" press=save -exact-menu="selection"
+      text "By [Red](badge:1) now" markup="markdown" atoms="badge" atomFaces=[] user-select="text" selectionchange=capture width=240
+      button "Save label" press=save -exact-menu="selection"
+      button "Open" commandfor="sheet" command="show-modal"
+      dialog id="sheet" aria-label="Sheet" height=200:
+        button "Done" commandfor="sheet" command="close"
+"#
+    );
+    let field =
+        r#"      textarea bind=draft selectionchange=moved aria-label="Draft" width=240 height=40"#;
+    run_editors("a-edit-rotor", &format!("{fixture}{field}\n"))?.delete()
+}

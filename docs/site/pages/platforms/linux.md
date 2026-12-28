@@ -217,6 +217,20 @@ sudo apparmor_parser -r /etc/apparmor.d/notes
 
 A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
 
+## Name your app to a local service
+
+A service on the same computer can require a header, so that an ordinary web page cannot use it. Give the app's request the `X-Exact-Loopback-Client` header:
+
+```text
+source inbox() -> string:
+  url "http://127.0.0.1:4100/inbox"
+  header "X-Exact-Loopback-Client" "mail-reader"
+```
+
+Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address, and refuses other headers except on an event stream.
+
+The service must refuse a request without the header, allow no other site to send it through CORS, and check that `Host` is its own address. The header is no password: any program on the computer can send it.
+
 ## Draw an app into your own program's picture
 
 A Rust program can draw an app's pictures into a frame of its own, for example to lay graphics over live video. The `frames` feature of the `exact-linux` crate gives it the pixels in memory, with a clear background. No window, display server or GPU is needed.

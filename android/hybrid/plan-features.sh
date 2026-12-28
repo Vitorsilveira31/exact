@@ -120,6 +120,7 @@ read_plan_features() {
         has_share:--has-share \
         has_shared_elements:--has-shared-elements \
         has_shared_settings:--has-shared-settings \
+        has_sheet_stops:--has-sheet-stops \
         has_show_picker:--has-show-picker \
         has_sizing_titles:--has-sizing-titles \
         has_slider:--has-slider \

@@ -5,7 +5,9 @@
 //! device is given the same numbers. [`Renderer`] keeps a page and turns it into `gpu/device`
 //! frames.
 #![forbid(unsafe_code)]
+mod again;
 mod atlas;
+mod copy;
 mod cover;
 mod gradient;
 mod letter;
@@ -19,8 +21,11 @@ mod rest;
 mod shadow;
 mod tiles;
 mod vector;
+mod whole;
 mod workers;
 
+pub use again::{Again, Stand, Stood, again};
+pub use copy::{COPY_WGSL, Copier, Pull};
 pub use cover::uncover;
 pub use exact_uniform_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
@@ -36,6 +41,7 @@ pub use rest::lower_rest;
 pub use shadow::{Blurred, Shadow};
 pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};
 pub use vector::Vectors;
+pub use whole::{Spans, Whole};
 pub use workers::{Encoded, Workers};
 
 #[cfg(test)]

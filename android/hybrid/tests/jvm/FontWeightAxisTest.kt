@@ -37,6 +37,17 @@ internal object FontWeightAxisTest {
         val shaped = "'wght' 525,'opsz' 14"
         requireHybridEquals(shaped, limited.glyphAxes(700, shaped), "preserve the shaper's axes")
 
+        requireHybridEquals(
+            listOf("'opsz' 14", "'opsz' 20", "'opsz' 32"),
+            listOf(12, 20, 48).map(FontAsset("app_assets/Inter.ttf", optical = 14..32)::opticalAxisFor),
+            "the drawing for a size stays within those of the file",
+        )
+        requireHybridEquals(null, limited.opticalAxisFor(20), "a file with one drawing for every size")
+        requireHybridEquals(
+            listOf(17, 18, 0), listOf(opticalSize(8, 17.4f), opticalSize(8, 17.6f), opticalSize(0, 17.4f)),
+            "whole pixels for a font of the app, none for a generic family",
+        )
+
         val shaper = Tier2Shaper()
         val width = FontVariationAxis("wdth", 100f)
         val roboto = arrayOf(width)

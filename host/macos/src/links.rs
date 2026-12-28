@@ -845,6 +845,8 @@ struct ScrollPositionWrites {
         }
     ] else r#"struct MacSwipe {
   struct Presentation {}
+  @inline(__always) func offsetWritten(_ scroll: NSView) {}
+  @inline(__always) static func pageMoved(_ page: NSView) {}
   @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
   @inline(__always) func close(_ scroll: NSView) {}
   @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}

@@ -21,6 +21,27 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
+    if selected.archive_plan.mac_view_commands {
+        header.push_str("uint64_t exact_worker_app_modules_through(void *, bool);\n");
+        swift.push_str(
+            r#"@MainActor func captureMacViewCommands(_ view: SessionView) {
+  view.pumpAppModules()
+}
+@MainActor func completeMacModuleCommands(_ view: SessionView, _ accepted: Bool) {
+  guard let session = view.session else { return }
+  completeModuleCommands(view, accepted, through: exact_worker_app_modules_through(session, accepted))
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"@inline(__always) func captureMacViewCommands(_ view: SessionView) {}
+@MainActor func completeMacModuleCommands(_ view: SessionView, _ accepted: Bool) {
+  completeModuleCommands(view, accepted)
+}
+"#,
+        );
+    }
     if selected.imports_files() || selected.archive_plan.paste {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
 @discardableResult @MainActor func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool {

@@ -176,3 +176,54 @@ fn seeded_collection_elements_hear_the_pointer() {
     );
     assert_eq!(saved, ["Talk", "Way 7"]);
 }
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_paragraph_reports_its_selection() {
+    let saved = saved_by_controls(
+        r#"  action remember(e: Selection):
+    write notes.add(Note(title=`${e.text} ${e.start}-${e.end}`, updatedAt=1))"#,
+        r#"text "Some words" user-select="text" selectionchange=remember testId="body""#,
+        |list, input| {
+            let mut controls = list.controls.iter();
+            let body = controls.find(|c| c.meta.test_id.as_deref() == Some("body"));
+            let body = body.unwrap().target;
+            let replaced = Target {
+                generation: body.generation + 1,
+                ..body
+            };
+            for (t, text, start) in [(replaced, "Some", 0), (body, "words", 5), (body, "", 0)] {
+                let selection = exact_engine_api::TextSelection {
+                    text: text.into(),
+                    start,
+                    lines: vec![],
+                };
+                input.send(Action::Select(t, Box::new(selection))).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, [" 0-0", "words 5-10"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_action_clears_the_selection() {
+    let project = tempfile::tempdir().unwrap();
+    let source = with_controls(
+        "  action clear:\n    removeAllRanges()",
+        r#"button "Clear" press=clear"#,
+    );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let list = wait_for(input, pages, |f| target(f, "Clear").is_some());
+            assert!(!list.unselect);
+            input.send(Action::Presented(list.receipt.id)).unwrap();
+            let clear = target(&list, "Clear").unwrap();
+            input.send(Action::Press(clear)).unwrap();
+            wait_for(input, pages, |f| f.unselect);
+        },
+    );
+}

@@ -67,6 +67,29 @@ fn depth_only_draw_occludes_second_pass() {
     ));
 }
 #[test]
+fn depth_precision_must_match_the_pipeline() {
+    let table = ResourceTable::new(1, Capabilities::default());
+    let mut f = frame(SampleCount::One, true, false);
+    for c in &mut f.commands {
+        if let Command::CreateTexture(_, desc) = c
+            && desc.format.is_depth()
+        {
+            desc.format = Format::Depth16Unorm;
+        }
+    }
+    let error = validate(&f, &table).unwrap_err();
+    assert!(
+        error
+            .reason
+            .starts_with("pipeline depth attachment mismatch"),
+        "{error:?}"
+    );
+    assert!(matches!(
+        f.commands[error.command_index as usize],
+        Command::Draw(..)
+    ));
+}
+#[test]
 fn indexed_strip_draws_and_reads_back() {
     assert!(color(
         &read(&frame(SampleCount::One, false, true)),

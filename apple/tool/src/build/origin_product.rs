@@ -225,6 +225,7 @@ pub(super) fn account_archive<'a>(
         origin,
         button_hints: hooks.button_hints,
         access_options: hooks.access_options,
+        list_rotors: hooks.list_rotors,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         access_disabled: hooks.access_disabled,
@@ -264,6 +265,7 @@ pub(super) fn command(
     let needs_native = selected.list_selection
         || selected.markdown_runs
         || selected.slider_limits
+        || hooks.list_rotors
         || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
@@ -324,6 +326,7 @@ pub(super) fn command(
         (hooks.context_events, "-context", "exact_context_events"),
         (hooks.button_hints, "-advisory", "exact_advisory"),
         (hooks.access_options, "-access", "exact_access_options"),
+        (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
         (
             hooks.accessibility_actions,
             "-access-actions",

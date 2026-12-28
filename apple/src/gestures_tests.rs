@@ -378,7 +378,7 @@ fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
         };
         out.push((node, wire_kind, s));
     }
-    extern "C" fn collect_offset(ctx: *mut c_void, row: u64, dy: f64) {
+    extern "C" fn collect_offset(ctx: *mut c_void, row: u64, _dx: f64, dy: f64) {
         let out = unsafe { &mut *ctx.cast::<Vec<(u64, f64)>>() };
         out.push((row, dy));
     }
@@ -896,5 +896,86 @@ fn omitted_swipe_cues_use_the_host_default_on_registration_and_retune() {
             };
             assert_eq!(&cues[..n], expected, "{initial} {default:?}");
         }
+    }
+}
+
+#[test]
+fn a_grid_measures_scrolled_boxes_and_moves_a_sibling_across_the_break() {
+    use crate::{ExactReorderRow, ExactReorderRowEmit};
+    unsafe extern "C" fn visit(
+        _: *const c_void,
+        ctx: *mut c_void,
+        emit: Option<ExactReorderRowEmit>,
+    ) {
+        let emit = emit.unwrap();
+        let list = ExactReorderRow {
+            node: 10,
+            flags: 4,
+            index: 6,
+            id_len: 5,
+            ..Default::default()
+        };
+        emit(ctx, &list, b"tiles".as_ptr(), 5);
+        for index in 0..6 {
+            let node = 100 + index;
+            let row = ExactReorderRow {
+                node,
+                role: 1,
+                parent_list: 10,
+                row_node: node,
+                index,
+                row_height: 100.,
+                ..Default::default()
+            };
+            emit(ctx, &row, b"abcdef"[index as usize..].as_ptr(), 1);
+            let grip = ExactReorderRow {
+                node: 200 + index,
+                role: 2,
+                ..row
+            };
+            emit(ctx, &grip, core::ptr::null(), 0);
+        }
+    }
+    extern "C" fn measure(_: *mut c_void, id: u32, out: *mut f64) -> bool {
+        let rect = if id == 10 {
+            [20., 40., 340., 300., 150., 400., 700., 20., -170.]
+        } else {
+            let i = id - 100;
+            [
+                30. + 108. * f64::from(i % 3),
+                60. + 108. * f64::from(i / 3),
+                100.,
+                100.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+            ]
+        };
+        unsafe { out.copy_from_nonoverlapping(rect.as_ptr(), 9) };
+        true
+    }
+    extern "C" fn shift(ctx: *mut c_void, row: u64, x: f64, y: f64) {
+        if row == 103 {
+            unsafe { *ctx.cast::<[f64; 2]>() = [x, y] };
+        }
+    }
+    unsafe {
+        let raw = exact_gesture_session_create();
+        let null = core::ptr::null_mut();
+        exact_gesture_set_still(raw, true);
+        exact_gesture_reorder_sync_snapshot(raw, raw, Some(visit), 0., null, Some(measure), None);
+        let step = |phase, x, y, t| {
+            exact_gesture_reorder_step_pointer(raw, 1, phase, x, y, t, &201, 1, null, None)
+        };
+        step(0, 188., 110., 0.);
+        assert_eq!(step(1, 80., 218., 0.1) & 4, 4);
+        let mut delta = [0f64; 2];
+        exact_gesture_reorder_sibling_offsets(raw, 0.11, (&raw mut delta).cast(), Some(shift));
+        assert_eq!(delta, [216., -108.]);
+        step(3, 80., 218., 0.2);
+        assert_eq!(exact_gesture_take_commits(raw, null, None), 0);
+        exact_gesture_session_free(raw);
     }
 }

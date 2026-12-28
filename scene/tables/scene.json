@@ -1760,9 +1760,9 @@
           "u32",
           [
             0,
-            2
+            3
           ],
-          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler also cancels the system text menu."
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler cancels the system menu, three when UIKit reports selectionchange."
         ]
       ],
       "presented": true,
@@ -5676,6 +5676,19 @@
       ]
     },
     {
+      "name": "MeterRange",
+      "rows": "meter_ranges",
+      "feature": "mac_meter",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["min", "f32", "finite"],
+        ["max", "f32", "finite"],
+        ["value", "f32", "finite"]
+      ]
+    },
+    {
       "name": "SharedLabel",
       "rows": "shared_labels",
       "feature": "shared_labels",
@@ -5685,6 +5698,17 @@
       "fields": [
         ["node", "u32"],
         ["name", "str", "The sharedElement name on this screen (LLP 1013.000)."]
+      ]
+    },
+    {
+      "name": "ListRotor",
+      "rows": "list_rotors",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The rotor this row belongs to, empty if it is outside the subset."]
       ]
     }
   ],
@@ -6650,7 +6674,8 @@
     "enterKeyHint",
     "inputMode",
     "accessibilityActions",
-    "accessibilityDetails"
+    "accessibilityDetails",
+    "listRotor"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",

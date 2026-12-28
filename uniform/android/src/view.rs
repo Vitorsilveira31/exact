@@ -2,6 +2,7 @@
 use crate::{
     bitmap::Bitmap,
     letters::{Drawn, Font},
+    screen::Screen,
     surface::{Gpu, Look, Surface},
 };
 use exact_gpu_device::Size;
@@ -9,13 +10,14 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Encoded, Face, Letter, LetterKey, Picture, Pictures, QuickMap, QuickSet, Scheme, Vectors,
-    Workers, lower_rest,
+    Again, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap, QuickSet,
+    RasterKey, Scheme, Stand, Stood, Vectors, Whole, Workers, again, lower_rest,
 };
 use exact_vector::shapes;
 use std::{
     collections::{HashMap, HashSet},
     ffi::{CString, c_char, c_int},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -31,6 +33,9 @@ const BENEATH: [u32; 3] = [
 ];
 /// How many surfaces keep their tiles when what they show ends, for when it comes back.
 const ENDED: usize = 4;
+/// After how many whole frames in a row the tiles are let go of, and after how many refreshes in tiles
+/// the buffers of whole frames are.
+const SETTLED: u32 = 60;
 
 unsafe extern "C" {
     fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
@@ -81,6 +86,14 @@ fn png(file: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// What the host does to a page as it shows it.
+pub struct Acts {
+    pub moves: Vec<Moved>,
+    /// The scroller that is pulled past its end, and how much that adds to the scale of its content at
+    /// its left and its top, or below 0 at its right and its bottom.
+    pub pulled: Option<(u32, [f32; 2])>,
+}
+
 /// A box that the host moves.
 #[derive(Clone, Copy)]
 pub struct Moved {
@@ -121,12 +134,22 @@ pub struct View {
     /// The videos, web pages and native views, which are beneath the canvas. The host cuts a hole for
     /// each in its place among what is drawn, as it moves a box in its place.
     beneath: QuickSet<u32>,
+    /// How many whole frames were drawn since the last refresh of the page in tiles, and the reverse.
+    wholes: u32,
+    tiled: u32,
+    /// Where the page and the boxes in it are in the last whole frame, by their nodes, and the colour that
+    /// is behind them. The next frame shows some of it again.
+    stands: Vec<(u32, Stand)>,
+    ground: [u8; 3],
+    /// The scroller that it stretched.
+    pulled: Option<u32>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
 }
 
 impl View {
-    pub fn open() -> Result<Self, String> {
+    /// Opens a view that keeps its compiled shaders in a file, which only this app can write.
+    pub fn open(cache: PathBuf) -> Result<Self, String> {
         Ok(Self {
             scene: Snapshot::default(),
             vectors: Vectors::default(),
@@ -139,12 +162,17 @@ impl View {
             wanted: vec![],
             drawing: None,
             scrolled: QuickMap::default(),
-            gpu: Gpu::open()?,
+            gpu: Gpu::open(cache)?,
             surfaces: QuickMap::default(),
             ended: vec![],
             roots: QuickMap::default(),
             faded: QuickSet::default(),
             beneath: QuickSet::default(),
+            wholes: 0,
+            tiled: 0,
+            stands: vec![],
+            ground: [0; 3],
+            pulled: None,
             said: HashSet::new(),
         })
     }
@@ -305,6 +333,18 @@ impl View {
 
     /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
     pub fn rest(&mut self) {
+        match self.wholes {
+            0 => self.gpu.end_ring(),
+            _ => {
+                self.drop_tiles();
+                self.gpu.rest_ring();
+            }
+        }
+        self.gpu.calm();
+        if self.pulled.is_some() {
+            // The next frame draws again what this one stretched, as that is gone.
+            self.stands.clear();
+        }
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
@@ -361,6 +401,12 @@ impl View {
             self.begin(top);
             self.changed();
         }
+        if top == PAGE {
+            (self.tiled, self.wholes) = (self.tiled + 1, 0);
+            if self.tiled == SETTLED {
+                self.gpu.end_ring();
+            }
+        }
         self.split();
         self.take();
         let by = match self.scene.window_frame(top) {
@@ -379,6 +425,253 @@ impl View {
             if !self.split() {
                 return busy || !self.wanted.is_empty();
             }
+        }
+    }
+
+    /// Takes the window beneath the host's view, or none when that is gone.
+    pub fn window(&mut self, screen: Option<Screen>) {
+        self.gpu.window(screen);
+    }
+
+    /// Draws all that the page shows as one frame of the window beneath the host's view, and gives what
+    /// [`Self::refresh`] does. None, and it draws nothing, when a box on the screen is not among those
+    /// that the host moves: then only the host can show it. With `waits` the window system has the
+    /// frame when this returns.
+    pub fn whole(
+        &mut self,
+        size: Size,
+        scale: f32,
+        scheme: Scheme,
+        ground: [u8; 3],
+        Acts { moves, pulled }: Acts,
+        due: i64,
+    ) -> Option<bool> {
+        if self.scene.header.revision == 0 || !self.gpu.has_window() {
+            return None;
+        }
+        if due != 0 && self.gpu.is_behind() {
+            return Some(true);
+        }
+        if self.roots.insert(PAGE, moves).is_none() {
+            self.begin(PAGE);
+            self.changed();
+        }
+        self.split();
+        self.take();
+        let look = Look {
+            scheme,
+            scale,
+            by: [0.; 2],
+            fill: None,
+        };
+        let screen = [0, 0, size.width as i32, size.height as i32];
+        let mut stands = vec![];
+        loop {
+            stands.clear();
+            if !self.ready(size, PAGE, [0; 2], screen, look, &mut stands) {
+                return None;
+            }
+            // Lowering can find a translucent box around one that moves.
+            if !self.split() {
+                break;
+            }
+        }
+        let port = pulled.and_then(|(node, _)| self.port(node, PAGE, [0; 2], screen, scale));
+        if port.is_some_and(|port| port.round.is_some()) {
+            return None;
+        }
+        let pull = port
+            .zip(pulled)
+            .map(|(port, (_, by))| self.pull(&port, by, scale));
+        let last = self.gpu.last(size).filter(|_| self.ground == ground);
+        let copy = last.and_then(|from| Some((self.copies(size, &stands)?, from)));
+        let before = std::mem::replace(&mut self.pulled, pull.map(|pull| pull.node));
+        (self.stands, self.ground) = (stands, ground);
+        let page = self.surfaces.get_mut(&PAGE).expect("the page's surface");
+        self.gpu.reuse(page);
+        let mut whole = Whole::new(size, ground, &mut page.tiles);
+        match (pull, copy) {
+            (Some(pull), copy) => {
+                let same = copy.is_some_and(|(again, _)| again.is_all(size));
+                let again = same && before == Some(pull.node);
+                whole.stretch(Pull { again, ..pull });
+            }
+            // Nothing in a frame that is stretched is where it is in the next.
+            (None, Some((again, from))) if before.is_none() => whole.copy(again, from),
+            _ => {}
+        }
+        let busy = self.add(&mut whole, PAGE, [0; 2], screen, look, false);
+        self.gpu.show(whole, size, due);
+        (self.wholes, self.tiled) = (self.wholes + 1, 0);
+        if self.wholes == SETTLED {
+            self.drop_tiles();
+        }
+        Some(busy || !self.wanted.is_empty())
+    }
+
+    /// What of the last whole frame is shown again by one that has the surfaces at `stands`.
+    fn copies(&self, size: Size, stands: &[(u32, Stand)]) -> Option<Again> {
+        fn find(stands: &[(u32, Stand)], node: u32) -> Option<&Stand> {
+            let mut stands = stands.iter();
+            stands.find_map(|(it, stand)| (*it == node).then_some(stand))
+        }
+        let pages = stands.iter().filter_map(|(node, now)| {
+            let page = &self.surfaces.get(node)?.tiles;
+            let was = find(&self.stands, *node);
+            Some(Stood { page, now, was })
+        });
+        let gone = self.stands.iter();
+        let gone = gone.filter(|(node, _)| find(stands, *node).is_none());
+        let gone: Vec<&Stand> = gone.map(|(_, stand)| stand).collect();
+        again(size, &pages.collect::<Vec<_>>(), &gone)
+    }
+
+    /// Makes a surface that is moved by `at`, and those in it, ready to be drawn, and adds where they are
+    /// to `stands`. Whether a whole frame can show what is in `clip` of them.
+    fn ready(
+        &mut self,
+        size: Size,
+        node: u32,
+        at: [i32; 2],
+        clip: [i32; 4],
+        look: Look,
+        stands: &mut Vec<(u32, Stand)>,
+    ) -> bool {
+        let Some(mut surface) = self.surfaces.remove(&node) else {
+            return true;
+        };
+        self.update(node, &mut surface, look);
+        let scrolled = self.scrolled(look.scale);
+        let shows = node == PAGE || meets(surface.extent, at, clip);
+        let places = shows.then(|| surface.tiles.places(at, clip, &scrolled));
+        if shows {
+            let stand = surface.tiles.stand(size, at, clip, &scrolled);
+            stands.push((node, stand));
+        }
+        self.surfaces.insert(node, surface);
+        places.into_iter().flatten().all(|place| {
+            if place.clip[0] >= place.clip[2] || place.clip[1] >= place.clip[3] {
+                return true;
+            }
+            let moved = self.moved(place.node);
+            let by = moved.map_or([0; 2], |moved| moved.by);
+            let at = [0, 1].map(|i| place.offset[i] + by[i]);
+            let fill = moved.map(|moved| moved.fill);
+            let look = Look { fill, ..look };
+            if moved.is_some() && place.round.is_none() {
+                return self.ready(size, place.node, at, place.clip, look, stands);
+            }
+            let Some(mut surface) = self.surfaces.remove(&place.node) else {
+                return true;
+            };
+            self.update(place.node, &mut surface, look);
+            // A turn or a scale can take it as far as its own size beyond its edges.
+            let [left, top, right, bottom] = surface.extent;
+            let (width, height) = (right - left, bottom - top);
+            let around = [left - width, top - height, right + width, bottom + height];
+            self.surfaces.insert(place.node, surface);
+            !meets(around, at, place.clip)
+        })
+    }
+
+    /// Adds what is in `clip` of a surface that is moved by `at` to a frame, and what is in it, which a
+    /// scroller that is stretched may hold. Whether a picture is still to come.
+    fn add(
+        &mut self,
+        whole: &mut Whole,
+        node: u32,
+        at: [i32; 2],
+        clip: [i32; 4],
+        look: Look,
+        holds: bool,
+    ) -> bool {
+        let Some(mut surface) = self.surfaces.remove(&node) else {
+            return false;
+        };
+        let scrolled = self.scrolled(look.scale);
+        let places = surface.tiles.places(at, clip, &scrolled);
+        let (mut spans, wanted) = surface.tiles.whole(whole, at, clip, &scrolled);
+        self.ask(&mut surface, wanted);
+        let mut busy = !surface.asked.is_empty();
+        let count = places.len();
+        for (over, place) in places.into_iter().enumerate() {
+            surface.tiles.draw(whole, &mut spans, over);
+            whole.hold(holds || spans.holds(over));
+            let Some(Moved { by, fill, .. }) = self.moved(place.node) else {
+                continue;
+            };
+            let at = [0, 1].map(|i| place.offset[i] + by[i]);
+            let extent = self.surfaces.get(&place.node).map(|it| it.extent);
+            if extent.is_some_and(|extent| meets(extent, at, place.clip)) {
+                let fill = Some(fill);
+                let holds = holds || spans.holds(over);
+                let look = Look { fill, ..look };
+                busy |= self.add(whole, place.node, at, place.clip, look, holds);
+            }
+            whole.hold(holds);
+        }
+        surface.tiles.draw(whole, &mut spans, count);
+        self.surfaces.insert(node, surface);
+        busy
+    }
+
+    /// Where a scroller shows that is in a surface which is moved by `at` and shows in `clip`, or in one
+    /// in that.
+    fn port(
+        &self,
+        scroller: u32,
+        node: u32,
+        at: [i32; 2],
+        clip: [i32; 4],
+        scale: f32,
+    ) -> Option<Port> {
+        let tiles = &self.surfaces.get(&node)?.tiles;
+        let scrolled = self.scrolled(scale);
+        let port = tiles.port(scroller, at, clip, &scrolled);
+        port.or_else(|| {
+            let mut places = tiles.places(at, clip, &scrolled).into_iter();
+            places.find_map(|place| {
+                let by = self.moved(place.node)?.by;
+                let at = [0, 1].map(|i| place.offset[i] + by[i]);
+                self.port(scroller, place.node, at, place.clip, scale)
+            })
+        })
+    }
+
+    fn pull(&self, port: &Port, by: [f32; 2], scale: f32) -> Pull {
+        let (x, y, width, height) = self.scene.window_frame(port.node).unwrap_or_default();
+        let corner = [0, 1].map(|i| ([x, y][i] * scale).round() + port.offset[i] as f32);
+        let size = [width, height].map(|side| (side * scale).round());
+        let clip = std::array::from_fn(|i| match i {
+            0 | 1 => port.clip[i].max(corner[i] as i32),
+            _ => port.clip[i].min((corner[i - 2] + size[i - 2]) as i32),
+        });
+        Pull {
+            node: port.node,
+            corner,
+            size,
+            by,
+            clip,
+            again: false,
+        }
+    }
+
+    fn moved(&self, node: u32) -> Option<Moved> {
+        let mut moves = self.roots.values().flatten();
+        moves.find(|moved| moved.node == node).copied()
+    }
+
+    /// Lets go of the tiles of the page and of the boxes in it, but not of a dialog's.
+    fn drop_tiles(&mut self) {
+        let mut nodes = vec![PAGE];
+        while let Some(node) = nodes.pop() {
+            if let Some(surface) = self.surfaces.get_mut(&node) {
+                nodes.extend(surface.tiles.apart());
+                self.gpu.drop_tiles(surface);
+            }
+        }
+        for (_, surface) in &mut self.ended {
+            self.gpu.clear(surface);
         }
     }
 
@@ -480,6 +773,49 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&node) else {
             return false;
         };
+        self.update(node, &mut surface, look);
+        let scrolled = self.scrolled(look.scale);
+        let mut busy = false;
+        if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
+            if !self.roots.contains_key(&node) {
+                surface.tiles.look_at(window(surface.extent, at, size));
+            }
+            let (wanted, more) = surface.draw(&mut self.gpu, size, ground, scrolled);
+            self.ask(&mut surface, wanted);
+            busy = more || !surface.asked.is_empty();
+        } else {
+            surface.skip();
+        }
+        let parts = surface.parts.clone();
+        self.surfaces.insert(node, surface);
+        for part in parts {
+            let moved = self.moved(part.node);
+            let by = moved.map_or([0; 2], |moved| moved.by);
+            let fill = moved.map(|moved| moved.fill);
+            let at = std::array::from_fn(|i| at[i] + part.offset[i] + by[i]);
+            busy |= self.show(part.node, at, size, None, Look { fill, ..look });
+        }
+        busy
+    }
+
+    /// How far each scroller has moved its content, in device pixels.
+    fn scrolled(&self, scale: f32) -> impl Fn(u32) -> [i32; 2] + use<> {
+        let by = |by: &f32| -(by * scale).round() as i32;
+        let all = self.scrolled.iter();
+        let all: QuickMap<u32, [i32; 2]> =
+            all.map(|(node, [x, y])| (*node, [by(x), by(y)])).collect();
+        move |node| all.get(&node).copied().unwrap_or_default()
+    }
+
+    /// Asks for pictures. The host gives again what is missing, and has this drawn then.
+    fn ask(&mut self, surface: &mut Surface, wanted: Vec<RasterKey>) {
+        let there = wanted.iter().filter(|key| self.workers.has(key));
+        surface.asked.extend(there);
+        self.workers.ask(wanted);
+    }
+
+    /// Reads and lowers a surface again if the scene or its look has changed.
+    fn update(&mut self, node: u32, surface: &mut Surface, look: Look) {
         if surface.changed {
             let others = self.surfaces.keys().copied().filter(|&other| other != PAGE);
             let part = Part {
@@ -493,38 +829,8 @@ impl View {
             (surface.changed, surface.lowered) = (false, None);
         }
         if surface.lowered != Some(look) {
-            self.lower(node, &mut surface, look);
+            self.lower(node, surface, look);
         }
-        let scrolled = |node: u32| match self.scrolled.get(&node) {
-            Some(by) => by.map(|by| -(by * look.scale).round() as i32),
-            None => [0, 0],
-        };
-        let mut busy = false;
-        if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
-            if !self.roots.contains_key(&node) {
-                surface.tiles.look_at(window(surface.extent, at, size));
-            }
-            let (wanted, more) = surface.draw(&mut self.gpu, size, ground, scrolled);
-            // The host gives again what is missing, and has this drawn then.
-            surface
-                .asked
-                .extend(wanted.iter().filter(|key| self.workers.has(key)));
-            self.workers.ask(wanted);
-            busy = more || !surface.asked.is_empty();
-        } else {
-            surface.skip();
-        }
-        let parts = surface.parts.clone();
-        self.surfaces.insert(node, surface);
-        for part in parts {
-            let mut moves = self.roots.values().flatten();
-            let moved = moves.find(|moved| moved.node == part.node);
-            let by = moved.map_or([0; 2], |moved| moved.by);
-            let fill = moved.map(|moved| moved.fill);
-            let at = std::array::from_fn(|i| at[i] + part.offset[i] + by[i]);
-            busy |= self.show(part.node, at, size, None, Look { fill, ..look });
-        }
-        busy
     }
 
     fn lower(&mut self, node: u32, surface: &mut Surface, look: Look) {
@@ -616,6 +922,11 @@ impl View {
             self.said.insert(why);
         }
     }
+}
+
+/// Whether a box that is moved by `at` has a pixel in `clip`.
+fn meets(extent: [i32; 4], at: [i32; 2], clip: [i32; 4]) -> bool {
+    (0..2).all(|i| extent[i] + at[i] < clip[i + 2] && extent[i + 2] + at[i] > clip[i])
 }
 
 /// Whether a box that is moved is on the screen or less than one from it. A turn or a scale can take

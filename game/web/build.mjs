@@ -248,7 +248,7 @@ export function withoutTimestamps(source) {
 }
 export function withoutCompute(source, checkRing = true) {
   const out = withoutFlag(source, 'computeCommands', 'COMPUTE');
-  if (checkRing) assert(!/createComputePipelineAsync|beginComputePass|dispatchWorkgroups|BufferReadback|CreateTextureViewMip|StorageReadWrite|STORAGE_BINDING/.test(out), 'a compute gate was not removed; fix: guard compute code behind computeCommands');
+  if (checkRing) assert(!/createComputePipelineAsync|beginComputePass|dispatchWorkgroups|BufferReadback|CreateTextureViewMip|StorageReadWrite|STORAGE_BINDING|storage texture descriptor|unsupported storage format/.test(out), 'a compute gate was not removed; fix: guard compute code behind computeCommands');
   else assert(!/STORAGE_BINDING|commandReaders\[3[1-9]\]|texture-formats-tier1/.test(out), 'a compute gate was not removed; fix: guard compute readers and storage formats behind computeCommands');
   return out;
 }

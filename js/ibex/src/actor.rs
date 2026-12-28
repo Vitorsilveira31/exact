@@ -213,9 +213,13 @@ impl IbexActorRuntime {
         }
         crate::check_profile(&module.module().bytes, None)?;
         if *config != engine.config {
-            let fixed = engine.fixed_now_ms;
+            let clock = engine.clock.clone();
             *engine = IbexEngine::new(config.clone())?;
-            engine.fixed_now_ms = fixed;
+            engine.clock = clock;
+        }
+        #[cfg(feature = "test-zone")]
+        if let Some(crate::clock::Clock::Test(zone)) = carrier.map(|app| &app.engine().clock) {
+            engine.clock = crate::clock::Clock::Test(zone.clone());
         }
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();
@@ -229,7 +233,7 @@ impl IbexActorRuntime {
             .as_ref()
             .zip(local.as_ref())
             .map(|(binding, host)| binding.bind(host.clone()));
-        let fixed = Rc::new(Cell::new(engine.fixed_now_ms));
+        let fixed = Rc::new(Cell::new(engine.clock.fixed()));
         let read = fixed.clone();
         let state = engine.host_state.clone();
         let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
@@ -601,10 +605,10 @@ impl IbexActorRuntime {
         if let Some(engine) = &mut self.engine {
             let fixed = Some(self.now_ms);
             if let Some(realm) = &self.realm {
-                engine.fixed_now_ms = fixed;
+                engine.clock = crate::clock::Clock::Fixed(self.now_ms);
                 realm.fixed.set(fixed);
                 let vm = engine.pooled_vm.as_mut().unwrap();
-                crate::clock::bind(vm, realm.clock, fixed, engine.counters.clone());
+                crate::clock::bind(vm, realm.clock, &engine.clock, engine.counters.clone());
             } else {
                 engine.set_fixed_now_ms(fixed);
             }

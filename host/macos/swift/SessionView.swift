@@ -505,7 +505,7 @@ final class SessionView: SessionViewBase {
       drainEventStreams(self)
       drainHapticCommands(self)
       let err = sessionError()
-      completeModuleCommands(self, err.isEmpty)
+      completeMacModuleCommands(self, err.isEmpty)
       if err.isEmpty {
         finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
@@ -515,6 +515,9 @@ final class SessionView: SessionViewBase {
       }
       return
     }
+    // Capture calls published between the first pump and this mailbox drain
+    // while the previous scene still owns its views.
+    captureMacViewCommands(self)
     let revision = Revision(raw)
     var ack = ExactSceneAcknowledgement(
       session: revision.header.session,
@@ -543,7 +546,7 @@ final class SessionView: SessionViewBase {
         if accepted { finishSelectPicks() }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
-        completeModuleCommands(self, accepted)
+        completeMacModuleCommands(self, accepted)
         settleMacAccessory(self)
         viewport.applied(self, session, revision)
         let fit = routeSheets.settle(self, beforeCommit: outermost && accepted)
@@ -591,7 +594,7 @@ final class SessionView: SessionViewBase {
     } catch {
       geometryObservers.applied(self, revision, false)
       MacImageResults.finish(self, false)
-      completeModuleCommands(self, false)
+      completeMacModuleCommands(self, false)
       // Other factories in this revision may already have queued events.
       for view in views.values { retireMacNativeView(view) }
       let refused = exact_session_refuse(session, &ack)

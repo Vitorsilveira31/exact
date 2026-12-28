@@ -20,7 +20,7 @@ final class Observe: XCTestCase {
     app.buttons["Restore"].tap()
     XCTAssertTrue(wheel.waitForExistence(timeout: 10), app.debugDescription)
     app.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: "45")
-    app.navigationBars["Time"].buttons["Done"].tap()
+    dismissWheel()
     XCTAssertTrue(
       app.staticTexts["Time is 08:45"].waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertFalse(app.buttons["Attachment"].exists, app.debugDescription)
@@ -47,6 +47,11 @@ final class Observe: XCTestCase {
     XCTAssertTrue(choose.isHittable)
   }
 
+  func dismissWheel() {
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    XCTAssertTrue(app.pickerWheels.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+  }
+
   func testQuarter() {
     continueAfterFailure = false
     app.launch()
@@ -55,10 +60,20 @@ final class Observe: XCTestCase {
     quarter.tap()
     let minutes = app.pickerWheels.element(boundBy: 1)
     XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.otherElements["PopoverDismissRegion"].exists, app.debugDescription)
+    dismissWheel()
+    XCTAssertTrue(app.staticTexts["Quarter at 08:07"].exists, app.debugDescription)
+    quarter.tap()
+    XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
     // The app holds 08:07, which is no quarter.
     XCTAssertTrue((minutes.value as? String)?.hasPrefix("00") == true, app.debugDescription)
-    minutes.adjust(toPickerWheelValue: "45")
     app.navigationBars["Quarter"].buttons["Done"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Quarter at 08:00"].waitForExistence(timeout: 5), app.debugDescription)
+    quarter.tap()
+    XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
+    minutes.adjust(toPickerWheelValue: "45")
+    dismissWheel()
     XCTAssertTrue(
       app.staticTexts["Quarter at 08:45"].waitForExistence(timeout: 5), app.debugDescription)
   }

@@ -196,6 +196,8 @@ pub(crate) fn sample(plan: &Plan) -> String {
             "firstDayOfWeek" => "week?.firstDay??7",
             "resolvedLocale" => locale,
             "direction" => &direction,
+            // A test without a host has no other seed.
+            "seed" if plan.facts.test_hooks => "0",
             "seed" => "wallSeed??=crypto.getRandomValues(new Uint32Array(1))[0]",
             _ => unreachable!("admitted clock field"),
         })

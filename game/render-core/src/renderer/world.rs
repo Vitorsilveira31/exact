@@ -86,6 +86,8 @@ impl Renderer {
         // A restore rereads every look and breaks every replaced pose.
         let over = !same || looks.starts_over(self.serial);
         if over || sim.tick() != self.tick || self.fault(RenderFault::CountsPresents) {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.expire_spare(sim.tick());
             self.poses.turn();
         }
         if !same {

@@ -408,6 +408,10 @@ pub enum LayoutInterior {
     FieldInsets([i32; 4]),
 }
 
+/// The baseline, 1 point above its box, of a text whose host was not asked for one, and of a box
+/// that takes its baseline from such a text. `LayoutDriver::text_baseline` asks.
+pub const BASELINE_NOT_KNOWN: i32 = -64;
+
 /// One node's settled geometry emitted by `LayoutDriver::flush` when it changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutDelta {
@@ -415,7 +419,8 @@ pub struct LayoutDelta {
     pub rect: Rect,
     pub baseline: i32,
     /// A measured leaf's first baseline from its content top, as the host measured
-    /// it; zero for any other box. The box's `baseline` is held inside its height.
+    /// it; zero for any other box. The box's `baseline` is held inside its height. Either can be
+    /// `BASELINE_NOT_KNOWN`.
     pub first_line: i32,
     /// The size a text shrank to in its box (`text-fit`), in 1/64 px; zero at its own size.
     #[cfg(exact_text_fit)]
@@ -703,6 +708,13 @@ pub trait LayoutDriver: core::any::Any {
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, _id: SlotId) -> bool {
         false
+    }
+
+    /// The first baseline of a measured text from the top of its box, in 1/64 points. The host is
+    /// asked where layout did not, and the text keeps the answer.
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn text_baseline(&self, _id: SlotId) -> Option<i32> {
+        None
     }
 
     /// Update the host font/typography environment revision so cached Tier-2

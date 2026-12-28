@@ -3,6 +3,9 @@
 mod device_frames;
 #[path = "draw_states.rs"]
 mod draw_states;
+#[allow(dead_code)] // The build uses only the shader source.
+#[path = "../../../wgpu/tests/fixtures/dynamic.rs"]
+mod dynamic;
 #[path = "fixtures.rs"]
 mod fixtures;
 #[path = "generated_frames.rs"]
@@ -20,7 +23,9 @@ pub fn main() {
         "tests/support/bake_corpus.rs",
         "tests/support/device_frames.rs",
         "tests/support/draw_states.rs",
+        "../wgpu/tests/fixtures/heap.wgsl",
         "../wgpu/tests/fixtures/arrays.rs",
+        "../wgpu/tests/fixtures/dynamic.rs",
         "../wgpu/tests/fixtures/render_modes.rs",
         "../wgpu/tests/fixtures/packed_upload.rs",
         "../wgpu/tests/fixtures/blend_constant.rs",
@@ -188,6 +193,15 @@ pub fn main() {
         let layout_refs: Vec<_> = layouts.iter().map(Vec::as_slice).collect();
         emit_shader(&mut generated, &wgsl, &layout_refs, Specialization::Baked);
     }
+    generated.push_str(
+        "] }\npub(super) fn baked_bindings() -> Vec<(&'static str, BakedVulkanShader)> { vec![\n",
+    );
+    for wgsl in [
+        dynamic::SOURCE,
+        include_str!("../../../wgpu/tests/fixtures/heap.wgsl"),
+    ] {
+        emit_shader(&mut generated, wgsl, &[&[]], Specialization::Baked);
+    }
     generated.push_str("] }\n");
 
     let compute_wgsl = r#"
@@ -216,11 +230,38 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
+@group(1) @binding(0) var other_mip: texture_storage_2d<r32float, write>;
+
+@compute @workgroup_size(1)
+fn write_pair() {
+    textureStore(dst_mip, vec2i(0, 0), vec4f(1.0));
+    textureStore(other_mip, vec2i(1, 0), vec4f(2.0));
+}
+
 @compute @workgroup_size(1, 1, 1)
 fn read_mip1(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x == 0u) {
         data[4] = bitcast<u32>(textureLoad(src_mip, vec2<i32>(0, 0), 0).r);
     }
+}
+"#;
+    let atomic_wgsl = r#"
+@group(0) @binding(0) var depth: texture_storage_2d<r32uint, atomic>;
+@group(0) @binding(1) var<storage, read_write> result: array<u32>;
+
+@compute @workgroup_size(1)
+fn clear() {
+    textureStore(depth, vec2i(0), vec4u(0xffffffffu));
+}
+
+@compute @workgroup_size(64)
+fn reduce(@builtin(global_invocation_id) id: vec3u) {
+    textureAtomicMin(depth, vec2i(0), 300u - id.x);
+}
+
+@compute @workgroup_size(1)
+fn resolve() {
+    result[0] = textureLoad(depth, vec2i(0)).x;
 }
 "#;
     let reduction_wgsl = r#"
@@ -327,6 +368,7 @@ fn fs(v: Vertex) -> @location(0) vec4<f32> { return v.color; }
     use Specialization::{Baked, Native};
     for (name, wgsl, layouts, mode) in [
         ("baked_compute", compute_wgsl, &[][..], Baked),
+        ("baked_atomic", atomic_wgsl, &[], Baked),
         ("baked_reduction", reduction_wgsl, &[], Baked),
         ("baked_buffer_reduction", buffer_reduction_wgsl, &[], Baked),
         ("baked_texels", texels_wgsl, &[], Baked),

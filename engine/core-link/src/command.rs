@@ -184,6 +184,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-shared-settings", |plan| {
         plan.root_settings_required() && link::plan_opens_android_windows(plan)
     }),
+    ("--has-sheet-stops", native_tables::limits_sheet_stops),
     ("--has-show-picker", features::uses_show_picker),
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),

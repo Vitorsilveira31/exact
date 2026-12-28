@@ -1226,3 +1226,72 @@ fn seeded_canvas_button_receives_the_release() {
     drop(app);
     thread.join().unwrap();
 }
+
+#[test]
+fn seeded_canvas_app_hears_the_size_of_a_box() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state size = ""
+  action sized(w: number, h: number):
+    size = `${w} by ${h}`
+  view:
+    column:
+      column id="box" width=40 height=20 padding=2 box-sizing="border-box" resize=sized
+      text size id="size"
+      if size == "none":
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let first = crate::paint::paint(&app.surface().view);
+    app.hold();
+    app.present(first, &[]).unwrap();
+    let node = named(&app.display, "box");
+    let target = Target {
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+        visit: 1,
+    };
+    app.input(Action::Resize(target)).unwrap();
+    app.picture(0.).unwrap();
+    assert_eq!(
+        crate::paint::label(&app.scene, named(&app.display, "size")),
+        "36 by 16"
+    );
+    drop(app);
+    thread.join().unwrap();
+}
+
+/// The second box hears its size when the frame with that size is on screen.
+#[test]
+fn seeded_canvas_app_reports_a_size_after_the_frame_that_shows_it() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state log = ""
+  state tall = false
+  action grow(w: number, h: number):
+    tall = true
+  action sized(w: number, h: number):
+    log = `${log} ${h}`
+  view:
+    column:
+      column height=10 flex-shrink=0 resize=grow
+      column height=(tall ? 50 : 20) flex-shrink=0 resize=sized
+      text log id="log"
+      if log == "none":
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let mut sizes = worker::sizes::Sizes::default();
+    let mut logs = Vec::new();
+    for _ in 0..4 {
+        let painted = crate::paint::paint(&app.surface().view);
+        app.hold();
+        app.present(painted, &[]).unwrap();
+        sizes.report(&mut app, 1).unwrap();
+        app.picture(0.).unwrap();
+        logs.push(crate::paint::label(&app.scene, named(&app.display, "log")));
+    }
+    assert_eq!(logs, ["", " 50", " 50", " 50"]);
+    drop(app);
+    thread.join().unwrap();
+}

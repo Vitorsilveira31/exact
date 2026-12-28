@@ -785,7 +785,12 @@ extension SessionView { var layers: [UInt32: CALayer] { [:] } }
   }
 }
 "#);
-    activation::emit(&mut source, "extension SceneButton", false);
+    let clipped = activation::Activation {
+        menu: false,
+        press_detail: false,
+        clip: true,
+    };
+    activation::emit(&mut source, "extension SceneButton", clipped);
     fs::write(&harness, source).unwrap();
     compile_swift(
         &[

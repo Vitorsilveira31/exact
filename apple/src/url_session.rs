@@ -32,6 +32,11 @@ pub(crate) type Start =
 /// Resume once under the ticket lock, then cancel and release on drop.
 pub(crate) type Control = unsafe extern "C" fn(*mut c_void, bool);
 
+/// Only the sender of a background wake has no callbacks for app files.
+#[cfg(any(exact_app_upload, exact_app_download, test))]
+const NO_WAKE_FILES: &str =
+    "A background task cannot send or save an app file. Do this transfer while the app is in the foreground";
+
 #[derive(Clone)]
 pub(crate) struct Sender<C> {
     pub(crate) owner: std::sync::Weak<HttpCalls<C>>,
@@ -201,7 +206,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
 
     #[cfg(any(exact_app_upload, test))]
     fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
-        let upload = self.upload.ok_or("the host installed no file sender")?;
+        let upload = self.upload.ok_or(NO_WAKE_FILES)?;
         exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
@@ -217,7 +222,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         &self,
         path: &str,
     ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
-        let to = (self.download.as_ref()).ok_or("the app has no folder")?;
+        let to = (self.download.as_ref()).ok_or(NO_WAKE_FILES)?;
         exact_js_ibex::download::stage(&to.folder, path)
     }
 

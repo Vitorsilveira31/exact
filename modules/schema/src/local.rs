@@ -393,7 +393,8 @@ pub fn interface(app: &Path, package_id: &str) -> Result<ModuleSchema, String> {
 
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
-    let (unit, _) = Workspace::read(app, package_id)?;
+    let (mut unit, _) = Workspace::read(app, package_id)?;
+    install::document_declaration(&mut unit.schema);
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
     doc["shapeOrigins"] = serde_json::json!(unit.origins);

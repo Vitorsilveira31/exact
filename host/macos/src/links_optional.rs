@@ -312,6 +312,13 @@ let macKeyFlags = SceneFlag.fieldKey
     crate::links_desktop::emit_spoken_details(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     crate::links_desktop::emit_spinbuttons(selected, swift);
+    if selected.archive_plan.mac_meter {
+        header.push_str(
+            "bool exact_snapshot_meter(const void *, uint32_t, float *, float *, float *);\n",
+        );
+        header.push_str("bool exact_revision_meter(const void *, size_t, uint32_t *);\n");
+        swift.push_str(include_str!("../swift/Meter.swift"));
+    }
     crate::links_desktop::emit_button_spinner(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};

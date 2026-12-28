@@ -764,6 +764,10 @@
   {
    "property": "tabPlacement",
    "reason": "Remove `tabPlacement` outside iOS."
+  },
+  {
+   "property": "listRotor",
+   "reason": "Remove `-exact-rotor` outside iOS."
   }
  ],
  "View": {

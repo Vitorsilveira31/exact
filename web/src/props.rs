@@ -144,6 +144,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),

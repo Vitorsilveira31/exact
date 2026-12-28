@@ -13,6 +13,7 @@ internal val SceneState.shared get() = SharedElementsStub
 
 internal object SharedElementsStub {
     var view: ExactCanvasView? = null
+    val flying get() = false
     fun moves(scene: SceneState) = false
     fun read(scene: SceneState, node: SceneNode, buf: ByteBuffer) {}
     fun leave(scene: SceneState, ids: IntArray) {}

@@ -469,6 +469,14 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
         || (provider == Origin && extended_origin)
 }
 
+/// Whether the plan uses what an installed presenter of the same protocol may not know.
+fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
+    api::field_groups(plan)
+        || plan.reads_focus_pairs()
+        || plan.reads_event_facts()
+        || api::names_client(plan)
+}
+
 fn stamp(
     root: &Path,
     output: &Path,
@@ -566,9 +574,7 @@ fn stamp(
         || app.images.photos()
         || app.surfaces.is_some()
         || needs_verification(provider, extended_origin)
-        || api::field_groups(plan)
-        || plan.reads_focus_pairs()
-        || plan.reads_event_facts()
+        || plan_needs_verification(plan)
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")

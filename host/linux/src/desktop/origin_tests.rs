@@ -18,6 +18,8 @@ mod pointers;
 mod requests;
 #[path = "origin_tests/scroll.rs"]
 mod scroll;
+#[path = "origin_tests/sizes.rs"]
+mod sizes;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 

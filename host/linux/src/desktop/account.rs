@@ -342,6 +342,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         std::mem::take(&mut self.view.closes)
     }
 
+    #[cfg(feature = "commands")]
+    fn take_unselect(&mut self) -> bool {
+        std::mem::take(&mut self.view.unselect)
+    }
+
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }

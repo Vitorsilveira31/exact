@@ -408,6 +408,12 @@ open class ExactNativeInstance {
   }
 
   open func setProps(_ props: [String: String]) throws {}
+  /// Generated views override this for commands that declare a result.
+  open func commandReply(_ name: String, args: [String: Any]) throws -> Data {
+    try command(name, args: args)
+    return Data("null".utf8)
+  }
+
   open func command(_ name: String, args: [String: Any]) throws {
     throw NSError(
       domain: "ExactNativeInstance", code: 1,

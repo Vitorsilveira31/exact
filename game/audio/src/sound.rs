@@ -202,8 +202,16 @@ impl Audio {
                     w.u8(0);
                     w.bool(s.stereo);
                     w.u32(s.rate);
-                    w.len(s.data.len() * 2);
-                    s.data.iter().for_each(|x| w.i16(*x));
+                    w.len(s.iter().len() * 2);
+                    match &s.data {
+                        Pcm::Shared(data) => data.iter().for_each(|x| w.i16(*x)),
+                        Pcm::Static { bytes, .. } => {
+                            w.raw(bytes);
+                            for _ in s.data.len()..s.iter().len() {
+                                w.i16(0);
+                            }
+                        }
+                    }
                 }
                 Source::Oscillator(o) => {
                     w.u8(1 + o.wave as u8);
@@ -351,7 +359,7 @@ fn read_source(r: &mut Reader, kind: u8) -> Result<Source, DecodeError> {
             Source::Samples(Samples {
                 stereo,
                 rate,
-                data: data.collect(),
+                data: Pcm::Shared(data.collect()),
             })
         }
         1..=4 => {
@@ -389,7 +397,38 @@ pub struct Samples {
     pub stereo: bool,
     /// Frames a second.
     pub rate: u32,
-    pub data: Arc<[i16]>,
+    pub(crate) data: Pcm,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Pcm {
+    Shared(Arc<[i16]>),
+    Static {
+        bytes: &'static [u8],
+        pad_frames: u32,
+    },
+}
+
+impl Pcm {
+    fn len(&self) -> usize {
+        match self {
+            Self::Shared(data) => data.len(),
+            Self::Static { bytes, .. } => bytes.len() / 2,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn sample(&self, index: usize) -> i16 {
+        match self {
+            Self::Shared(data) => data[index],
+            Self::Static { bytes, .. } => bytes
+                .as_chunks::<2>()
+                .0
+                .get(index)
+                .copied()
+                .map_or(0, i16::from_le_bytes),
+        }
+    }
 }
 
 impl Samples {
@@ -397,7 +436,7 @@ impl Samples {
         Samples {
             stereo: false,
             rate,
-            data: data.into(),
+            data: Pcm::Shared(data.into()),
         }
     }
 
@@ -406,13 +445,41 @@ impl Samples {
         Samples {
             stereo: true,
             rate,
-            data: data.into(),
+            data: Pcm::Shared(data.into()),
         }
     }
 
-    /// Frames: samples per channel.
+    /// Borrows signed little-endian 16-bit PCM without a file header.
+    /// The last `pad_frames` frames are silent and need no storage.
+    pub fn mono_le16(rate: u32, bytes: &'static [u8], pad_frames: u32) -> Samples {
+        Samples {
+            stereo: false,
+            rate,
+            data: Pcm::Static { bytes, pad_frames },
+        }
+    }
+
+    /// Like [`Self::mono_le16`], with left then right in each frame.
+    pub fn stereo_le16(rate: u32, bytes: &'static [u8], pad_frames: u32) -> Samples {
+        Samples {
+            stereo: true,
+            ..Self::mono_le16(rate, bytes, pad_frames)
+        }
+    }
+
+    /// Interleaved sample values, including any trailing silence.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = i16> + '_ {
+        let len = self.frames().saturating_mul(1 + self.stereo as usize);
+        (0..len).map(|index| self.data.sample(index))
+    }
+
+    /// Frames per channel, including any trailing silence.
     pub fn frames(&self) -> usize {
-        self.data.len() / (1 + self.stereo as usize)
+        let frames = self.data.len() / (1 + self.stereo as usize);
+        match self.data {
+            Pcm::Shared(_) => frames,
+            Pcm::Static { pad_frames, .. } => frames.saturating_add(pad_frames as usize),
+        }
     }
 }
 
@@ -687,12 +754,18 @@ impl Source {
         };
         match self {
             Source::Samples(s) if s.rate == 0 => Some("samples have a rate above zero"),
+            Source::Samples(s) if matches!(s.data, Pcm::Static { bytes, .. } if bytes.len() % 2 == 1) => {
+                Some("16-bit PCM holds two bytes per sample")
+            }
             Source::Samples(s) if s.frames() == 0 => Some("samples hold one frame or more"),
             Source::Samples(s) if s.stereo && s.data.len() % 2 == 1 => {
                 Some("stereo samples hold a left and a right for each frame")
             }
             Source::Samples(s) if s.frames() >= 1 << 31 => {
                 Some("samples hold fewer than 2^31 frames")
+            }
+            Source::Samples(s) if s.stereo && s.frames() > u32::MAX as usize / 4 => {
+                Some("stereo samples fit in a 32-bit byte length")
             }
             Source::Oscillator(o) if !(o.hz.is_finite() && o.hz > 0.0) => {
                 Some("an oscillator's frequency is finite and above zero")

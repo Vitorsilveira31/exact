@@ -143,13 +143,11 @@ struct CachedEntry {
     module: CachedModule,
 }
 
-/// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
-/// send `exact:http` requests and change kept secrets, the flag both carriers read, and the
-/// engine's own view of the secrets, which it has when a store backs the module's
-/// `secret.keep` lines.
+/// Only a wake carrier lists a source without a mutation. Its HTTP gate is
+/// independent of the permanently closed secret write gate.
 #[derive(Clone)]
 pub(crate) struct CallGate {
-    pub(crate) sends: Arc<[(String, String)]>,
+    pub(crate) sends: Arc<[(Option<String>, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
@@ -197,7 +195,7 @@ pub struct IbexEngine {
     turn_external_start: Option<usize>,
     last_fuel_spent: u64,
     last_charged_bytes: usize,
-    fixed_now_ms: Option<i64>,
+    clock: clock::Clock,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
     call_gate: Option<CallGate>,
@@ -233,7 +231,7 @@ impl IbexEngine {
             turn_external_start: None,
             last_fuel_spent: 0,
             last_charged_bytes: 0,
-            fixed_now_ms: None,
+            clock: clock::Clock::System,
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
             call_gate: None,
@@ -287,11 +285,10 @@ impl IbexEngine {
         let Some(gate) = &self.call_gate else {
             return GateOpen(None);
         };
-        let sent = target.is_some_and(|target| {
-            gate.sends
-                .binary_search_by(|(m, s)| (m.as_str(), s.as_str()).cmp(&(target, export)))
-                .is_ok()
-        });
+        let sent = gate
+            .sends
+            .binary_search_by(|(m, s)| (m.as_deref(), s.as_str()).cmp(&(target, export)))
+            .is_ok();
         gate.armed.store(sent, Ordering::Release);
         if let Some(secrets) = &gate.secrets {
             if !resumed {
@@ -349,8 +346,13 @@ impl IbexEngine {
 
     /// Update the fixed clock. Passing `None` restores the system clock and zone.
     pub fn set_fixed_now_ms(&mut self, epoch_ms: Option<i64>) {
-        if self.fixed_now_ms != epoch_ms {
-            self.fixed_now_ms = epoch_ms;
+        let clock = epoch_ms.map_or(clock::Clock::System, clock::Clock::Fixed);
+        self.set_clock(clock);
+    }
+
+    fn set_clock(&mut self, clock: clock::Clock) {
+        if self.clock != clock {
+            self.clock = clock;
             self.cached = None;
             self.release_idle_vm();
         }
@@ -582,7 +584,7 @@ impl IbexEngine {
         clock::bind(
             &mut init_vm,
             grants.clock,
-            self.fixed_now_ms,
+            &self.clock,
             init_counters.clone(),
         );
         let read_host = || init_counters.any();
@@ -643,7 +645,7 @@ impl IbexEngine {
                 }
                 init_vm.set_deadline(None);
                 init_vm.host_env_mut().rng = None;
-                clock::bind(&mut init_vm, false, None, init_counters);
+                clock::bind(&mut init_vm, false, &clock::Clock::System, init_counters);
                 // Only a turn-host engine copies its slots to add the turn host's.
                 let captured = match turn_slot {
                     Some(slot) => {
@@ -733,7 +735,7 @@ impl IbexEngine {
             }
             (verified.grants, Some(verified.ibc))
         };
-        let fixed = self.fixed_now_ms;
+        let fixed = self.clock.fixed();
         let callbacks = prelude_callbacks(host_state.clone(), grants, move || fixed);
         if let Some(CachedModule::Template {
             template,
@@ -797,12 +799,7 @@ impl IbexEngine {
                 if vm_mut.print_sink.is_none() {
                     vm_mut.print_sink = Some(Box::new(|_| {}));
                 }
-                clock::bind(
-                    vm_mut,
-                    grants.clock,
-                    self.fixed_now_ms,
-                    self.counters.clone(),
-                );
+                clock::bind(vm_mut, grants.clock, &self.clock, self.counters.clone());
                 vm_mut.host_env_mut().rng =
                     Some(host_state.borrow().host_rng(grants.crypto_random));
                 vm_mut.set_runtime_profile(self.runtime_profile);
@@ -834,12 +831,7 @@ impl IbexEngine {
         let mut vm = Vm::new(self.vm_config()).map_err(|e| self.map_vm_error(e, None))?;
         vm.set_runtime_profile(self.runtime_profile);
         vm.host_env_mut().rng = Some(turn_rng);
-        clock::bind(
-            &mut vm,
-            grants.clock,
-            self.fixed_now_ms,
-            self.counters.clone(),
-        );
+        clock::bind(&mut vm, grants.clock, &self.clock, self.counters.clone());
         let _slots = install_prelude_globals(&mut vm, callbacks, grants)
             .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         if self.web_events {

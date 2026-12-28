@@ -55,6 +55,8 @@ internal class ExactBackdropBlur {
     var recording = false
         private set
 
+    val any: Boolean get() = entries.isNotEmpty()
+
     /** Whether the pass being recorded has come to its box, so all that follows stays out. */
     val stopped: Boolean get() = reached != 0
 

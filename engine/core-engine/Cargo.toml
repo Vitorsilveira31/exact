@@ -42,7 +42,7 @@ pointer-events = []
 context-input = ["exact-engine-api/context-input"]
 # The marks of grouped rows, for a host that draws the lines between them.
 row-lines = []
-# `intersect` from a host that keeps no geometry of its own.
+# `intersect` and `resize` from a host that keeps no geometry of its own.
 intersections = ["exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []
 # Each Markdown text with its styled runs, for a host that draws its paragraphs in cells.
@@ -69,7 +69,8 @@ painted-range = ["form-controls"]
 # `showPicker` for a host in the engine's process that takes the resolved host commands.
 show-picker = []
 color-wells = ["form-controls", "exact-core-plan/color-wells"]
-# The pointer events, for a host that takes them from its native widgets.
+# The pointer events and the selections of paragraphs, for a host that takes them from its
+# native widgets.
 contact-input = ["form-controls", "pointer-events", "exact-engine-api/contact-input"]
 # The declarations that a host reads when it samples transitions and keyframes itself.
 painted-motion = []

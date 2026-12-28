@@ -1,3 +1,5 @@
+#[path = "again_tests.rs"]
+mod again_tests;
 #[path = "gradient_tests.rs"]
 mod gradients;
 #[path = "parts_tests.rs"]
@@ -8,6 +10,8 @@ mod pictures;
 mod shadows;
 #[path = "tiles_tests.rs"]
 mod tiles;
+#[path = "whole_tests.rs"]
+mod whole;
 
 use crate::{
     atlas::{Atlas, MaskKey},

@@ -106,6 +106,23 @@ func mainAxis(_ s: UIScrollView, at destination: CGPoint? = nil) -> (
   width
 }
 
+// UIKit sends no end callback for a direct write. Compare the two positions in
+// the same geometry so an inset or range change cannot finish a scroll.
+@MainActor func reportDirectOffset(_ host: SessionView, _ scroll: UIScrollView, _ start: CGPoint) {
+  let id = UInt32(clamping: scroll.tag)
+  guard host.reports.applying, let scene = host.snapshot, let node = scene.node(id),
+    node.flags & SceneFlag.scrollCompletion != 0
+  else { return }
+  let now = mainAxis(scroll)
+  let old = mainAxis(scroll, at: start).origins
+  func changed(_ across: Bool) -> Bool {
+    old.along(across).position != now.origins.along(across).position
+  }
+  guard changed(now.across) || (snapsAlong(scene, id, !now.across) && changed(!now.across))
+  else { return }
+  host.enqueueScroll(scroll, allowQuiet: false, interactive: false, written: true)
+}
+
 extension SessionView: UIScrollViewDelegate {
   // Invert firstVisibleOffset on the reporting axis of the innermost list.
   func restoreRowOffset(_ scroll: UIScrollView, _ rect: CGRect, _ kind: UInt32) {
@@ -264,12 +281,13 @@ extension SessionView: UIScrollViewDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: item)
   }
   func enqueueScroll(
-    _ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool, ending: Bool = false
+    _ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool, ending: Bool = false,
+    written: Bool = false
   ) {
     let id = UInt32(clamping: scroll.tag)
     let active =
       interactive
-      || (!ending
+      || (!ending && !written
         && (endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true))
     // Flush the prior jump before a new gesture. The flush can replace the snapshot.
     if active && reports.pending[id]?.completed == true && views[id] === scroll {
@@ -306,9 +324,7 @@ extension SessionView: UIScrollViewDelegate {
         || (listens && snapsAlong(snapshot, id, !axis.across)
           && moved(!axis.across, axis.crossMaximum, axis.crossInset))
       {
-        if reports.applying {
-          if listens { reportSwipeWrite(self, id, node.generation, scroll) }
-        } else {
+        if !reports.applying && !placingSwipe(scroll) {
           if mainMoved { markScrollDragMoved(scroll) }
           if listens { reports.moved[id] = node.generation }
         }
@@ -316,7 +332,10 @@ extension SessionView: UIScrollViewDelegate {
     }
     if listens {
       // A jump has no end delegate call. Its queued position is already final.
-      if !active && !reports.applying {
+      if written {
+        reports.moved.removeValue(forKey: id)
+        completed = true
+      } else if !active && !reports.applying {
         completed = reports.moved.removeValue(forKey: id) == node.generation
       }
       if let pending = reports.pending[id], pending.completed,
@@ -493,7 +512,8 @@ private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func resetPagePan(_: some UIScrollView) {}
 private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}
-private func reportSwipeWrite(_: some UIView, _: UInt32, _: UInt32, _: UIScrollView) {}
+
+private func placingSwipe(_: some UIView) -> Bool { false }
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 
 private func moveIntersections(_: some UIView, _: UInt32?) {}

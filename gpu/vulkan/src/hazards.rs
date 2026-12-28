@@ -43,6 +43,8 @@ struct State {
     reads: Stage,
     visible: [Access; STAGES.len()],
     undefined: bool,
+    /// The queue family that gave it to the window system, which shows it.
+    shown_by: Option<u32>,
 }
 
 impl State {
@@ -268,8 +270,7 @@ impl<'a> Accesses<'a> {
                 let barrier = self.images.last_mut().unwrap();
                 barrier.src_queue_family_index = family;
                 barrier.dst_queue_family_index = vk::QUEUE_FAMILY_FOREIGN_EXT;
-                // That system does not give it back, so a later frame does not keep what it has.
-                self.state((id, 0, 0)).layout = Layout::UNDEFINED;
+                self.state((id, 0, 0)).shown_by = Some(family);
             }
         }
     }
@@ -308,9 +309,21 @@ impl<'a> Accesses<'a> {
         write: bool,
     ) {
         for (mip, layer) in subresources(range) {
-            if let Some((old, source)) = self.state((id, mip, layer)).enter(layout, scope, write) {
+            let state = self.state((id, mip, layer));
+            let shown_by = state.shown_by.take();
+            if write && shown_by.is_some() {
+                // A frame that draws into it clears it first.
+                state.layout = Layout::UNDEFINED;
+            }
+            if let Some((old, source)) = state.enter(layout, scope, write) {
                 let one = texture.range(mip, 1, layer, 1);
                 self.image_barrier(texture.raw.raw(), one, old, layout, source, scope);
+                // The window system only reads it, so what it has is still there for a frame that does too.
+                if let Some(family) = shown_by.filter(|_| !write) {
+                    let barrier = self.images.last_mut().unwrap();
+                    barrier.src_queue_family_index = vk::QUEUE_FAMILY_FOREIGN_EXT;
+                    barrier.dst_queue_family_index = family;
+                }
             }
         }
     }

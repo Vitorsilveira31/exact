@@ -844,7 +844,7 @@ tests/search.test.contract: 7 tests, 1 failed
 11 tests, 1 failed
 ```
 
-Exact compiles the app once for all of its files, so one command for many files is much faster than a command for each. If one file cannot be read or has a mistake in its syntax, the others still run. The command fails if any test fails or any file did not run. Keep tests that need a browser in a folder of their own, because `exact test` reports them as `unknown`.
+Exact compiles the app once for all of its files, so one command for many files is much faster than a command for each. If one file cannot be read or has a mistake in its syntax, the others still run. The command fails if any test fails or any file did not run. Keep tests that need a browser in a folder of their own, because `exact test` reports them as `unknown`. Do the same with tests that only `exact test` can run, such as those with `emit`, and leave their folder out of `exact test web`.
 
 A file tests the app in its own folder, then the app in the directory you run from, then the nearest app in a folder above the file. From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take the folder of one app.
 
@@ -929,7 +929,7 @@ test "Add one in the browser" on web:
   expect text "count" == "2"
 ```
 
-Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launch-lines) before the first input or check. The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order.
+Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launch-lines) before the first input or check. The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order that no other route covers. `exactTime().seed` is 0, as in a hostless test.
 
 | Step | What must happen for the step to pass |
 | --- | --- |
@@ -937,6 +937,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `size 390x844` | Set the viewport in CSS pixels. |
 | `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
 | `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. |
+| `prefer permission.notifications granted` | Give or refuse (`denied`) the browser’s permission for notifications. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
@@ -948,9 +949,9 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `clock data`, `clock settle`, `clock +300` | Release what `before data` held, run the work that is due, or move the page’s clock by milliseconds. No time passes in the browser. The step fails if the app refuses a timer’s update. |
 | `resize 844x390` | Change the viewport and wait for the frame that has the new size. What `before data` holds stays held, as in a hostless test. |
 | `reload` | Load the page again at the launch URL, with the storage, date and viewport that the test has reached. Its replies are not held, even if `before data` was active. |
-| `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view: use `scroll` first. |
+| `tap "id"` | If a press at the control’s center would miss it, Exact first [scrolls to it as a person can](#point-type-and-drag-in-a-browser). The center must then hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. |
 | `tap "id" action "name"` | The browser gives the names of the buttons in `aria-actions`. The one with this name is clicked without the pointer, so it can be covered or out of view. |
-| `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. In a `select`, it chooses the enabled option with this value, as in a hostless test. |
+| `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. In a `select`, it chooses the enabled option with this value, as in a hostless test. In a date, time or range input, it chooses a value that the browser’s picker offers. |
 | `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. On any other element, Enter is a key like the rest and needs the focus there. |
 | Other `tap` forms, `scroll`, `pick`, other keys, `append`, `paste`, `copy`, `cut` | [Send the browser’s own pointer, keys, clipboard and files](#point-type-and-drag-in-a-browser). |
 | `burst` | Send the taps, edits and key presses of the block before the page gets any reply. |
@@ -994,7 +995,7 @@ test "The second try succeeds" on web:
   expect state title == "Tea"
 ```
 
-If a call is still running after 10 seconds, the test is `unknown`. The message names the requests without a reply or the next timer of a page that stayed busy, or says that there is neither. While a `setTimeout` or `setInterval` is waiting, Exact cannot tell that a call will never finish. The step ends, and your next check has to find it.
+If a call is still running after 10 seconds, the test is `unknown`. The message names the requests without a reply or the next timer of a page that stayed busy, or says that there is neither. While a `setTimeout` or `setInterval` is waiting, Exact cannot tell that a call will never finish. The step ends, and your next check has to find it. A stream of a module or a package stays open, so a step waits only for its first value.
 
 The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date`, `setTimeout` and `setInterval` in the page. An `every(frame, …)` task runs 60 times in each second of this clock, as in a hostless test. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
 
@@ -1058,7 +1059,9 @@ test "Two fingers enlarge the photo" on web:
   expect layout "photo" width >= 590
 ```
 
-- **A step hits what a person would hit.** If another element covers the point, or the element has `pointer-events: none`, the step fails and names the element that takes the pointer. An element outside the viewport also fails.
+- **A step hits what a person would hit.** If another element covers the point, or the element has `pointer-events: none`, the step fails and names the element that takes the pointer.
+- **A step that names only a control scrolls to it first.** A plain `tap` or one with `modifiers`, `hover`, `dblclick` or `contextmenu`, each `type` that edits, copies or cuts, and `pick` scroll the page and the boxes around the control until a press would reach it. The app gets the `scroll` events, as from a person. A box with `overflow="hidden"` stays where it is, and if it hides the control, the step fails and names the box.
+- **A step about a place does not scroll.** This holds for `at`, `wheel`, `drag`, `dragenter`, `drop` and `pinch`. Use `scroll "id"` first if the place is outside the viewport.
 - **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
 - **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
 - **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.

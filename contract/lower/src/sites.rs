@@ -286,6 +286,8 @@ pub struct Sites {
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
     pub escape_action: Option<Span>,
+    /// First list offering a VoiceOver rotor.
+    pub list_rotors: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.

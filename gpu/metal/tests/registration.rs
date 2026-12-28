@@ -35,8 +35,12 @@ fn bake(source: &str, stride: u64) -> BakedMetalVariant {
 }
 
 fn pipeline_frame(key: ShaderKey, pipeline: bool) -> Frame {
-    let shader = Handle::new(0, 1);
-    let layout_handle = Handle::new(0, 1);
+    pipeline_frame_for_generation(key, pipeline, 1)
+}
+
+fn pipeline_frame_for_generation(key: ShaderKey, pipeline: bool, generation: u32) -> Frame {
+    let shader = Handle::new(0, generation);
+    let layout_handle = Handle::new(0, generation);
     let mut frame = Frame {
         commands: vec![Command::CreateBakedShaderModule(
             shader,
@@ -49,7 +53,7 @@ fn pipeline_frame(key: ShaderKey, pipeline: bool) -> Frame {
         frame.commands.extend([
             Command::CreatePipelineLayout(layout_handle, vec![]),
             Command::CreateRenderPipeline(
-                Handle::new(0, 1),
+                Handle::new(0, generation),
                 PipelineDesc {
                     layout: layout_handle,
                     shader,
@@ -413,4 +417,88 @@ fn refused_native_library_installs_none_of_its_batch() {
             ReplyBody::Committed,
         ]
     );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn render_pipeline_cache_tracks_native_state_across_handles_and_frames() {
+    use Command::*;
+    let original = bake(WGSL, 4);
+    let changed = bake(&WGSL.replace("vec4f(1.0)", "vec4f(0.5)"), 4);
+    let mut first = pipeline_frame(original.key, true);
+    first
+        .commands
+        .push(Destroy(Kind::RenderPipeline, Handle::new(0, 1)));
+    let mut device = MetalDevice::new(Default::default()).unwrap();
+    device
+        .register_shaders(vec![original.clone(), changed.clone()])
+        .unwrap();
+    device.submit(SubmissionId(1), &first);
+    assert_eq!(device.poll().last().unwrap().body, ReplyBody::Committed);
+    assert_eq!(device.counters().pipelines_created, 1);
+
+    let CreateRenderPipeline(_, mut desc) = first.commands[2].clone() else {
+        unreachable!()
+    };
+    let mut next = Frame {
+        bytes: b"----vsfs".to_vec(),
+        commands: vec![],
+    };
+    desc.vertex_entry.offset += 4;
+    desc.fragment_entry.as_mut().unwrap().offset += 4;
+    let mut expected = vec![];
+    let mut pipelines = vec![];
+    for (i, key, mask) in [
+        (1, original.key, 7),
+        (2, original.key, 15),
+        (3, changed.key, 15),
+    ] {
+        let handle = Handle::new(i, 1);
+        desc.shader = Handle::new(i, 1);
+        desc.layout = Handle::new(i, 1);
+        desc.targets[0].write_mask = mask;
+        next.commands.extend([
+            CreateBakedShaderModule(desc.shader, key, Capabilities::default()),
+            CreatePipelineLayout(desc.layout, vec![]),
+        ]);
+        pipelines.push(CreateRenderPipeline(handle, desc.clone()));
+        expected.push(ReplyBody::PipelineReady(handle));
+    }
+    next.commands.extend(pipelines);
+    expected.push(ReplyBody::Committed);
+
+    // The first miss finishes before the second allocation refuses the frame.
+    // Retrying must still compile both misses.
+    device.fail_nth_allocation(2);
+    device.submit(SubmissionId(2), &next);
+    let refused = device.poll();
+    assert!(
+        matches!(refused.as_slice(), [Reply { body: ReplyBody::Refused(r), .. }] if r.command_index == 7),
+        "{refused:?}"
+    );
+    assert_eq!(device.frame_record().calls.pipelines_created, 1);
+    device.submit(SubmissionId(3), &next);
+    assert_eq!(
+        device
+            .poll()
+            .into_iter()
+            .map(|r| r.body)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(device.frame_record().calls.pipelines_created, 2);
+
+    device.lose_device();
+    device.recover_device().unwrap();
+    device.poll();
+    device.reset_counters();
+    let recovered = pipeline_frame_for_generation(original.key, true, device.generation());
+    device.submit(SubmissionId(4), &recovered);
+    let replies = device.poll();
+    assert_eq!(
+        replies.last().unwrap().body,
+        ReplyBody::Committed,
+        "{replies:?}"
+    );
+    assert_eq!(device.counters().pipelines_created, 1);
 }

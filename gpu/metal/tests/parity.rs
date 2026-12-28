@@ -7,6 +7,9 @@ mod blend_constant;
 #[allow(dead_code)]
 #[path = "../../wgpu/tests/fixtures/copy_texture.rs"]
 mod copy_texture;
+#[allow(dead_code)]
+#[path = "../../vulkan/tests/support/device_frames.rs"]
+mod device_frames;
 #[path = "../../wgpu/tests/fixtures/render_modes.rs"]
 mod modes;
 #[path = "support/present_order.rs"]
@@ -319,6 +322,21 @@ fn repeated_native_binds_cost_one_pass_state_change() {
 #[test]
 fn parity_four_sample_msaa_resolve() {
     assert_byte_equal_with_wgpu(&[modes::frame(SampleCount::Four, false, false)]);
+}
+#[test]
+fn depth16_draw_and_sample_after_copy() {
+    let frames = device_frames::frames();
+    for (name, pixel) in [
+        ("depth16 One", [64, 128, 191, 128]),
+        ("sample Depth16Unorm Nearest", [191; 4]),
+    ] {
+        let case = frames.iter().find(|g| g.name == name).unwrap();
+        let images = assert_byte_equal_with_wgpu(std::slice::from_ref(&case.frame));
+        assert!(images.contains(&pixel.repeat(16)));
+        if name.starts_with("sample") {
+            assert!(images.contains(&49151u16.to_le_bytes().repeat(16)));
+        }
+    }
 }
 #[test]
 fn parity_depth_only_and_depth_bias() {

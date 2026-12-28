@@ -11,6 +11,7 @@ internal const val TEXT_SELECTION = false
 internal typealias SelectionOwner = SliderOwner
 
 internal val SceneState.selectionScrolls get() = false
+internal val SceneState.isSelecting get() = false
 internal fun SceneState.selectable(node: SceneNode) = false
 internal fun CanvasHitResult.selectsText(scene: SceneState) = false
 internal fun SceneState.holdText(canvas: ExactCanvasView, hit: CanvasHitResult, event: MotionEvent) {}

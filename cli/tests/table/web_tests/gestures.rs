@@ -8,7 +8,7 @@ const SOURCES: &str = r#"{"app":{"id":"example.test","name":"Test"},"modules":["
 const MANIFEST: &str = r#"{"app":{"id":"example.test","name":"Test"}}"#;
 
 /// The browser reports the lines marked `// wrong`, and no others.
-fn check(files: super::super::Files, suite: &str) {
+pub(super) fn check(files: super::super::Files, suite: &str) {
     let mut files = files.to_vec();
     files.push(("app.test.contract", suite.as_bytes()));
     let files = &files;
@@ -209,7 +209,7 @@ test "a row by its key":
   expect layout "row-150" top >= layout "feed" top
   tap "feed" into "row-900" // wrong: a row with the key "row-900"
 test "below the fold":
-  tap "far" hover // wrong: `scroll`
+  tap "far" at 5 5 // wrong: `scroll`
 test "scroll":
   scroll "far"
   tap "far" at 5 5

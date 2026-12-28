@@ -1175,12 +1175,29 @@ fn native_specializations_share_the_library_and_produce_distinct_results() {
 
 #[test]
 fn volume_mip_upload_and_layered_storage_round_trip() {
+    layered_round_trip(
+        "rgba16float",
+        BindingKind::StorageTextureArrayWriteRgba16Float,
+        BindingKind::TextureArray,
+    );
+}
+
+#[test]
+fn r32float_array_storage_write_then_unfiltered_load() {
+    layered_round_trip(
+        "r32float",
+        BindingKind::StorageTextureArrayWriteR32Float,
+        BindingKind::TextureArrayUnfilterable,
+    );
+}
+
+fn layered_round_trip(layer_format: &str, store: BindingKind, load: BindingKind) {
+    let format = store.storage_format().unwrap();
     let mut f = FrameBuilder::new();
-    let shader = f.push_bytes(
-        br"
+    let source = r"
 @group(0) @binding(0) var src: texture_3d<f32>;
 @group(0) @binding(1) var volume: texture_storage_3d<rgba8unorm,write>;
-@group(0) @binding(2) var layers: texture_storage_2d_array<rgba16float,write>;
+@group(0) @binding(2) var layers: texture_storage_2d_array<LAYER_FORMAT,write>;
 @compute @workgroup_size(1)
 fn fill(@builtin(global_invocation_id) p: vec3u) {
     let c = textureLoad(src, vec3i(p), 0);
@@ -1194,8 +1211,9 @@ fn fill(@builtin(global_invocation_id) p: vec3u) {
 fn gather(@builtin(global_invocation_id) p: vec3u) {
     result[p.z*2u] = u32(textureLoad(v,vec3i(p),0).x);
     result[p.z*2u+1u] = u32(textureLoad(a,vec2i(p.xy),i32(p.z),0).x);
-}",
-    );
+}"
+    .replace("LAYER_FORMAT", layer_format);
+    let shader = f.push_bytes(source.as_bytes());
     let white = f.push_bytes(&[255; 4]);
     let h = |i| Handle::<Texture>::new(i, 1);
     let view = |i| Handle::<TextureView>::new(i, 1);
@@ -1218,11 +1236,7 @@ fn gather(@builtin(global_invocation_id) p: vec3u) {
             },
             layers: if i == 0 { 4 } else { 2 },
             samples: SampleCount::One,
-            format: if i == 2 {
-                Format::Rgba16Float
-            } else {
-                Format::Rgba8Unorm
-            },
+            format: if i == 2 { format } else { Format::Rgba8Unorm },
             usage: TextureUsage::TEXTURE_BINDING
                 | match i {
                     0 => TextureUsage::COPY_DST | TextureUsage::VOLUME,
@@ -1262,7 +1276,7 @@ fn gather(@builtin(global_invocation_id) p: vec3u) {
             [
                 K::Texture3dUnfilterable,
                 K::StorageTexture3dWriteRgba8Unorm,
-                K::StorageTextureArrayWriteRgba16Float,
+                store,
             ],
             [Tex(view(0)), Tex(view(1)), Tex(view(2))],
             vec![view(0)],
@@ -1271,11 +1285,7 @@ fn gather(@builtin(global_invocation_id) p: vec3u) {
         (
             1,
             "gather",
-            [
-                K::Texture3dUnfilterable,
-                K::TextureArray,
-                K::StorageReadWrite,
-            ],
+            [K::Texture3dUnfilterable, load, K::StorageReadWrite],
             [Tex(view(1)), Tex(view(2)), Buf(out, 0, 16)],
             vec![view(1), view(2)],
             vec![],
@@ -1427,4 +1437,36 @@ fn primary_batch_stops_at_the_first_dependent_pass() {
     // Auxiliary pass, two independent passes together, dependent pass, readback.
     #[cfg(debug_assertions)]
     assert_eq!(metal.counters().encoders_opened, 4);
+}
+
+#[path = "../../wgpu/tests/fixtures/dynamic.rs"]
+mod dynamic;
+
+#[test]
+fn dynamic_offsets_select_and_reset_each_dispatch_and_draw() {
+    let frame = dynamic::frame();
+    assert_eq!(decode(&encode(&frame)).unwrap(), frame);
+    let (metal, reference) = run_metal_and_wgpu(&[frame], Capabilities(0));
+    dynamic::verify(&reference);
+    dynamic::verify(&metal);
+}
+
+#[path = "../../wgpu/tests/fixtures/heap.rs"]
+mod heap;
+
+#[test]
+fn a_heap_reaches_each_of_its_eight_views() {
+    let mut metal = MetalDevice::new(Capabilities::default()).unwrap();
+    if !metal.supports_texture_heap() {
+        eprintln!("NOT RUN: Tier 2 argument buffers unavailable");
+        return;
+    }
+    let rec = rewrite_frames(
+        &[heap::frame()],
+        exact_gpu_metal::target(),
+        MetalMathMode::DefaultFast,
+    )
+    .unwrap();
+    metal.register_shaders(rec.metal_variants).unwrap();
+    heap::verify(&replay_all(&mut metal, &rec.frames));
 }

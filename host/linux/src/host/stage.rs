@@ -103,6 +103,11 @@ impl<
         std::mem::take(&mut self.closed)
     }
 
+    #[cfg(feature = "commands")]
+    pub fn take_unselect(&mut self) -> bool {
+        std::mem::take(&mut self.unselected)
+    }
+
     /// `true` when the app wants its window in front, `false` when it wants it hidden.
     #[cfg(feature = "kept-window")]
     pub fn take_window(&mut self) -> Option<bool> {
@@ -340,6 +345,11 @@ impl<
                 }
             }
             ("preventDefault", _) => self.prevented = true,
+            #[cfg(feature = "commands")]
+            ("removeAllRanges", _) => {
+                self.unselected = true;
+                self.stale = true;
+            }
             ("close", None | Some("")) => self.closed = true,
             ("close", Some(_dialog)) => {
                 // The commit has already closed it, and a later command can have opened it again.

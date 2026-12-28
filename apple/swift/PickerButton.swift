@@ -51,13 +51,17 @@ class ScenePickerButton: UIButton {
 
   @discardableResult func deliver(
     _ target: NativeTarget, _ payload: String,
-    events: [SceneNativeEvent] = [.controlinput, .controlchange]
+    events: [SceneNativeEvent] = [.controlinput, .controlchange],
+    completion: ((Bool) -> Void)? = nil
   ) -> Bool {
     guard let host = recipient(target) else { return false }
     // Queue the entire selection before either action can redraw.
     let runs = events.count { host.postNativeInput(target, $0, value: payload) }
     let chosen = events.contains(.controlchange)
-    for _ in 0..<runs { host.runPosted(shown: true, activation: chosen) }
+    for turn in 0..<runs {
+      host.runPosted(
+        shown: true, activation: chosen, completion: turn == runs - 1 ? completion : nil)
+    }
     return runs > 0
   }
 }

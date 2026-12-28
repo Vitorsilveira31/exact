@@ -9,6 +9,55 @@ use std::{
 };
 
 impl SwiftHooks {
+    pub(super) fn sidebar_lists(&self) -> bool {
+        self.grouped_rows
+            && self.owner.inspector
+            && self.window_host
+            && self.route_split
+            && self.chrome_badges
+    }
+
+    pub(crate) fn select_list_paint(
+        &mut self,
+        plan: &exact_plan::Plan,
+        dynamic: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
+        self.grouped_rows =
+            self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
+        sources.swift(self.pinned_headers, "list-placement/SectionPinning");
+        sources.swift(self.pinned_headers, "swift/SectionHeaders");
+        self.swipe_actions =
+            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
+        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
+        sources.swift(self.swipe_actions, "swift/SwipeActions");
+        let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
+        sources.swift(
+            self.swipe_actions && self.row_recycle && rests,
+            "swift/SwipeRest",
+        );
+        sources.swift(
+            self.snap && self.row_recycle && self.appearance,
+            "list-placement/PageReuse",
+        );
+        if self.grouped_rows {
+            sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
+            sources.swift(true, "list-placement/GroupedTitle");
+            sources.swift(
+                dynamic || selection::readable_rows(plan),
+                "list-placement/ReadableLines",
+            );
+            self.delete_rows =
+                self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
+            sources.swift(self.delete_rows, "swift/DeleteDismissal");
+            sources.swift(self.sidebar_lists(), "panes/SidebarList");
+            self.sidebar_counts = self.sidebar_lists()
+                && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
+            sources.swift(self.sidebar_counts, "panes/SidebarCount");
+        }
+    }
+
     pub(in super::super) fn configure_window_hosts(
         &mut self,
         plan: &exact_plan::Plan,
@@ -49,6 +98,7 @@ impl SwiftHooks {
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
+        self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
         self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -358,6 +408,8 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "collection-items"
                 | "system-actions"
+                | "a-rotor"
+                | "a-rotor-pages"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

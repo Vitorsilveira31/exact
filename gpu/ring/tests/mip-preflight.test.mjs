@@ -4,7 +4,7 @@ import { fixture, implementation, handle } from './upload-fixture.mjs';
 import { encodeFrame } from './frame-codec.mjs';
 
 globalThis.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 };
-const guard = "if(!(d.usage&2)||d.samples.tag!==1||d.format.name==='Depth32Float')fail('texture write usage; fix: use a single sample color COPY_DST texture');";
+const guard = "if(!(d.usage&2)||d.samples.tag!==1||isDepth(d.format.name))fail('texture write usage; fix: use a single sample color COPY_DST texture');";
 
 async function acceptance(desc, api) {
   const s = await fixture(api);
@@ -33,6 +33,7 @@ for (const [name, usage, samples, format] of [
   ['missing copy destination', 4, 'One', 'Rgba8Unorm'],
   ['multisampled', 2, 'Four', 'Rgba8Unorm'],
   ['depth', 2, 'One', 'Depth32Float'],
+  ['depth16', 2, 'One', 'Depth16Unorm'],
 ]) {
   const desc = { size: { width: 1, height: 1 }, format: { name: format }, usage, samples: { name: samples }, layers: 0 };
   test(`mip preflight: ${name}`, () => acceptance(desc));

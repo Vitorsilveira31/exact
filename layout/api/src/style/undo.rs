@@ -1,5 +1,6 @@
 //! A node's fields and a removed node, captured for a turn's undo records.
 use super::*;
+use crate::leaf::Unread;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -594,7 +595,7 @@ impl SimpleTree {
             crossed,
         );
         self.touch_mode(p, local);
-        self.node_mut(k).parent = None;
+        self.set_parent(k, None);
     }
 
     pub(crate) fn clear_shared_dependencies(&mut self) {
@@ -661,6 +662,7 @@ impl SimpleTree {
             children: vec![],
             ordinal: Default::default(),
             anonymous: core::cell::OnceCell::new(),
+            unread: core::cell::Cell::new(Unread::NEVER_NOTED),
             style,
             text_style: self.plain_text.clone(),
             text: None,
@@ -763,6 +765,12 @@ impl SimpleTree {
         if moved && self.place_only(k, &style, local) {
             return StyleChangeKind::PlacementOnly;
         }
+        let reads_otherwise = self.reads_otherwise(k, &style);
+        let given_heights = if reads_otherwise {
+            self.given_heights(k)
+        } else {
+            Default::default()
+        };
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let left = excuses(&style);
@@ -824,7 +832,11 @@ impl SimpleTree {
         } else {
             readers
         };
-        self.notify_block_reader(k, before, crossed);
+        self.notify_block_reader(k, before, crossed.as_deref_mut());
+        if reads_otherwise {
+            self.readers_gen += 1;
+            self.asked_otherwise(given_heights, crossed);
+        }
         match cached_meta {
             Some((_, h, _)) if plain_no_text && !self.node(k).has_leaf => {
                 self.node_mut(k).hints.node_flags = h.node_flags;
@@ -964,8 +976,9 @@ impl SimpleTree {
             self.bump_natural_gen();
             return;
         }
+        let given_heights = self.given_heights(k);
         self.detach_parent(k, crossed.as_deref_mut());
-        self.node_mut(k).parent = Some(p);
+        self.set_parent(k, Some(p));
         self.insert_at(p, index, k, None);
         self.adjust_unsupported(Some(p), 0, self.unsupported_boxes(k));
         self.adjust_keywords(Some(p), KeywordUses::default(), self.node(k).keyword_uses());
@@ -977,7 +990,8 @@ impl SimpleTree {
             self.node(k).hints,
             crossed.as_deref_mut(),
         );
-        self.notify_block_reader(k, HeightReaders::default(), crossed);
+        self.notify_block_reader(k, HeightReaders::default(), crossed.as_deref_mut());
+        self.asked_otherwise(given_heights, crossed);
         self.touch_mode(p, local);
         self.bump_natural_gen();
     }
@@ -1004,7 +1018,7 @@ impl SimpleTree {
         self.detach_parent(k, Some(&mut |anc| crossed.push(anc)));
         let children = self.retire_node_slot(k).children;
         for &c in &children {
-            self.node_mut(c).parent = None;
+            self.set_parent(c, None);
             self.touch_local(c);
         }
         self.bump_natural_gen();
@@ -1076,6 +1090,7 @@ impl SimpleTree {
         walk.deps = DependencyWalk::new(Some(k), cur_d, new_d, cur_h, new_h);
         walk.keywords = KeywordWalk::new(parent, keywords, self.node(k).keyword_uses());
         self.bump_natural_gen();
+        self.readers_gen += 1;
     }
     pub(crate) fn restore_text_field(
         &mut self,
@@ -1123,7 +1138,7 @@ impl SimpleTree {
     fn undo_detach(&mut self, k: NodeKey, walk: &mut AncestorUndo) {
         if let Some(p) = self.parent(k) {
             self.detach_at(p, k, Some(walk));
-            self.node_mut(k).parent = None;
+            self.set_parent(k, None);
             walk.record_child(self.node(k), p, false);
         }
     }
@@ -1142,7 +1157,7 @@ impl SimpleTree {
         match former {
             Some((old, index)) if parent == Some(old) => self.move_at(old, key, index, Some(walk)),
             Some(place) if parent.is_none() => {
-                self.node_mut(key).parent = Some(place.0);
+                self.set_parent(key, Some(place.0));
                 self.undo_attach(key, place, walk);
             }
             _ => {
@@ -1378,7 +1393,7 @@ impl SimpleTree {
         for &c in children {
             let child = self.node(c);
             removed.child_epochs.push((c, child.epoch, child.ordinal));
-            self.node_mut(c).parent = None;
+            self.set_parent(c, None);
             self.touch_local(c);
         }
         children
@@ -1392,8 +1407,8 @@ impl SimpleTree {
             };
             let child = self.node_mut(c);
             child.ordinal = ordinal;
-            child.parent = Some(removed.key);
             child.epoch = epoch;
+            self.set_parent(c, Some(removed.key));
         }
         !removed.child_epochs.is_empty()
     }

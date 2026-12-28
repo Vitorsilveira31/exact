@@ -39,7 +39,11 @@ final class SessionView: UIView, UIScrollViewDelegate {
   @MainActor static func main() {
     let host = SessionView()
     let scroll = SwipeScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-    host.addSubview(scroll)
+    let page = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
+    host.addSubview(page)
+    page.contentSize = CGSize(width: 320, height: 200)
+    page.contentOffset.y = 100
+    page.addSubview(scroll)
     host.views[5] = scroll
     scroll.tag = 5
     scroll.delegate = host
@@ -47,6 +51,13 @@ final class SessionView: UIView, UIScrollViewDelegate {
     scroll.contentSize = CGSize(width: 392, height: 44)
     scroll.layoutSubviews()
     precondition(scroll.contentInset.left == 237)
+    scroll.contentOffset.x = 0
+    swipeOffsetWritten(host, scroll, scroll.contentOffset)
+    page.frame.size.height = 200
+    page.layoutIfNeeded()
+    precondition(page.contentOffset.y == 0)
+    precondition(scroll.tap?.opened === scroll, "resizing the page dismissed the row")
+    scroll.tap?.detach()
     let labels = [UILabel(), UILabel()]
     func check(_ names: [String]) {
       _ = swipeAccessibility(host, 5) { _ in labels }

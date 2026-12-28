@@ -7,6 +7,7 @@ import enum ExactModules.ModuleCallError
 @MainActor final class SessionView: NSView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var streamChecks = 0
+  var replies: [(UInt64, Bool, Data)] = []
   var refusesSamples = false, timerRan = false, refused = 0, taken = 0
   func take() {
     precondition(refusesSamples, "reply after retirement")
@@ -41,6 +42,7 @@ func exact_app_modules_take(
 @MainActor func exact_app_modules_live(_ session: UnsafeMutableRawPointer, _ id: UInt64) -> Bool {
   // The read retires before invocation. The stream retires after it starts,
   // before the engine has sent the host a cancellation.
+  if id < 42 { return true }
   guard id == 43 else { return false }
   let view = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
   view.streamChecks += 1
@@ -59,11 +61,16 @@ func exact_app_modules_take(
   return false
 }
 
-func exact_app_modules_reply(
+@MainActor func exact_app_modules_reply(
   _ session: UnsafeMutableRawPointer, _ id: UInt64, _ ok: Bool,
   _ data: UnsafePointer<UInt8>?, _ size: Int
 ) -> Bool {
-  precondition(id == 43 && !ok, "late reply")
+  if id < 42 {
+    let view = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+    view.replies.append((id, ok, Data(UnsafeBufferPointer(start: data, count: size))))
+  } else {
+    precondition(id == 43 && !ok, "late reply")
+  }
   return false
 }
 
@@ -138,4 +145,96 @@ func exact_app_modules_issuer(
   let first = await present(1) { second = await present(2) { fatalError("a second call waited") } }
   precondition(second == .busy(resource: "presentation"), "the first call did not wait")
   precondition(first == .presentationRefused, "the wait lost its call")
+}
+
+@MainActor func verifyCommandReplies() throws {
+  let view = SessionView()
+  let host = AppModuleHost.owned(by: view)
+  defer { AppModuleHost.detach(from: view) }
+  let a = NativeMount()
+  let b = NativeMount()
+  let tag = "local-s3-one-tap-view"
+  func show(_ mount: NativeMount, _ id: String, _ node: UInt32) throws {
+    try mount.configure(
+      owner: view, parent: view, node: node, generation: 1,
+      payload: tag + "\0{\"@exact:id\":\"\(id)\",\"class\":\"initial\"}"
+    ) { _, _ in }
+  }
+  func send(_ ticket: UInt64, _ id: String, _ name: String = "undo", _ args: [String: Any] = [:]) {
+    let args = name == "undo" ? ["count": 1] : args
+    host.commands.append((ticket, host.capture(tag: tag, id: id, command: name, args: args)))
+  }
+  func expect(_ ticket: UInt64, _ ok: Bool, _ text: String) throws {
+    let (id, success, body) = view.replies.removeFirst()
+    precondition(id == ticket && ok == success)
+    if text.hasPrefix("{") {
+      let actual = try JSONSerialization.jsonObject(with: body) as! NSDictionary
+      let expected = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! NSDictionary
+      precondition(actual == expected)
+    } else {
+      precondition(
+        body == Data(text.utf8), "unexpected reply on ticket \(ticket): \(body.count) bytes")
+    }
+  }
+  try show(a, "a", 1)
+  try show(b, "b", 2)
+  host.applied(true)
+  send(1, "a")
+  send(2, "a")
+  send(3, "a")
+  send(4, "b")
+  send(5, "a", "selection")
+  send(6, "a", "inspect", ["inout": "AAEC"])
+  send(7, "a", "index")
+  send(42, "b")  // Retired before acknowledgement.
+  completeModuleCommands(view, true, through: 3)
+  precondition(view.replies.count == 3 && host.commands.count == 4)
+  completeModuleCommands(view, true)
+  completeModuleCommands(view, true)
+  let one = #"{"changed":true,"remaining":1}"#
+  try expect(1, true, one)
+  try expect(2, true, #"{"changed":true,"remaining":0}"#)
+  try expect(3, true, #"{"changed":false,"remaining":0}"#)
+  try expect(4, true, one)
+  try expect(5, true, "null")
+  try expect(6, true, #""AAEC""#)
+  try expect(
+    7, false,
+    "unsafeInteger\0The module result contains an integer outside the JavaScript safe integer range. Return a decimal string instead."
+  )
+  precondition(view.replies.isEmpty)
+
+  send(8, "a")
+  a.teardown()
+  try show(a, "a", 1)
+  completeModuleCommands(view, true)
+  send(9, "a")
+  try show(b, "a", 2)
+  completeModuleCommands(view, true)
+  send(10, "a")
+  b.teardown()
+  completeModuleCommands(view, true)
+  send(11, "a")
+  send(12, "a")
+  completeModuleCommands(view, false, through: 11)
+  precondition(host.commands.map(\.ticket) == [12], "refusal consumed a later command")
+  for ticket: UInt64 in 8...11 { try expect(ticket, false, "targetGone\0") }
+  completeModuleCommands(view, true)
+  try expect(12, true, one)
+
+  // AppKit retires all mounts if applying the delta throws.
+  send(13, "a")
+  send(14, "a")
+  completeModuleCommands(view, false, through: 13)
+  try expect(13, false, "targetGone\0")
+  precondition(view.replies.isEmpty)
+  a.teardown()
+  try show(a, "a", 1)
+  completeModuleCommands(view, true, through: 14)
+  try expect(14, false, "targetGone\0")
+  send(15, "a")
+  completeModuleCommands(view, true)
+  try expect(15, true, one)
+  precondition(view.replies.isEmpty)
+  a.teardown()
 }

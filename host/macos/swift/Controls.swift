@@ -18,6 +18,7 @@ extension NSControl {
   }
 }
 
+private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
 
@@ -164,6 +165,7 @@ class SceneBoxView: SceneLayerNode {
     (isHoveringNode, listensHover, listensKey, listensContextMenu) = (false, false, false, false)
     (pointerTarget, windowRegion, hitSlop) = (MacPointerTarget(), .around, NSEdgeInsets())
     clearMacAccessValue(self)
+    clearMacMeter(self)
     syncAccessibility(role: .group, label: "", identifier: "", enabled: true)
     if appearance != nil { appearance = nil }
     removeAppMaterialFromBox(self)

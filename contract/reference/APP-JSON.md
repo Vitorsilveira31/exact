@@ -530,6 +530,8 @@ A task of kind `refresh` or `processing` runs after the app calls [`registerSync
 
 Exact does not retry a task of kind `module`. Instead, `runBackgroundTask` returns `false` to [the module that ran it](../../modules/AUTHORING.md#read-new-health-samples-while-the-app-is-closed), which can run the task again.
 
+A background handler can call `fetch` from `exact:http` under the app's `net.fetch` grants. Keep request and response bodies in memory. File transfers need the foreground worker. Expiration cancels the request and discards the reply. The server may already have acted on a write, so make retries safe.
+
 An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
 
 ### An Apple Watch app
@@ -1147,7 +1149,7 @@ The result is `Data?`. A window without a launch file gets `nil`. Each read retu
 1 MiB, with empty data at the end of the snapshot. The document grant gives no access
 to picked files under `app:/tmp`.
 
-`host.macos.document` declares the package that the app's Swift module saves. All three keys are required.
+`host.macos.document` declares a package type or an array of package types that the app's Swift modules save. Each type needs all three keys. No two entries can share a type identifier or extension, even with different capitalization.
 
 - `name` is the kind that Finder shows, such as `"Lesson"`.
 - `type` is a reverse-DNS name that your app owns, such as `"org.example.lesson.document"`.

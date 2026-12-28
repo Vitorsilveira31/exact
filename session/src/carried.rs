@@ -933,7 +933,8 @@ fn script(
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets)
+    let zone = faults.and_then(|table| table.lock().time_zone.clone());
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {

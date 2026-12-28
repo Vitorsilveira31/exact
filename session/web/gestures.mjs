@@ -24,6 +24,36 @@ function watch(type,received,settled=()=>false){
     return {received:arrived||settled(),refusal:refusals[before]};
   };
 }
+// Scrolls until the node is in view, as a person can: a box with `overflow: hidden` keeps its place.
+// Returns whether the node moved, and the reason if such a box still hides its middle, or all of it
+// for `nearest`.
+function show(node,align){
+  const page=document.documentElement,kept=[],before=node.getBoundingClientRect(),keeps=value=>/hidden|clip/.test(value);
+  for(let n=node.parentElement;n;n=n.parentElement){
+    // The page scrolls by the `overflow` of its `body` unless it has its own.
+    const {overflowX,overflowY}=getComputedStyle(n===page&&getComputedStyle(n).overflow==='visible'?document.body:n);
+    kept.push([n,keeps(overflowX)?n.scrollLeft:undefined,keeps(overflowY)?n.scrollTop:undefined]);
+  }
+  node.scrollIntoView({block:align,inline:align,behavior:'instant'});
+  for(const [n,left,top] of kept)n.scrollTo({left,top,behavior:'instant'});
+  const at=node.getBoundingClientRect(),[across,down]=align==='center'?[at.width/2,at.height/2]:[0,0];
+  const [box]=kept.find(([n,left,top])=>{
+    const r=n===page?new DOMRect(0,0,innerWidth,innerHeight):n.getBoundingClientRect();
+    return left!==undefined&&(at.right-across<r.left||at.left+across>r.right)||
+      top!==undefined&&(at.bottom-down<r.top||at.top+down>r.bottom);
+  })??[];
+  const name=box===page?'the page':box?.dataset.testid?JSON.stringify(box.dataset.testid):box&&'<'+box.localName+'>';
+  return {moved:at.x!==before.x||at.y!==before.y,
+    hidden:box&&name+' hides it, and a person cannot scroll there because of `overflow: hidden`'};
+}
+// Scrolls towards a control that a press at its middle would miss.
+function approach(host,watch,target){
+  const node=host.node(target);
+  if(!node?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})||node.matches(':disabled')||
+    node.closest('[inert],[aria-disabled="true"]'))return {};
+  const {x,y,width,height}=node.getBoundingClientRect();
+  return node.contains(document.elementFromPoint(x+width/2,y+height/2))?{}:show(node,'center');
+}
 // Finds the point that the input goes to and watches for `type` there.
 function begin(host,watch,{form,target,at,keyboard},type){
   const node=host.node(target);
@@ -89,17 +119,30 @@ function select(host,watch,target){
   node.focus();
   node.select();
 }
-// The browser draws the list of a `select` outside the page, so the choice is made in the page.
+// The browser draws the list of a `select` and the picker of a date outside the page, so the choice
+// is made in the page.
 // Returns why it cannot be made, or `false` for another element.
 function choose(host,watch,{target,text}){
   const node=host.node(target);
+  const send=()=>['input','change'].forEach(type=>node.dispatchEvent(new Event(type,{bubbles:true})));
+  if(/^(date|time|datetime-local|range)$/.test(node.type)){
+    const before=node.value;
+    node.value=text;
+    if(node.value!==text||node.validity.rangeUnderflow||node.validity.rangeOverflow){
+      node.value=before;
+      return 'a `'+node.type+'` input takes a value that it offers, written as `expect text` reads it';
+    }
+    node.focus();
+    if(before!==text)send();
+    return;
+  }
   if(node.localName!=='select')return false;
   const at=[...node.options].findIndex(option=>option.value===text&&!option.matches(':disabled'));
   if(at<0)return 'a `select` takes the value of an enabled `option`';
   node.focus();
   if(node.selectedIndex!==at){
     node.selectedIndex=at;
-    for(const type of ['input','change'])node.dispatchEvent(new Event(type,{bubbles:true}));
+    send();
   }
 }
 // `true` once the row is mounted and in view.
@@ -108,11 +151,11 @@ function reveal(host,watch,{target,key}){
   if(!node)return 'use a mounted test id';
   if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return 'reveal the element first';
   if(key!==undefined)return host.revealRow(node,key);
-  node.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
-  return true;
+  return show(node,'nearest').hidden??true;
 }
 
-/** The input of one page: a function that runs one step, and `withdraw`, which ends a drag from outside. */
+/** The input of one page: a function that runs one step, `reach`, which scrolls to a control, and
+ * `withdraw`, which ends a drag from outside. */
 export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal}){
   let modifiers=0;
   // The pointer that is down: its point, whether it is a mouse, and the data of a drag that the
@@ -120,7 +163,16 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
   let held;
   // The offer that another app's drag holds over the page.
   let offered;
-  const page=(run,...args)=>evaluate(`(${run})(${[surface,watch,...args.map(arg=>JSON.stringify(arg))].join()})`);
+  const page=(run,...args)=>evaluate(`(()=>{${show};return (${run})(${[surface,watch,...args.map(arg=>JSON.stringify(arg))].join()})})()`);
+  // Rows can mount and take their real size as they come near, so the control can move again.
+  async function reach(verb,target){
+    for(let n=0;n<20;n++){
+      const {moved,hidden}=await page(approach,target);
+      if(!moved&&hidden)throw new InputRefusal(verb,target,hidden);
+      if(!moved)return;
+      await observe('gesture');
+    }
+  }
   const mouse=(type,point,more)=>call('Input.dispatchMouseEvent',{type,...point,modifiers,...more});
   const keyboard=(type,more)=>call('Input.dispatchKeyEvent',{type,modifiers,...more});
   async function send(key,down){
@@ -309,6 +361,8 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
       }
       fail('the row did not come into view');
     }
+    // The other forms are about a place, so the test brings it into view.
+    if(!step.at&&['press','hover','dblclick','contextmenu','type','copy','cut','paste','pick'].includes(form))await reach(form,target);
     const [type,perform]=forms[form],point=await page(begin,step,type);
     if(point.disabled&&refused){
       await withdraw();
@@ -329,5 +383,5 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     if(refused&&!refusal)fail('the app accepted the input');
     if(refusal&&!refused)fail('the app refused the input: '+refusal);
   };
-  return Object.assign(run,{withdraw});
+  return Object.assign(run,{withdraw,reach});
 }

@@ -6769,7 +6769,7 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on Android or web
+a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on iOS, Android or web
 reordering is not built for a virtualized list in another's row
 ```
 
@@ -8563,7 +8563,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on iOS, Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-reorder-group`

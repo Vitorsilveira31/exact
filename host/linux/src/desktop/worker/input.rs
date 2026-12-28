@@ -211,6 +211,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
+    Select(Target, Box<exact_engine_api::TextSelection>),
+    #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// What became of the `setSelectionRange` with this ticket.
     #[cfg(feature = "commands")]
@@ -224,6 +226,8 @@ pub(in crate::desktop) enum Action {
     Submit(Target, u64),
     Hover(Target, Option<[f32; 4]>),
     Intersect(Target, exact_core_engine::Intersection),
+    /// An element with a `resize` action has another size.
+    Resize(Target),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

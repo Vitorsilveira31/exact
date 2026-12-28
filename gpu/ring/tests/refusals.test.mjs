@@ -49,7 +49,7 @@ test('the ring refuses each malformed frame as the validator does', async () => 
   assert.deepEqual(await answers(), []);
 });
 for (const [name, from, to] of [
-  ['depth copies whole', "if(a.format.name==='Depth32Float'", "if(false&&a.format.name==='Depth32Float'"],
+  ['depth copies whole', "if(isDepth(a.format.name)", "if(false&&isDepth(a.format.name)"],
   ['constant reset a pass', 's.pass=true;s.constant=s.reads=false;', 's.pass=true;'],
 ]) test(`seed: ${name}`, async () => {
   const wrong = await answers(await implementation(`refusals-${name.replaceAll(' ', '-')}`, from, to));
@@ -248,6 +248,26 @@ const read = (...size) => [
   { name: 'ReadTexture', texture: handle, into: 1n },
   { name: 'Destroy', kind: { name: 'Texture' }, handle },
 ];
+test('Depth16Unorm readback strips row padding and keeps the depth aspect', async () => {
+  const s = await fixture();
+  try {
+    let format, aspect;
+    s.raw.createTexture = d => { format = d.format; return { destroy() {} }; };
+    s.raw.createCommandEncoder = () => ({
+      copyTextureToBuffer(source) { aspect = source.aspect; },
+      finish: () => [],
+    });
+    s.device.submit_bytes(1n, encodeFrame({ commands: read(3, 2, 0, 'Depth16Unorm'), bytes: new Uint8Array() }));
+    await s.microtasks();
+    assert.equal(s.replies()[0]?.body.name, 'Committed');
+    await s.deliver();
+    const reply = s.replies().find(r => r.body.name === 'Readback');
+    assert.equal(format, 'depth16unorm');
+    assert.equal(aspect, 'depth-only');
+    assert.equal(reply.body.format.name, 'Depth16Unorm');
+    assert.equal(reply.body.bytes.length, 12);
+  } finally { s.device.free(); }
+});
 const past = (n, what, most, fix = `use at most ${most} ${what}`) => `${n} ${what} exceed the device limit of ${most}; fix: ${fix}`;
 const pastRead = n => past(n, 'readback bytes (256-byte row alignment)', 1024, 'read a smaller texture');
 const limited = [

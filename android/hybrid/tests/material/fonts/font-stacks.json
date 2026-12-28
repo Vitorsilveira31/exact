@@ -1,0 +1,7 @@
+{
+  "stacks": {"8": ["Brand"], "9": ["Regular"]},
+  "faces": {
+    "Brand": [{"source": "InterVariable.ttf", "weight": 100, "weightMax": 900, "optical": 14, "opticalMax": 32}],
+    "Regular": [{"source": "InterVariable.ttf", "weight": 400, "optical": 14, "opticalMax": 32}]
+  }
+}

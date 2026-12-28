@@ -181,7 +181,7 @@ pub struct MacosAppConfig {
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
     #[serde(default)]
-    pub document: Option<DocumentConfig>,
+    pub documents: Vec<DocumentConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) viewers: BTreeMap<String, document::Viewer>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
@@ -364,11 +364,18 @@ impl MacosAppConfig {
             .map(WorkspaceConfig::deserialize)
             .transpose()
             .map_err(|e| format!("invalid host.macos.workspace: {e}"))?;
-        config.document = macos
-            .get("document")
-            .map(DocumentConfig::deserialize)
-            .transpose()
-            .map_err(|e| format!("invalid host.macos.document: {e}"))?;
+        if let Some(value) = macos.get("document") {
+            let rows = value
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(value));
+            reject_if!(rows.is_empty() => "List at least one host.macos.document type or omit document.");
+            config.documents = rows
+                .iter()
+                .map(DocumentConfig::deserialize)
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("invalid host.macos.document: {e}"))?;
+        }
         if let Some(win) = macos.get("window") {
             let w = &mut config.window;
             let size = |key: &str, fallback| win[key].as_f64().unwrap_or(fallback);
@@ -439,7 +446,7 @@ impl MacosAppConfig {
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,
-            document: None,
+            documents: Vec::new(),
             viewers: BTreeMap::new(),
             worker_engine: default_worker_engine(),
             uniform: false,
@@ -487,8 +494,14 @@ impl MacosAppConfig {
         if let Some(workspace) = &self.workspace {
             workspace.validate()?;
         }
-        if let Some(document) = &self.document {
+        let mut types = std::collections::BTreeSet::new();
+        let mut extensions = std::collections::BTreeSet::new();
+        for document in &self.documents {
             document.validate()?;
+            reject_if!(!types.insert(document.identifier.to_ascii_lowercase()) =>
+                "Declare host.macos.document type {:?} only once.", document.identifier);
+            reject_if!(!extensions.insert(document.extension.to_ascii_lowercase()) =>
+                "Declare host.macos.document extension {:?} only once.", document.extension);
         }
         for (name, sizes) in &self.named_windows {
             sizes.validate_at(&format!("host.macos.window.named.{name}"))?;

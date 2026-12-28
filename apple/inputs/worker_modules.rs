@@ -7,6 +7,8 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 #[derive(Default)]
 pub(super) struct Publisher {
     activated: bool,
+    #[cfg(exact_mac_view_commands)]
+    pub(super) issued: u64,
     pending: Pending<<CoreEngine as Engine>::Capability>,
     notices: Vec<Notice>,
 }
@@ -33,6 +35,8 @@ pub(super) struct Projection {
     live: BTreeMap<u64, (CapabilityInfo, bool)>,
     /// Calls came since main last drained the mailbox.
     fresh: bool,
+    #[cfg(exact_mac_view_commands)]
+    acknowledged: u64,
 }
 
 impl Projection {
@@ -79,8 +83,35 @@ impl WorkerCore {
         let engine = &mut self.loaded.engine;
         let turn = engine.next_turn_index();
         let activated = std::mem::take(&mut self.modules.activated);
-        (self.modules.notices).extend(pending.collect(engine, activated));
+        let notices = pending.collect(engine, activated);
+        // A local command has the qualified name package.view.method.
+        #[cfg(exact_mac_view_commands)]
+        if let Some(id) = notices.iter().rev().find_map(|notice| match notice {
+            Notice::Start { id, target, .. } if target.split('.').nth(2).is_some() => Some(*id),
+            _ => None,
+        }) {
+            self.modules.issued = id;
+        }
+        self.modules.notices.extend(notices);
         self.delivery_pending |= turn != engine.next_turn_index();
+    }
+
+    // Leave a later ticket pending until its own turn can publish.
+    #[cfg(exact_mac_view_commands)]
+    pub(super) fn acknowledge_view_commands(&mut self, through: u64) {
+        if through == 0 {
+            return;
+        }
+        if self.modules.issued == through {
+            self.modules.issued = 0;
+        }
+        let mut meta = self.meta.0.lock().unwrap();
+        meta.appkit.modules.acknowledged = through;
+        let wake = meta.wake.clone();
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
     }
 
     pub(super) fn publish_modules(&mut self) -> bool {
@@ -126,6 +157,20 @@ worker_ffi! {
         let notices = std::mem::take(&mut session.meta.0.lock().unwrap().appkit.modules.notices);
         for notice in notices {
             notice.send(owner, receive, cancel);
+        }
+    }
+
+    /// # Safety
+    /// Main owns this live worker session.
+    #[cfg(exact_mac_view_commands)]
+    unsafe fn exact_worker_app_modules_through(&session, accepted: bool) -> u64 {
+        let meta = session.meta.0.lock().unwrap();
+        let app = &meta.appkit;
+        if accepted {
+            app.modules.acknowledged
+        } else {
+            // AppKit refuses before posting the receipt to the worker.
+            app.visible.as_ref().map_or(0, |frame| frame.commands_through)
         }
     }
 

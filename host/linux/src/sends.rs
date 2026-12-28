@@ -2,7 +2,7 @@
 use crate::{reads, record::Record, Http, HttpAnswer};
 use exact_core_engine::{Capability, HttpOwner};
 use exact_engine_api::{Reply, Ticket, Work};
-use exact_linux_api::{http_origin, read_url};
+use exact_linux_api::{http_origin, loopback_client, read_url, LOOPBACK_CLIENT_HEADER};
 use exact_plan::Plan;
 use serde_json::{json, Value};
 use std::{
@@ -95,11 +95,18 @@ impl Drop for Attempt {
 fn valid(work: &Work<Capability>) -> bool {
     let mut accept = false;
     let mut content = false;
+    let mut client = false;
     for (key, value) in &work.headers {
         let flag = if key.eq_ignore_ascii_case("accept") {
             &mut accept
         } else if key.eq_ignore_ascii_case("content-type") {
             &mut content
+        } else if key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER)
+            && !client
+            && loopback_client(&work.url, value)
+        {
+            client = true;
+            continue;
         } else {
             return false;
         };
@@ -438,9 +445,13 @@ impl Http for Sends {
             } else if (!write || cfg!(feature = "web-writes")) && work.method == "GET" {
                 self.service.reads.submit(work, request.answer);
             } else if !write && work.method == "POST" && work.cacheable {
-                self.service
-                    .reads
-                    .post_json(request.work.url, request.work.body, request.answer);
+                let client = reads::client(work).map(str::to_owned);
+                self.service.reads.post_json(
+                    request.work.url,
+                    request.work.body,
+                    client,
+                    request.answer,
+                );
             } else if !write || !matches!(work.method.as_str(), "POST" | "PATCH") || work.cacheable
             {
                 request

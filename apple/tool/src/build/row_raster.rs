@@ -252,6 +252,10 @@ impl SwiftHooks {
         sources.swift(true, "motion/GestureEvents");
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            sources.swift(
+                reloadable || exact_core_plan::lists::uses_tile_reorder(plan),
+                "motion/ReorderTiles",
+            );
             let group = reloadable || exact_core_plan::lists::lifts_selections(plan);
             sources.swift(group, "motion/ReorderSelection");
         } else {

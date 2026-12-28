@@ -14,8 +14,9 @@ pub(super) fn pass(
     lap!(encoder.cx, Record);
     let mut reads = desc.reads.iter();
     let mut pipeline: Option<(u32, &resources::ComputeState)> = None;
-    let mut groups = BTreeMap::<u32, u32>::new();
-    let mut bound = BTreeMap::<u32, (vk::PipelineLayout, vk::DescriptorSet)>::new();
+    let mut groups = BTreeMap::new();
+    let mut bound = slots::Slots::<(vk::DescriptorSet, &[u32])>::default();
+    let mut bound_layout = None;
     // Storage views span one mip and all its layers. Aliases in the same dispatch
     // share one access, even if they come from different groups or view handles.
     let mut writes = BTreeMap::new();
@@ -34,8 +35,10 @@ pub(super) fn pass(
                     pipeline = Some((h.index, p));
                 }
             }
-            Command::SetComputeBindGroup(slot, h) => {
-                groups.insert(*slot, h.index);
+            Command::SetComputeBindGroup(slot, h)
+            | Command::SetComputeBindGroupOffsets(slot, h, _) => {
+                let group = r.group(h.index);
+                groups.insert(*slot, (group, group.offsets(c)));
                 count.group_lookups(1);
             }
             Command::DispatchWorkgroups(..) | Command::DispatchWorkgroupsIndirect(..) => {
@@ -57,9 +60,9 @@ pub(super) fn pass(
                 }
                 let (_, p) = pipeline.expect("validated compute pipeline");
                 for slot in 0..p.groups() as u32 {
-                    let group = r.group(groups[&slot]);
-                    for (buf_id, range, scope, write) in &group.buffers {
-                        access.buffer(*buf_id, r.buffer(*buf_id), range.clone(), *scope, *write);
+                    let (group, offsets) = groups[&slot];
+                    for (buf_id, range, scope, write) in group.buffer_ranges(offsets) {
+                        access.buffer(buf_id, r.buffer(buf_id), range, scope, write);
                     }
                     // Pass declarations bound what may be written. Only a dispatch
                     // using the view needs a transition or a dependency on a prior write.
@@ -82,7 +85,8 @@ pub(super) fn pass(
                             image,
                             range,
                             Layout::GENERAL,
-                            if image.desc.format.is_atomic_image() {
+                            // A write-only alias can precede an atomic binding of this mip.
+                            if matches!(image.desc.format, Format::R32Uint | Format::R64Uint) {
                                 COMPUTE_STORAGE_RW
                             } else {
                                 COMPUTE_STORAGE_WRITE
@@ -101,12 +105,14 @@ pub(super) fn pass(
                     );
                 }
                 access.flush(encoder, count);
+                // Binding an incompatible lower set can disturb higher sets, even
+                // those beyond this layout's group count. Rebind all on a switch.
+                let layout = p.layout.raw.raw;
+                let all = bound_layout.replace(layout) != Some(layout);
                 for slot in 0..p.groups() as u32 {
-                    let group = r.group(groups[&slot]);
-                    let key = (p.layout.raw.raw, group.set);
-                    if bound.get(&slot) != Some(&key) {
-                        encoder.bind_compute_group(p.layout.raw.raw, slot, group.set);
-                        bound.insert(slot, key);
+                    let (group, offsets) = groups[&slot];
+                    if bound.set(slot, (group.set, offsets)) || all {
+                        encoder.bind_compute_group(layout, slot, group.set, offsets);
                         count.descriptor_binds(1);
                     }
                 }

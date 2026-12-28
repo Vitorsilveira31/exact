@@ -318,12 +318,20 @@ impl CoreLayoutDriver {
             if let Some(geometry) = geometry {
                 meta.participates = true;
                 meta.size = geometry.size;
-                meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
+                let first = geometry.baselines.first.unwrap_or(geometry.size.height);
+                let is_unread = Baselines::is_unread(first);
+                meta.baseline = if is_unread {
+                    LayoutUnit::from_raw(BASELINE_NOT_KNOWN)
+                } else {
+                    first.clamp(LayoutUnit::ZERO, geometry.size.height)
+                };
                 let next_interior = box_interior(geometry, meta.kind);
                 if meta.interior.as_deref().copied() != next_interior {
                     meta.interior = next_interior.map(Rc::new);
                 }
-                meta.first_baseline = if Self::is_measured_leaf(meta.kind) {
+                meta.first_baseline = if is_unread {
+                    BASELINE_NOT_KNOWN
+                } else if Self::is_measured_leaf(meta.kind) {
                     meta.key
                         .and_then(|key| self.job.tree().measured_leaf(key))
                         .map_or(0, |leaf| leaf.first_line())

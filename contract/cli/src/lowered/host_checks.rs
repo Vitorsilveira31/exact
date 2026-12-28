@@ -29,10 +29,21 @@ pub(super) fn selection_actions(
             && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
     for component in &file.components {
-        let root = component.view.as_slice();
-        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+        let mut lists = vec![(component.view.as_slice(), false)];
+        while let Some((siblings, article)) = lists.pop() {
             let mut editor = None;
+            let mut paragraph = None;
             for node in siblings {
+                let inherits = match node {
+                    Node::Element { tag, attrs, .. }
+                        if attrs.iter().any(|a| a.name == "user-select") =>
+                    {
+                        tag == "article" && word(attrs, "user-select") == Some("text")
+                    }
+                    Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "press") => false,
+                    _ => article,
+                };
+                lists.extend(node.child_lists().map(|children| (children, inherits)));
                 let Node::Element {
                     tag,
                     positional,
@@ -41,6 +52,7 @@ pub(super) fn selection_actions(
                 } = node
                 else {
                     editor = None;
+                    paragraph = None;
                     continue;
                 };
                 let has = |name| attrs.iter().any(|a| a.name == name);
@@ -60,6 +72,8 @@ pub(super) fn selection_actions(
                 {
                     ("-exact-menu", menu)
                 } else {
+                    paragraph = (tag == "text" && (has("user-select") || has("selectionchange")))
+                        .then_some(attrs);
                     editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
                 };
@@ -88,6 +102,24 @@ pub(super) fn selection_actions(
                         || has("popovertarget"))
                 {
                     "needs a button with press=. Use a separate button for a menu, command or popover."
+                } else if let Some(text) = paragraph.filter(|_| !scan && !keyboard) {
+                    let selectable = if text.iter().any(|a| a.name == "user-select") {
+                        word(text, "user-select") == Some("text")
+                    } else {
+                        article
+                    };
+                    if !matches!(host, None | Some("ios")) {
+                        "on a paragraph requires iOS. Remove the placement and keep the visible button."
+                    } else if !selectable || !text.iter().any(|a| a.name == "selectionchange") {
+                        "needs a `text` with `selectionchange` directly before it. Set `user-select=\"text\"` on the text or its article."
+                    } else if attrs.iter().any(|a| a.name == "aria-controls")
+                        && (word(text, "id").is_none()
+                            || word(text, "id") != word(attrs, "aria-controls"))
+                    {
+                        "acts on the preceding paragraph. Remove aria-controls or name that paragraph."
+                    } else {
+                        continue;
+                    }
                 } else if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
                 } else if editor.is_none_or(str::is_empty) || word(attrs, target) != editor {

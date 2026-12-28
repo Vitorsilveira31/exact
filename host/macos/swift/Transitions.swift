@@ -304,6 +304,7 @@
         continue
       }
       let now = layer.convertTime(time, from: nil)
+      let heightKey = "exact.layout.bounds.size.height"
       func update(
         _ key: String, _ from: CGFloat, _ to: CGFloat, _ timing: ExactSceneTransitionTiming,
         relativeTo base: CGFloat? = nil, layout: Bool = false, correction: CGFloat? = nil,
@@ -320,7 +321,7 @@
         let running = layer.animation(forKey: name)
         if clocked {
           start += (running as? CABasicAnimation).map { MacPose.left($0, at: now) } ?? 0
-        } else if running != nil,
+        } else if running != nil || layout && restart && layer.animation(forKey: heightKey) != nil,
           let live = layer.presentation()?.value(forKeyPath: key) as? NSNumber
         {
           let displayed = CGFloat(live.doubleValue)
@@ -363,18 +364,41 @@
         if !movingBox {
           Self.clearLayout(layer)
           if !whole { around.mirror(view, host) }
+        } else if !whole, !poses, old.size.height == size.height, old.row.factors != row.factors,
+          let height = layer.animation(forKey: heightKey)?.copy() as? CABasicAnimation,
+          let from = height.fromValue as? CGFloat, let to = height.toValue as? CGFloat
+        {
+          // Keep the resize clock and any layout movement. Replace only the scale's share.
+          let key = "exact.layout.position.y"
+          let move = layer.animation(forKey: key) as? CABasicAnimation
+          func adjusted(_ h: CGFloat, _ value: Any?) -> CGFloat {
+            let sample = CGSize(width: size.width, height: h)
+            let before = old.row.offset(sample).y - old.row.offset(size).y
+            let after = row.offset(sample).y - row.offset(size).y
+            return (value as? CGFloat ?? 0) + after - before
+          }
+          height.keyPath = "position.y"
+          height.isAdditive = true
+          height.fromValue = adjusted(from, move?.fromValue)
+          height.toValue = adjusted(to, move?.toValue)
+          layer.add(height, forKey: key)
+          around.mirror(view, host)
         } else if whole || old.size.height != size.height {
           // Layout is the box before the authored transform. Moving an
           // ancestor changes neither these local coordinates nor their clock.
           let before = old.row.offset(old.size)
-          // A pose holds the centre of the box at its size in each frame. Without one, a pivot
-          // that moves with the size takes the clock of the size.
-          let pivots = row.transitions & 32 != 0 && old.row.factors == row.factors
-          let after = poses ? row.offset(size) : pivots ? before : row.offset(old.size)
+          // Apply the new scale at the old size. A combined pose already follows the size.
+          let after = row.offset(poses ? size : old.size)
           let x = shift.x + old.position.x - layer.position.x - before.x + after.x
           let y = shift.y + old.position.y - layer.position.y - before.y + after.y
-          update(
-            "position.y", y, 0, timing, relativeTo: old.position.y + old.correction.y, layout: true)
+          var base = old.position.y + old.correction.y
+          let jumps = !whole && !poses && old.row.factors != row.factors
+          if jumps, let shown = layer.presentation()?.bounds.size {
+            // An interrupted position includes the old scale at the displayed height.
+            // Replace only its share of the unfinished resize.
+            base += old.row.offset(shown).y - before.y - (row.offset(shown).y - after.y)
+          }
+          update("position.y", y, 0, timing, relativeTo: base, layout: true, restart: jumps)
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)
           if whole {
             update(

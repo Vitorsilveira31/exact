@@ -284,18 +284,26 @@ pub(crate) fn stage_slots(
             buffer: None,
             texture: None,
             sampler: None,
-            binding_array_size: (b.kind == BindingKind::TextureHeap).then_some(4),
+            binding_array_size: b.kind.texture_heap_width(),
         };
         use BindingKind::*;
         match b.kind {
             #[cfg(not(target_arch = "wasm32"))]
-            StorageTextureAtomicR64Uint => return Err("64-bit image atomics require Vulkan".into()),
+            TextureHeap8 => {
+                slot.buffer = Some(take_slot(&mut buffers, buffer_limit, "buffer")?);
+                target.buffer = slot.buffer;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            StorageTextureAtomicR64Uint | StorageTextureAtomicR32Uint => {
+                return Err("image atomics require Vulkan".into());
+            }
             Uniform | StorageRead | StorageReadWrite | TextureHeap => {
                 slot.buffer = Some(take_slot(&mut buffers, buffer_limit, "buffer")?);
                 target.buffer = slot.buffer;
             }
             Texture
             | TextureArray
+            | TextureArrayUnfilterable
             | Texture3d
             | Texture3dUnfilterable
             | StorageTexture3dWriteRgba16Float

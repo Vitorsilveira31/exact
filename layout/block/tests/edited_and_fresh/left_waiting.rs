@@ -14,6 +14,18 @@ fn page() -> Node {
     node(wide_column(300.), rows)
 }
 
+/// The same with a row at its end that the fast path declines.
+fn declining() -> Node {
+    let mut page = page();
+    let reversed = BoxStyle {
+        flex_wrap: FlexWrap::WrapReverse,
+        ..flex(FlexDirection::Row)
+    };
+    let last = node(reversed, vec![text(style(Display::Block), 3)]);
+    page.2.push(block(vec![block(vec![last])]));
+    page
+}
+
 /// The text of a row.
 fn line(row: usize) -> usize {
     3 + 3 * row
@@ -142,16 +154,32 @@ fn a_turn_edits_several_rows_beside_waiting_records() {
     assert_kept(&page(), &edits);
 }
 
+/// The first turn after the first layout is a resize, so the root settles for it, some of its boxes
+/// in frames. The resize hands one of them over, so the edit after it records all that waits.
+#[test]
+fn a_page_with_a_declined_box_settles_for_its_first_resize() {
+    let edits = [
+        width(280.),
+        Edit::Text(line(4), 9),
+        Edit::Text(line(ROWS) + 5, 9),
+        width(260.),
+        Edit::Text(line(9), 7),
+    ];
+    assert_eq!(waiting_in(&declining(), &edits), [126, 0, 0, 126, 0]);
+    assert_fresh(declining(), &edits);
+    assert_kept(&declining(), &edits);
+}
+
 /// Another root is laid out for the first time, settles and is edited, while records of the first
-/// one wait.
+/// one wait. The fast path declines a box in it, so parts of it settle in frames.
 #[test]
 fn a_root_that_settles_leaves_the_records_of_another_waiting() {
     let words = |n| images::source(n);
     let new = |lines: &[(usize, i32)]| {
         let (mut tree, mut all) = (SimpleTree::default(), vec![]);
-        for _ in 0..2 {
-            insert(&mut tree, None, &page(), &mut all);
-        }
+        insert(&mut tree, None, &page(), &mut all);
+        let second = all.len();
+        insert(&mut tree, None, &declining(), &mut all);
         for &(line, n) in lines {
             let epoch = tree.epoch(all[line]);
             tree.set_measured_leaf(all[line], epoch, words(n)).unwrap();
@@ -163,10 +191,9 @@ fn a_root_that_settles_leaves_the_records_of_another_waiting() {
         (
             LayoutReleases::default().into_job(1, 1, tree, registry),
             all,
+            second,
         )
     };
-    // The second root comes after the boxes of the first.
-    let second = line(ROWS + 1);
     let turn = |job: &mut LayoutSession, root: NodeKey, width, edit: Option<(NodeKey, i32)>| {
         job.begin_txn();
         if let Some(width) = width {
@@ -194,7 +221,7 @@ fn a_root_that_settles_leaves_the_records_of_another_waiting() {
             .count();
         (now, waits)
     };
-    let (mut job, all) = new(&[]);
+    let (mut job, all, second) = new(&[]);
     turn(&mut job, all[0], None, None);
     job.settle();
     let waits = [
@@ -212,7 +239,7 @@ fn a_root_that_settles_leaves_the_records_of_another_waiting() {
     let last = turn(&mut job, all[0], None, Some((all[line(30)], 9)));
     assert_eq!((waits, other.1, last.1), ([123, 80, 80], 80, 78));
     let edits = [(line(4), 9), (line(30), 9), (second + line(7), 9)];
-    let (mut fresh, same) = new(&edits);
+    let (mut fresh, same, _) = new(&edits);
     assert!(last.0 == turn(&mut fresh, same[0], Some(280.), None).0);
     assert!(other.0 == turn(&mut fresh, same[second], None, None).0);
 }

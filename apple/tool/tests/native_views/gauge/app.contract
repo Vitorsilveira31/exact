@@ -1,0 +1,15 @@
+use goal-gauge from "local/goal-gauge"
+
+component App:
+  state count = 6
+  state icon = false
+  action set(n: number):
+    count = n
+  action change:
+    icon = !icon
+  view:
+    column padding=24 gap=12:
+      goal-gauge(label="Daily goal", lower=0, upper=10, value=count, center=(icon ? "" : `${count}`), symbol=(icon ? "star.fill" : ""), width=64, height=64)
+      button "Symbol" press=change
+      button "Empty" press=set(0)
+      button "Full" press=set(10)

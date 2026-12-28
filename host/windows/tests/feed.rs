@@ -89,6 +89,11 @@ fn seeded_only_plain_reads_over_https_or_numeric_loopback_are_admitted() {
         .join("\n");
     admit(&labels).unwrap();
     admit(&labels.replace(ORIGIN, "https://feed.example")).unwrap();
+    let named = labels.replace(
+        "/posts/{kind}\"",
+        "/posts/{kind}\"\n  header \"X-Exact-Loopback-Client\" \"feed\"",
+    );
+    admit(&named).unwrap();
     for source in [
         labels.replace(ORIGIN, "http://feed.example"),
         labels.replace(ORIGIN, "http://localhost:80"),
@@ -96,6 +101,7 @@ fn seeded_only_plain_reads_over_https_or_numeric_loopback_are_admitted() {
             "/posts/{kind}\"",
             "/posts/{kind}\"\n  header \"X-Key\" \"k\"",
         ),
+        named.replace(ORIGIN, "https://feed.example"),
     ] {
         let why = admit(&source).expect_err("admitted an unsupported read");
         assert!(why.contains("GET over HTTPS"), "{why}");

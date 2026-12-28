@@ -580,6 +580,10 @@ impl Case {
             }
             AppPlan::Collection(app) => app.plan(),
         };
+        let zone = self.clock.as_ref().map_or("UTC", |(_, name)| name.as_str());
+        table.time_zone = Some(Arc::new(
+            tzdb::tz_by_name(zone).ok_or_else(|| format!("unknown time zone {zone:?}"))?,
+        ));
         table.before_data = launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         let opening = table.active_step;
         for step in launch {

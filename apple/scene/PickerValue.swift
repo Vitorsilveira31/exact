@@ -12,6 +12,8 @@ struct PickerValue: Equatable {
   let lower: Date?, upper: Date?
   /// The minutes between two offered times, which count from the hour.
   let minuteStep: Int
+  let dayStep: Int
+  let dayBase: Int
   private let initial: Date?
   let valid: Bool, emptyRange: Bool
 
@@ -55,7 +57,10 @@ struct PickerValue: Equatable {
 
   init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?, locale: Locale? = nil) {
     self.kind = kind
-    let minuteStep = max(1, Int(bounds?.step ?? 0))
+    let step = max(1, Int(bounds?.step ?? 0))
+    dayStep = kind == .day ? step : 1
+    dayBase = (bounds?.flags ?? 0) & 8 == 0 ? 0 : Int(bounds!.min)
+    let minuteStep = kind == .day ? 1 : step
     self.minuteStep = minuteStep
     let local = Calendar(identifier: .gregorian)
     var display = kind == .day ? local : Self.utc
@@ -164,7 +169,14 @@ struct PickerValue: Equatable {
     guard let date = calendar.date(from: day), availableDays?.contains(date) == true,
       calendar.component(.day, from: date) == day.day
     else { return nil }
-    return Self.display(date, .day, zone: calendar.timeZone)
+    guard let text = Self.display(date, .day, zone: calendar.timeZone) else { return nil }
+    // The scene counts civil days on the proleptic Gregorian calendar, even across clock changes.
+    if dayStep > 1 {
+      guard let day = Self.scene.date(from: text),
+        (Int(day.timeIntervalSince1970 / 86_400) - dayBase).isMultiple(of: dayStep)
+      else { return nil }
+    }
+    return text
   }
 
   private static func formatter(for kind: Kind) -> DateFormatter {

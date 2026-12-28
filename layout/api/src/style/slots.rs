@@ -81,6 +81,10 @@ impl SimpleTree {
     pub(crate) fn bump_natural_gen(&mut self) {
         self.natural_gen = self.natural_gen.wrapping_add(1);
     }
+    pub(super) fn set_parent(&mut self, key: NodeKey, parent: Option<NodeKey>) {
+        self.node_mut(key).parent = parent;
+        self.readers_gen += 1;
+    }
     #[inline]
     pub(crate) fn set_node_has_leaf(&mut self, key: NodeKey, has_leaf: bool) {
         let node = self.node_mut(key);

@@ -53,6 +53,53 @@ private enum KanaProbe {
       let deadline = CACurrentMediaTime() + 3
       while !ready() && CACurrentMediaTime() < deadline { await pause(4) }
     }
+    func report(_ result: [String: Any]) throws {
+      let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      try JSONSerialization.data(withJSONObject: result).write(
+        to: url.appendingPathComponent("recycle.json"), options: .atomic)
+    }
+    if CommandLine.arguments.contains("height")
+      || CommandLine.arguments.contains("discard-placement")
+    {
+      var result: [String: Any] = [:]
+      func tap(_ id: UInt32) {
+        let scene = host.snapshot!
+        host.dispatchPress(id, generation: scene.node(id)!.generation, snapshot: scene)
+      }
+      guard let grow = host.views.keys.first(where: { host.testIdentifier($0) == "grow" }),
+        let shift = host.views.keys.first(where: { host.testIdentifier($0) == "shift" })
+      else {
+        try! report(["mounted": host.views.keys.compactMap { host.testIdentifier($0) }])
+        return
+      }
+      let growing = host.views[grow]!.layer
+      let follower = host.views[shift]!.layer
+      tap(grow)
+      await until { growing.bounds.height == 100 }
+      CATransaction.flush()
+      let shownBox = growing.presentation()!.frame
+      result["height"] = shownBox.height
+      result["gap"] = follower.presentation()!.frame.minY - shownBox.maxY
+      let end = follower.position.y
+      tap(shift)
+      await until { follower.position.y > end }
+      CATransaction.flush()
+      result["independent"] = abs(follower.presentation()!.position.y - end - 20) < 0.5
+
+      let key = "exact.follow.position.y"
+      let paint = CALayer()
+      let track = CABasicAnimation(keyPath: "position.y")
+      track.duration = 60
+      paint.add(track, forKey: key)
+      host.poolRemovedLayer(paint)
+      result["pool"] = host.takePooledLayer() === paint && paint.animation(forKey: key) == nil
+      paint.add(track, forKey: key)
+      host.layers[UInt32.max] = paint
+      let detached = host.detachRecycledViews([(UInt32.max, UInt32.max - 1)])
+      result["pair"] = detached.first?.layer === paint && paint.animation(forKey: key) == nil
+      try! report(result)
+      return
+    }
     func still(_ names: [String]) -> Bool {
       names.allSatisfy { abs(shown(row($0)) - model(row($0))) < 0.01 }
     }
@@ -145,8 +192,6 @@ private enum KanaProbe {
     result["anchor"] = await watch(anchor, -9, -9, still: ["sa", "shi", "su"])
 
     result["selected"] = text("Selected w-42") != nil
-    let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    try! JSONSerialization.data(withJSONObject: result).write(
-      to: url.appendingPathComponent("recycle.json"), options: .atomic)
+    try! report(result)
   }
 }

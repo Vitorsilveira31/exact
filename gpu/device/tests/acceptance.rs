@@ -143,12 +143,33 @@ fn seeded_pass_reads_its_attachment() {
 }
 #[test]
 fn seeded_depth_format_is_used_as_colour() {
-    refusal(
-        &texture_frame(Format::Depth32Float),
-        &ResourceTable::new(1, Capabilities::default()),
-        2,
-        "attachment format",
-    );
+    let table = ResourceTable::new(1, Capabilities::default());
+    for format in [Format::Depth16Unorm, Format::Depth32Float] {
+        let mut frame = texture_frame(format);
+        refusal(&frame, &table, 2, "attachment format");
+        frame.commands.truncate(2);
+        frame.commands.push(Command::CreateBindGroupLayout(
+            Handle::new(0, 1),
+            vec![BindingLayout {
+                binding: 0,
+                visibility: Stages::Fragment,
+                kind: BindingKind::DepthTexture,
+            }],
+        ));
+        frame.commands.push(Command::CreateBindGroup(
+            Handle::new(0, 1),
+            Handle::new(0, 1),
+            vec![Binding {
+                binding: 0,
+                resource: BindingResource::Texture(Handle::new(0, 1)),
+            }],
+        ));
+        validate(&frame, &table).unwrap();
+        if let Command::CreateBindGroupLayout(_, entries) = &mut frame.commands[2] {
+            entries[0].kind = BindingKind::Texture;
+        }
+        refusal(&frame, &table, 3, "texture sample type");
+    }
 }
 #[test]
 fn seeded_ungranted_shader_capability() {

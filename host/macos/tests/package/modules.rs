@@ -794,3 +794,16 @@ fn tab_reaches_the_deck_picker() {
         false,
     );
 }
+
+#[test]
+#[ignore = "changes a mounted goal gauge in an AppKit window"]
+fn goal_gauge_tracks_the_committed_count() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("apple/tool/tests/native_views/gauge"),
+        &ws.join("target/macos-goal"),
+        "Goal",
+        include_str!("GoalWindow.swift"),
+        false,
+    );
+}

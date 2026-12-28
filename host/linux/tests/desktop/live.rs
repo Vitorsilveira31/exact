@@ -108,6 +108,17 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let held = compile(&SOURCE.replace("press=increment", "pointerdown=increment"));
     let refusal = live::describe(root.path(), &held, false, "sample").unwrap_err();
     assert!(refusal.contains("no pointer events"), "{refusal}");
+    for (from, to) in [
+        (
+            "text result.toString()",
+            "text result.toString() user-select=\"text\" selectionchange=increment",
+        ),
+        ("n = n + 1", "removeAllRanges()"),
+    ] {
+        let selects = compile(&SOURCE.replace(from, to));
+        let refusal = live::describe(root.path(), &selects, false, "sample").unwrap_err();
+        assert!(refusal.contains("reports no selection"), "{refusal}");
+    }
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));

@@ -1,0 +1,8 @@
+module:
+  view goal-gauge:
+    prop label: string
+    prop lower: number
+    prop upper: number
+    prop value: number
+    prop center: string = ""
+    prop symbol: string = ""

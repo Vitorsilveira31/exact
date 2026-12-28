@@ -69,8 +69,8 @@ pub struct IbexAppCarrier {
 
 /// A resource can call the same source as a mutation. Match both operands of each
 /// `send` to distinguish them (LLP 1209.001 D1).
-fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
-    let mut sends: Vec<(String, String)> = plan
+fn sent_operations(plan: &Plan) -> Vec<(Option<String>, String)> {
+    let mut sends: Vec<(Option<String>, String)> = plan
         .actions
         .iter()
         .flat_map(|row| {
@@ -80,7 +80,7 @@ fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
                 .filter_map(|ins| {
                     let mutation = plan.mutations.get(ins.args[0] as usize)?;
                     let source = plan.str(exact_plan::StrId(ins.args[1] as u32));
-                    Some((plan.str(mutation.name).to_owned(), source.to_owned()))
+                    Some((Some(plan.str(mutation.name).to_owned()), source.to_owned()))
                 })
         })
         .collect();
@@ -280,7 +280,7 @@ impl IbexAppCarrier {
         transport: std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>,
     ) -> Result<Self, String> {
         self.services.http = Some(transport);
-        self.install_services()?;
+        self.install_services(None)?;
         Ok(self)
     }
 
@@ -291,11 +291,23 @@ impl IbexAppCarrier {
         store: std::sync::Arc<dyn crate::capsec_secrets::SecretStore>,
     ) -> Result<Self, String> {
         self.services.secrets = Some(crate::capsec_secrets::bind(store));
-        self.install_services()?;
+        self.install_services(None)?;
         Ok(self)
     }
 
-    fn install_services(&mut self) -> Result<(), String> {
+    /// Install on a fresh carrier for one declared background handler, after the secret store.
+    /// The handler may send under the bundle's grants but cannot change kept secrets.
+    pub fn with_wake_http(
+        mut self,
+        handler: &str,
+        transport: std::sync::Arc<dyn HttpTransport>,
+    ) -> Result<Self, String> {
+        self.services.http = Some(transport);
+        self.install_services(Some(handler))?;
+        Ok(self)
+    }
+
+    fn install_services(&mut self, wake: Option<&str>) -> Result<(), String> {
         let module = crate::verified_module(&self.bytecode.bytes).map_err(|e| e.to_string())?;
         let fetch = if self.services.http.is_some() {
             module.fetch
@@ -320,7 +332,10 @@ impl IbexAppCarrier {
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
         let gate = crate::CallGate {
-            sends: sent_operations(&self.plan).into(),
+            sends: match wake {
+                Some(handler) => [(None, handler.to_owned())].into(),
+                None => sent_operations(&self.plan).into(),
+            },
             armed: Default::default(),
             secrets: None,
         };
@@ -332,13 +347,19 @@ impl IbexAppCarrier {
         let bind = bind.filter(|_| !secrets.is_empty());
         let bind = bind.map(|bind| (bind, session.clone()));
         let fetches = !fetch.is_empty();
+        let background = wake.is_some();
         let install = move |engine: &mut IbexEngine| {
             if fetches {
                 engine.allow_fetch_profile();
             }
             let (mut gate, mut resolver) = (gate.clone(), resolver.clone());
             if let Some((bind, session)) = &bind {
-                let (mint, watch) = bind(session, &secrets, gate.armed.clone());
+                let writes = if background {
+                    Default::default()
+                } else {
+                    gate.armed.clone()
+                };
+                let (mint, watch) = bind(session, &secrets, writes);
                 resolver = resolver.with_secrets(mint);
                 gate.secrets = Some(watch);
             }
@@ -417,7 +438,9 @@ impl IbexAppCarrier {
             && one_shot(Some((&call.target, kind))).is_some_and(|target| {
                 sent_operations(&self.plan)
                     .iter()
-                    .any(|(mutation, source)| mutation == target && *source == call.source)
+                    .any(|(mutation, source)| {
+                        mutation.as_deref() == Some(target) && *source == call.source
+                    })
             })
     }
 

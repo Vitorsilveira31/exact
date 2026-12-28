@@ -136,7 +136,7 @@ test('wire identities retain both u64 limits and reject invalid identities befor
   const seeds = [
     ['binding', "if(r.name==='Buffer'&&(!r.size||r.offset+r.size>entry.desc.size||(binding<2&&!(entry.desc.usage&(16<<binding)))))fail('buffer binding; fix: supply usage and a positive range');", 'Uniform-zero'],
     ['readback', "if(!(d.usage&1)||d.samples.tag!==1||d.layers!==0)fail('readback usage; fix: use a single sample COPY_SRC texture that is no array');", 'read-2'],
-    ['present', "if(d.format.name==='Depth32Float'||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');", 'surface-2'],
+    ['present', "if(isDepth(d.format.name)||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');", 'surface-2'],
   ];
   for (const [name, guard, row] of seeds) test(`wire seed: removed ${name} guard is refused`, async () => {
     const mutated = await implementation(name, guard);

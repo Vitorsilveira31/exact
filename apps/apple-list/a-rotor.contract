@@ -1,0 +1,28 @@
+component App:
+  state rows: string[4] = ["A", "B", "C", "D"]
+  state missedIds: string[4] = []
+  state presses = 0
+  state visible = true
+  state held = false
+  action choose:
+    presses = presses + 1
+  action mark:
+    missedIds = ["A", "B", "C"]
+  action update:
+    missedIds = ["C", "A"]
+    rows = ["A", "C", "B", "D"]
+  action toggle:
+    visible = !visible
+  action hold:
+    held = !held
+  view:
+    column padding=40:
+      button "Mark" press=mark testId="mark"
+      button "Update" press=update testId="update"
+      button "Toggle" press=toggle testId="toggle"
+      button "Hold" press=hold testId="hold"
+      text `Presses ${presses}`
+      if visible:
+        list id="answers" inert=held height=240 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+          for row in rows key=row:
+            button row press=choose testId=row height=44

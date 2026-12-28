@@ -2966,6 +2966,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+ "tz-rs",
  "url",
 ]
 
@@ -4129,6 +4130,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tz-rs",
  "tzdb",
  "ureq",
 ]

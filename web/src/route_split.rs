@@ -342,6 +342,36 @@ pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
 }
 
+/// Whether the runtime of declared sheets can present this page. A page that computes its
+/// presentation presents itself.
+pub(crate) fn presents_declared(plan: &Plan, site: usize) -> bool {
+    declared_sheets(plan)
+        && (!owns_modal_presentation(plan, site)
+            || props::direct(plan, site, PropId::NavigationPresentation) == Some("modal"))
+}
+
+fn limited_routes<'p>(plan: &'p Plan<'p>, site: usize) -> Vec<&'p exact_plan::RoutesRow> {
+    if !presents_declared(plan, site) || !props::has_prop(plan, site, PropId::NavigationDetent) {
+        return Vec::new();
+    }
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    exact_core_plan::native_tables::limited_routes(plan, &node)
+}
+
+/// Whether the sheet's runtime takes the page's list of stops.
+pub(crate) fn limits_stops(plan: &Plan, site: usize) -> bool {
+    !limited_routes(plan, site).is_empty()
+}
+
+/// Whether the element carries the page's list. The attribute turns the page of a direct visit into
+/// a card, so a page leaves it out when its declared sheets are the only use of the list.
+pub(crate) fn owns_stops(plan: &Plan, site: usize) -> bool {
+    let sheets = &plan.facts.route_options.sheets;
+    let routes = limited_routes(plan, site);
+    props::has_prop(plan, site, PropId::NavigationDetent)
+        && (routes.is_empty() || routes.iter().any(|r| !sheets.contains(plan.str(r.name))))
+}
+
 pub(crate) fn has_sheet_preferences(plan: &Plan) -> bool {
     !plan.route_form_widths.is_empty() || !plan.route_sheet_placements.is_empty()
 }
@@ -353,7 +383,7 @@ fn sheet_rows<'a>(
     site: usize,
 ) -> impl Iterator<Item = (&'a str, f64, bool, Option<&'a str>)> {
     let mut sizes = plan.route_form_widths.iter().peekable();
-    let infer = !props::has_prop(plan, site, PropId::NavigationDetent);
+    let infer = !owns_stops(plan, site);
     plan.routes
         .iter()
         .enumerate()
@@ -417,6 +447,11 @@ pub(crate) fn sheet_notes(
     notes
 }
 
+fn limit_template(plan: &Plan, source: &str) -> String {
+    let limit = (0..plan.nodes.len()).any(|site| limits_stops(plan, site));
+    super::select_template(source, "limit", limit)
+}
+
 fn sheet_template(plan: &Plan, source: &str) -> String {
     let resize = plan.routes.iter().any(|r| {
         plan.facts.route_options.sheets.contains(plan.str(r.name))
@@ -429,6 +464,7 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     let source = super::select_template(&source, "focus-claim", claims);
     let fades = plan.facts.route_options.page_fade;
     let source = super::select_template(&source, "page-fade", fades);
+    let source = limit_template(plan, &source);
     super::select_template(&source, "resize", resize)
 }
 
@@ -471,7 +507,7 @@ const MODAL: &str = "[navigationpresentation=modal]";
 
 pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     plan.router?;
-    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
+    if (0..plan.nodes.len()).any(|site| owns_stops(plan, site))
         || declared_sheets(plan) && !has_route_modal(plan)
     {
         Some(MODAL)
@@ -486,6 +522,31 @@ pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     }
 }
 
+/// The heights of the stops that a route gives in points or as a share of the window.
+fn stop_heights(plan: &Plan) -> String {
+    let rules: std::collections::BTreeSet<_> = plan
+        .routes
+        .iter()
+        .filter(|route| plan.facts.route_options.sheets.contains(plan.str(route.name)))
+        .flat_map(|route| plan.sheet_stops(&route).map(str::to_owned).collect::<Vec<_>>())
+        .filter_map(|stop| {
+            let (number, unit) = match stop.strip_suffix('%') {
+                Some(share) => (share, "dvh"),
+                None => (&*stop, "px"),
+            };
+            let height: f64 = number.parse().ok()?;
+            Some(format!(
+                r#"[data-route-sheet]{MODAL}[navigationdetent="{stop}"]{{height:{height}{unit}!important}}"#
+            ))
+        })
+        .collect();
+    if rules.is_empty() {
+        return String::new();
+    }
+    let rules = Vec::from_iter(rules).concat();
+    format!("@media (width < 840px){{{rules}}}\n")
+}
+
 pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     use std::fmt::Write;
     let css = super::select_template(
@@ -495,9 +556,11 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     );
     let placed = !plan.route_sheet_placements.is_empty();
     let css = super::select_template(&css, "placement", placed);
+    let css = limit_template(plan, &css);
     let mut out = css.replace(MODAL, selector);
     if declared_sheets(plan) {
         out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));
+        out.push_str(&stop_heights(plan));
     }
     if plan.route_form_widths.is_empty() {
         return out.replace("var(--sheet-width,35rem)", "35rem");
@@ -565,10 +628,7 @@ pub(crate) fn form_attrs(
         }
         None => visit_by_key(plan, key, true),
     };
-    let clear = pick(
-        !props::has_prop(plan, site, PropId::NavigationDetent),
-        ",navigationdetent:null",
-    );
+    let clear = pick(!owns_stops(plan, site), ",navigationdetent:null");
     let placement = pick(
         !plan.route_sheet_placements.is_empty(),
         ",'data-sheet-placement':null",

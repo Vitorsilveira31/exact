@@ -4,7 +4,7 @@
 //! (LLP 1186.006).
 use super::*;
 use crate::job::{Asking, ColdObs, JobState, MeasuredBy, Shared};
-use crate::no_std_collections::HashSet;
+use crate::no_std_collections::{HashMap, HashSet};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -28,6 +28,12 @@ pub(crate) struct Deferred {
     pub(crate) edits: Edits,
     /// The root that settles: its pass takes nothing from the layout it replaces.
     pub(crate) settling: Option<NodeKey>,
+    /// The boxes that the fast path declined in the first layout of a root that has not settled,
+    /// some more than once.
+    declined: Vec<NodeKey>,
+    /// While a root settles, for each of those and for each box around one: the first declined box
+    /// at or below it.
+    framed: HashMap<NodeKey, NodeKey>,
     /// Resizes not recorded yet: one a root, and one more that the open turn made.
     pub(crate) waiting: Vec<Resize>,
     /// Which records of the last of them an edit left waiting, until the next resize.
@@ -191,6 +197,14 @@ impl Deferred {
         self.collecting.is_some() && !self.waiting.is_empty()
     }
 
+    /// The fast path declined `node` in a layout that records nothing. A layout outside a turn
+    /// leaves no root to settle.
+    pub(crate) fn note_declined(&mut self, node: NodeKey) {
+        if !self.roots.is_empty() {
+            self.declined.push(node);
+        }
+    }
+
     /// Whether this pass follows one of its root with no edit between. It starts from the
     /// last pass's layout, which holds nothing that a boundary replaced.
     pub(crate) fn follows(&self) -> bool {
@@ -249,6 +263,51 @@ impl JobState {
                 }
             }
         }
+    }
+
+    /// Whether `node` is laid out in a frame untried, as its root settles: the first declined box at
+    /// or below it has no answer yet, and the fast path hands over none there. The boxes down to
+    /// that one get the marks that a try would leave, so none of them is tried for the same kind of
+    /// question. Once the answer is there, the fast path can take a box around it.
+    pub(crate) fn settles_in_frame(
+        &self,
+        tree: &dyn LayoutTree,
+        node: NodeKey,
+        marks: &mut NodeMarks,
+    ) -> bool {
+        let Some(&declined) = self.deferred.framed.get(&node) else {
+            return false;
+        };
+        let answered = self.is_laid_out(declined);
+        let mut around = Some(declined).filter(|_| !answered);
+        while let Some(at) = around {
+            marks.insert(at);
+            around = tree.parent(at).filter(|_| at != node);
+        }
+        !answered
+    }
+
+    /// Whether the box around `node` holds a layout of it, or has recorded that it asked for one.
+    fn is_laid_out(&self, node: NodeKey) -> bool {
+        self.caches.observation(&node).is_some_and(|obs| {
+            let mut asked = obs.questions.iter();
+            obs.accepted().is_some() || asked.any(|q| matches!(q, ObservedEntry::Box(..)))
+        })
+    }
+
+    /// Whether the pass that settled `root` laid out each declined box in it, but those that the
+    /// turn hid after its first layout.
+    fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
+        self.deferred.framed.iter().all(|(&node, &declined)| {
+            let mut at = Some(node).filter(|_| node == declined);
+            while let Some(shown) = at.filter(|&at| at != root) {
+                at = tree.parent(shown);
+                if tree.style(shown).display == Display::None {
+                    at = None;
+                }
+            }
+            at.is_none() || node == root || self.is_laid_out(node)
+        })
     }
 
     /// Drops the resizes of a turn that rolls back, and the layouts that their passes left in
@@ -632,9 +691,22 @@ impl LayoutJob {
     pub fn settle(&mut self) {
         let between = !self.state.txn.active && self.unfinished().is_none();
         if self.state.deferred.roots.is_empty() || !between {
+            debug_assert!(!between || self.state.deferred.declined.is_empty());
             return;
         }
         self.state.placed.get_mut().clear();
+        let mut framed = HashMap::new();
+        for node in core::mem::take(&mut self.state.deferred.declined) {
+            let mut around = Some(node);
+            while let Some(at) = around.filter(|at| self.tree.contains(*at)) {
+                if framed.contains_key(&at) {
+                    break;
+                }
+                framed.insert(at, node);
+                around = self.tree.parent(at);
+            }
+        }
+        self.state.deferred.framed = framed;
         for node in core::mem::take(&mut self.state.deferred.roots) {
             let Some(&(space_id, solver, _)) = self.state.accepted_roots.get(&node) else {
                 // Rolled back, or gone within its turn. The boxes it had may be anywhere.
@@ -699,7 +771,10 @@ impl LayoutJob {
             }
             self.state.arena.release(old_frag);
             self.record_root(node, solver, space_id, new_frag);
+            debug_assert!(self.state.settled_all(&self.tree, node), "{node:?}");
         }
+        // A box that no root asked for must not send a later pass to a frame.
+        self.state.deferred.framed = HashMap::new();
         // The layouts it replaced, which no host holds.
         self.state.drain_releases(usize::MAX);
     }

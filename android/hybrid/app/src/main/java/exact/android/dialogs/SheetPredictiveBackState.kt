@@ -231,6 +231,7 @@ internal fun decodeDialogTail(
         val root = if (ROUTE_SHEETS) buf.int else 0
         val stop = if (root != 0) buf.int else 0
         val request = if (root != 0) buf.int else 0
+        val offered = if (SHEET_STOPS && root != 0) buf.int else 0
         val place = if (POPOVER_ANCHORS && presentation == 3) {
             check(buf.remaining() >= 12) { "truncated EXDG popover place" }
             ExactDialogHost.PopoverPlace(buf.int, buf.int, buf.int)
@@ -286,6 +287,7 @@ internal fun decodeDialogTail(
                 if (ROUTE_SHEETS) {
                     it.stop = stop
                     it.request = request
+                    if (SHEET_STOPS) it.offered = offered
                     if (FULL_SIZE_SHEETS) it.fullSize = panel and 16 != 0
                 }
             },

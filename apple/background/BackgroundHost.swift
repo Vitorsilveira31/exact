@@ -178,7 +178,8 @@ func exactRunBundledCarrier(
     UnsafeMutableRawPointer, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int,
     UnsafeMutablePointer<UnsafePointer<UInt8>?>, UnsafeMutablePointer<Int>
   ) -> Bool,
-  stillAuthorized: () -> Bool = { true }
+  stillAuthorized: () -> Bool = { true },
+  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil
 ) -> ExactBackgroundHandlerOutcome {
   let handle = plan.withUnsafeBytes { p in
     ibc.withUnsafeBytes { b in
@@ -190,6 +191,9 @@ func exactRunBundledCarrier(
   }
   guard let handle else { return .retry }
   defer { exact_ibex_carrier_free(handle) }
+  let transport = prepareHTTP?(handle)
+  guard prepareHTTP == nil || transport != nil, stillAuthorized() else { return .retry }
+  defer { withExtendedLifetime(transport) {} }
   var outPtr: UnsafePointer<UInt8>?
   var outLen = 0
   var nameCopy = handlerName

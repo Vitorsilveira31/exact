@@ -942,10 +942,14 @@ impl<'a> ColdContext<'a> {
         }
     }
 
-    /// Record that `node` dynamically declined cold-inline during this layout run.
+    /// Record that `node` dynamically declined cold-inline during this layout run, and for the
+    /// pass that settles the root of a run without records.
     #[inline]
     pub fn mark_declined(&mut self, node: NodeKey) {
         self.work.cold_declined.insert(node);
+        if !self.work.record_observations {
+            self.state.deferred.note_declined(node);
+        }
     }
 
     /// Signal that the current cold decline was transient (budget or recursion depth),
@@ -1011,7 +1015,7 @@ impl<'a> ColdContext<'a> {
             self.truncate_obs(obs_mark);
         }
         if res.is_none() && !transient && can_memo_decline(kind) {
-            self.work.cold_declined.insert(ctx.node);
+            self.mark_declined(ctx.node);
         }
         res
     }
@@ -1127,7 +1131,10 @@ impl<T: LayoutTree> Asking<'_, T> {
             && work.cold_depth > 0
             && (!work.record_observations || record_tx_cold || own_widths)
             && (matches!(q.kind, QuestionKind::Intrinsic(_))
-                || !work.cold_declined.contains(&q.node))
+                || !work.cold_declined.contains(&q.node)
+                    && !self
+                        .state
+                        .settles_in_frame(self.tree, q.node, &mut work.cold_declined))
             && !(record_tx_cold && self.state.leaves_out(self.tree, q, prev_for_node));
         let arena = self.state.arena.clone();
         let ctx = StepContext {
@@ -1166,6 +1173,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             if work.record_observations {
                 asking.answer_recorded(work, q, budget)
             } else {
+                asking.state.deferred.note_declined(q.node);
                 asking.answer_whole(work, q, budget)
             }
         };

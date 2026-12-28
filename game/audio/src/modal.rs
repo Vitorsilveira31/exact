@@ -237,13 +237,14 @@ pub fn synthesize_modal_impact(params: ModalImpact) -> Samples {
 /// Estimates the dominant frequency in Hz from zero-crossings over the initial
 /// attack window of a mono [`Samples`] buffer (useful for pitch-shift tests).
 pub fn estimate_zero_crossing_hz(samples: &Samples) -> f32 {
-    if samples.rate == 0 || samples.data.len() < 32 {
+    if samples.rate < 10 || samples.iter().len() < 32 {
         return 0.0;
     }
-    let window = samples.data.len().min((samples.rate / 10) as usize);
+    let window = samples.iter().len().min((samples.rate / 10) as usize);
     let mut crossings = 0_u32;
-    let mut prev = samples.data[0];
-    for &s in &samples.data[1..window] {
+    let mut values = samples.iter().take(window);
+    let mut prev = values.next().unwrap();
+    for s in values {
         if (prev < 0 && s >= 0) || (prev > 0 && s <= 0) {
             crossings += 1;
         }
@@ -274,10 +275,7 @@ mod tests {
             let clip = synthesize_modal_impact(ModalImpact::new(mat, 1.0, 0.9));
             // Exact repeatability check.
             let clip2 = synthesize_modal_impact(ModalImpact::new(mat, 1.0, 0.9));
-            assert_eq!(
-                clip.data, clip2.data,
-                "modal synthesis must be deterministic"
-            );
+            assert_eq!(clip, clip2, "modal synthesis must be deterministic");
 
             let bank = Audio::new().sound("hit", Source::Samples(clip));
             let mut mixer = Mixer::new(48_000, &bank);

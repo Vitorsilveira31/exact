@@ -116,6 +116,8 @@ internal class ExactDialogHost(
         var stop = 0
         /** A new number asks for the same height again. */
         var request = 0
+        /** The stops that the page leaves available, a bit for each of [detents], or zero for all. */
+        var offered = 0
         /** One batch closed the dialog and opened it again, so it needs a new window. */
         var reopened = false
         var panelDark: Boolean? = null
@@ -125,7 +127,7 @@ internal class ExactDialogHost(
         val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
         val pushed get() = routed && root != node
-        fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0, routed)
+        fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0, routed, offered)
     }
 
     /** The box that a popover names and the button that opened it, or zeros, and its `position-area`. */
@@ -1133,7 +1135,7 @@ internal class ExactDialogHost(
                 spec.syncSheet(detentState)
                 // The person may have moved the sheet since the route asked.
                 if (ROUTE_SHEETS) detentState.follow(spec.stop, spec.request)
-                detentState.selectIndex(detentState.detents.indexOf(preserved!!.ownSelectedDetent))
+                detentState.restore(preserved!!.ownSelectedDetent)
             }
             presented[spec.node] = record
             sheetCanvas.applyAuthoredScroll()
@@ -1220,8 +1222,9 @@ internal class ExactDialogHost(
                 card.requestLayout()
             }
             val contentDp = contentHeightDp(record)
-            if (ROUTE_SHEETS) detentState?.arrange(contentDp, availH, density)
-            val asked = ROUTE_SHEETS && detentState?.follow(spec.stop, spec.request) == true && record.lastCardH > 0
+            val reoffered = ROUTE_SHEETS && detentState?.arrange(contentDp, availH, density) == true
+            val followed = ROUTE_SHEETS && detentState?.follow(spec.stop, spec.request) == true
+            val asked = (SHEET_STOPS && reoffered || followed) && record.lastCardH > 0
             if (asked) {
                 card.cancelDetentAnimation()
                 card.animateToSelectedDetent()

@@ -11,9 +11,12 @@ mod layers;
 mod support;
 
 use area::Seen;
-use device::{Screen, Window};
-use exact_painted::Read;
-use exact_uniform::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, Vectors, lower};
+use device::{Pages, Screen, Step, Window};
+use exact_painted::{Part, Read, read_part};
+use exact_scene::Snapshot;
+use exact_uniform::{
+    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Vectors, lower,
+};
 use exact_uniform_text::BundledShaper;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
 use std::{
@@ -141,6 +144,10 @@ fn own(name: &str) -> Option<&'static Own> {
 }
 
 fn list(name: &str) -> Listed {
+    plan_list(plan(name)).unwrap()
+}
+
+fn plan(name: &str) -> exact_plan::Plan {
     let path = match own(name) {
         Some(own) => directory("tests/pages").join(own.page),
         None => directory("../../painted/tests/pixels").join(name),
@@ -151,7 +158,7 @@ fn list(name: &str) -> Listed {
     } else {
         contract::compile(&std::fs::read_to_string(path.with_extension("contract")).unwrap())
     };
-    plan_list(plan.unwrap()).unwrap()
+    plan.unwrap()
 }
 
 /// A page's display list, and the drawings of its vectors.
@@ -164,6 +171,10 @@ fn page_list(page: &str) -> Result<Listed, String> {
 
 fn plan_list(plan: exact_plan::Plan) -> Result<Listed, String> {
     let vectors = vectors(&plan)?;
+    Ok((with_scene(plan, exact_painted::read)?, vectors))
+}
+
+fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R {
     let session = support::start_with(plan, |engine| {
         let driver = || {
             let shaper = Rc::new(RefCell::new(BundledShaper::default()));
@@ -171,7 +182,7 @@ fn plan_list(plan: exact_plan::Plan) -> Result<Listed, String> {
         };
         engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));
     });
-    Ok((exact_painted::read(session.snapshot())?, vectors))
+    read(session.snapshot())
 }
 
 fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
@@ -499,6 +510,218 @@ fn tiles_put_together_are_the_page() {
                 window.drawn
             );
         }
+    }
+}
+
+/// One frame that draws a page and a box in it that has a page of its own is the page, wherever the box
+/// is among what the page draws.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn a_frame_of_several_pages_is_the_page() {
+    let (mut screen, mut pages) = (Screen::open(), Pages::open());
+    let mut count = 0;
+    for own in OWN {
+        let size = own.size.map(|side| side * 2);
+        let plan = plan(own.name);
+        let vectors = vectors(&plan).unwrap();
+        with_scene(plan, |scene| {
+            let of = |top, apart: &[u32]| {
+                let read = read_part(scene, Part { top, apart }).unwrap();
+                page(&(read, vectors.clone()), 2)
+            };
+            let all = of(None, &[]);
+            let there = scrolled(own.name, &all, 2);
+            let expected = screen.draw(size, PAGE, &all, &pictures(), &there);
+            let read = exact_painted::read(scene).unwrap();
+            let mut nodes: Vec<u32> = read.display.iter().map(|drawing| drawing.node).collect();
+            nodes.sort_unstable();
+            nodes.dedup();
+            for node in nodes {
+                let apart = [node];
+                let around = of(None, &apart);
+                // What fades together is one picture.
+                if around.apart.is_empty() || !all.fades.is_empty() {
+                    continue;
+                }
+                let parts = [(node, of(Some(node), &[]))];
+                let step = [Step {
+                    scrolled: &there,
+                    pull: None,
+                }];
+                let drawn = pages.draw(size, PAGE, &around, &parts, &pictures(), &step);
+                let Some(drawn) = drawn else { continue };
+                let wrong = differing(&drawn[0].0, &expected, size[0], 0);
+                assert!(
+                    wrong.is_empty(),
+                    "{}, node {node}: {} pixels, first {:?}",
+                    own.name,
+                    wrong.len(),
+                    &wrong[..wrong.len().min(4)]
+                );
+                count += 1;
+            }
+        });
+    }
+    eprintln!("{count} boxes apart");
+    assert!(count > 80);
+}
+
+/// A list of cards between two bars, one of which it shows through.
+fn feed() -> String {
+    let cards = (0..14).map(|nth| {
+        format!(
+            "          row gap=8 padding=6 border-radius=10 flex-shrink=0 background-color=\"#fff\":\n            \
+             image \"photo\" width=36 height=28 border-radius=4 object-fit=\"cover\" alt=\"\"\n            \
+             column:\n              \
+             text \"Card {nth}\" font-size=15\n              \
+             text \"Under it\" font-size=11 color=\"#777\"\n"
+        )
+    });
+    format!(
+        "component Feed:\n  view:\n    \
+         box position=\"relative\" width=180 height=240 background-color=\"#efe9dd\":\n      \
+         scroll width=180 height=240:\n        \
+         column padding=8 gap=8:\n{}      \
+         row position=\"absolute\" top=0 left=0 width=180 height=30 background-color=\"#ffffffc0\":\n        \
+         text \"Over it\" font-size=15\n      \
+         row position=\"absolute\" bottom=0 left=0 width=180 height=26 background-color=\"#1c1b19\":\n        \
+         text \"Below\" font-size=13 color=\"#fff\"\n",
+        cards.collect::<String>()
+    )
+}
+
+/// Frames of a scroll, each of which copies what it can from the one before, are the page drawn in each
+/// place.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn a_scroll_that_copies_is_the_page() {
+    let (mut screen, mut pages) = (Screen::open(), Pages::open());
+    let mut check = |name: &str, page: &Page, size: [u32; 2], end: &dyn Fn(u32) -> [i32; 2]| {
+        // To the end, a part of the way back, and no further.
+        let places = [0, 1, 3, 8, 5, 5].map(|part| move |node| end(node).map(|by| by * part / 8));
+        let steps = places.each_ref().map(|scrolled| Step {
+            scrolled,
+            pull: None,
+        });
+        let drawn = pages.draw(size, PAGE, page, &[], &pictures(), &steps);
+        let mut copied = vec![];
+        for (nth, (drawn, again)) in drawn.unwrap().iter().enumerate() {
+            let expected = screen.draw(size, PAGE, page, &pictures(), &places[nth]);
+            let wrong = differing(drawn, &expected, size[0], 0);
+            assert!(
+                wrong.is_empty(),
+                "{name}, frame {nth}, which copies {again:?}: {} pixels, first {:?}",
+                wrong.len(),
+                &wrong[..wrong.len().min(4)]
+            );
+            copied.push(*again);
+        }
+        copied
+    };
+    for own in OWN.iter().filter(|own| !own.moved.is_empty()) {
+        let page = page(&list(own.name), 2);
+        let end = scrolled(own.name, &page, 2);
+        check(own.name, &page, own.size.map(|side| side * 2), &end);
+    }
+    let page = page(&page_list(&feed()).unwrap(), 2);
+    let scroller = page.groups.iter().find(|group| group.scrolls).unwrap();
+    let scroller = scroller.node;
+    let end = |node| [0, if node == scroller { -347 } else { 0 }];
+    let copied = check("feed", &page, [360, 480], &end);
+    // Between the bars, but for as much as each scroll brings from under one.
+    let between = |top, bottom, by| {
+        let clip = [0, top, 360, bottom];
+        Some(Again { by: [0, by], clip })
+    };
+    let expected = [
+        between(60, 428 - 43, -43),
+        between(60, 428 - 87, -87),
+        between(60, 428 - 217, -217),
+        between(60 + 131, 428, 131),
+        between(0, 480, 0),
+    ];
+    assert_eq!(copied[1..], expected);
+}
+
+/// Where Android shows the content of a scroller from, of a length and pulled at its start, as its
+/// `StretchEffect` has it.
+fn stretched(at: f64, long: f64, by: f64) -> f64 {
+    let left = long - at;
+    let scale = 1. + by * (0.3 + 0.7 * left / long);
+    long / (1. + by) - left / scale
+}
+
+/// The content of a scroller that is pulled past an end shows where Android's formula puts it, over what
+/// is behind it, and nothing else moves.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn a_pulled_scroller_is_stretched_as_android_does() {
+    let (mut screen, mut pages) = (Screen::open(), Pages::open());
+    let name = "gradient";
+    let all = page(&list(name), 2);
+    let size @ [width, height] = size(name, 2);
+    let scroller = all.groups.iter().find(|group| group.scrolls).unwrap();
+    let (node, clip) = (scroller.node, scroller.clip.map(|edge| edge.round() as i32));
+    let plain = screen.draw(size, PAGE, &all, &pictures(), still);
+    let corner = [clip[0] as f32, clip[1] as f32];
+    let sides = [clip[2] - clip[0], clip[3] - clip[1]].map(|side| side as f32);
+    for by in [[0., 0.03], [0., -0.03], [0.02, 0.], [-0.01, 0.02]] {
+        let pull = Pull {
+            node,
+            corner,
+            size: sides,
+            by,
+            clip,
+            again: false,
+        };
+        // The second stretches what the first has drawn, and the third has nothing to copy.
+        let steps = [Some(pull), Some(pull), None].map(|pull| Step {
+            scrolled: &still,
+            pull,
+        });
+        let frames = pages.draw(size, PAGE, &all, &[], &pictures(), &steps);
+        let [(drawn, _), (again, _), (rested, _)] = &frames.unwrap()[..] else {
+            panic!("three frames")
+        };
+        assert_eq!((drawn == again, rested == &plain), (true, true));
+        let from = |at: u32, axis: usize| {
+            let (by, long) = (f64::from(by[axis]), f64::from(sides[axis]));
+            let here = f64::from(at) + 0.5 - f64::from(corner[axis]);
+            let from = match by < 0. {
+                true => long - stretched(long - here, long, -by),
+                false => stretched(here, long, by),
+            };
+            from.clamp(0.5, long - 0.5) + f64::from(corner[axis]) - 0.5
+        };
+        let expected = |x: u32, y: u32, channel: usize| {
+            let inside = (0..2).all(|i| {
+                let at = [x, y][i] as i32;
+                (clip[i]..clip[i + 2]).contains(&at)
+            });
+            let pixel = |x: u32, y: u32| {
+                let (x, y) = (x.min(width - 1), y.min(height - 1));
+                f64::from(plain[((y * width + x) * 4) as usize + channel])
+            };
+            if !inside {
+                return pixel(x, y);
+            }
+            let (at_x, at_y) = (from(x, 0), from(y, 1));
+            let row = |y| {
+                let part = at_x.fract();
+                pixel(at_x as u32, y) * (1. - part) + pixel(at_x as u32 + 1, y) * part
+            };
+            let part = at_y.fract();
+            row(at_y as u32) * (1. - part) + row(at_y as u32 + 1) * part
+        };
+        let mut most = 0.;
+        for (at, seen) in (0..).zip(drawn) {
+            let (pixel, channel) = (at / 4, at as usize % 4);
+            let wanted = expected(pixel % width, pixel / width, channel);
+            most = f64::max(most, (wanted - f64::from(*seen)).abs());
+        }
+        eprintln!("pulled by {by:?}: at most {most:.1} steps off");
+        assert!(most <= 4.);
+        assert_ne!(drawn, &plain);
     }
 }
 

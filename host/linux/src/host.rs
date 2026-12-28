@@ -449,6 +449,9 @@ pub struct Host<
     editor: Option<Box<Editing>>,
     blur: Option<Editor>,
     closed: bool,
+    /// Whether an action called `removeAllRanges()`.
+    #[cfg(feature = "commands")]
+    unselected: bool,
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,

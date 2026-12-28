@@ -1187,3 +1187,63 @@ fn embedded_keyboard_context_links_the_reader_and_override() {
         .swift
         .contains("override var textInputContextIdentifier"));
 }
+
+#[test]
+fn embedded_list_rotors_link_both_sides_of_the_reader() {
+    let plan =
+        contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(bindings.header.contains("exact_snapshot_list_rotor"));
+    assert!(bindings.swift.contains("func listRotorName("));
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+}
+
+#[test]
+fn only_tile_reorder_selects_grid_geometry_in_embedded_and_origin_archives() {
+    use crate::build::{core_product::Selected, origin_product, BuildAction};
+    for (layout, tiles) in [
+        (r#"display="flex" flex-wrap="wrap""#, true),
+        ("virtualized=true height=200", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state cards = ["a", "b"]
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    list id="cards" {layout} reorderdrop=moved:
+      for card in cards key=card:
+        column width=100 height=100:
+          button "Move" reorderFor="cards" touch-action="none" aria-label=card
+"#
+        ))
+        .unwrap();
+        let embedded = host_without("").emit(&plan).unwrap();
+        let mut origin = Selected::of(&BuildAction::LinkOrigin);
+        origin
+            .register(
+                &plan,
+                None,
+                false,
+                false,
+                false,
+                true,
+                &mut String::new(),
+                &mut String::new(),
+            )
+            .unwrap();
+        let cfg = &"exact_tile_reorder";
+        assert_eq!(
+            [
+                embedded.required_cfgs.contains(cfg),
+                origin_product::target_flags(&origin.config).contains(cfg),
+            ],
+            [tiles; 2]
+        );
+    }
+}

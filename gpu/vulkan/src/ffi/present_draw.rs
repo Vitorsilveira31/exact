@@ -438,7 +438,7 @@ impl PresentDrawer {
         encoder.bind_pipeline(pipeline);
         encoder.viewport(viewport);
         encoder.scissor(area);
-        encoder.bind_set(self.pipeline_layout.raw, 0, set);
+        encoder.bind_set(self.pipeline_layout.raw, 0, set, &[]);
         let first = rotation.first_vertex();
         let vertices = Span {
             start: first,

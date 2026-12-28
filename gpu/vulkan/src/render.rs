@@ -203,22 +203,35 @@ pub(super) fn pass(
                 };
                 (h, *o..*o + u64::from(*max) * stride, stage, flag)
             }
-            Command::SetBindGroup(_, h) => {
-                if last_group.replace(h.index) == Some(h.index) {
+            Command::SetBindGroup(_, h) | Command::SetBindGroupOffsets(_, h, _) => {
+                let tuple = match c {
+                    Command::SetBindGroupOffsets(_, _, offsets) => offsets.as_slice(),
+                    _ => &[],
+                };
+                let key = (h.index, tuple);
+                if last_group.replace(key) == Some(key) {
                     continue;
                 }
-                let std::collections::hash_map::Entry::Vacant(entry) = groups.entry(h.index) else {
-                    continue;
+                let group = match groups.entry(h.index) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        count.group_lookups(1);
+                        *entry.insert(r.group(h.index))
+                    }
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        let group = *entry.get();
+                        if group.offsets(c).is_empty() {
+                            continue;
+                        }
+                        group
+                    }
                 };
-                let group = entry.insert(r.group(h.index));
-                count.group_lookups(1);
-                for (id, range, scope, _) in &group.buffers {
+                for (id, range, scope, _) in group.buffer_ranges(group.offsets(c)) {
                     // An unused group may still name a destroyed buffer. Shared draw
                     // validation checks every binding of each group that a draw reads.
-                    if buffers.insert((*id, range.clone(), scope.0.as_raw(), scope.1.as_raw()))
-                        && let Some(Object::Buffer(b)) = r.get(Kind::Buffer, *id)
+                    if buffers.insert((id, range.clone(), scope.0.as_raw(), scope.1.as_raw()))
+                        && let Some(Object::Buffer(b)) = r.get(Kind::Buffer, id)
                     {
-                        access.buffer(*id, b, range.clone(), *scope, false);
+                        access.buffer(id, b, range, scope, false);
                     }
                 }
                 for image in &group.images {
@@ -369,10 +382,10 @@ struct Bound {
 
 /// Binds only what changed; the preflight has checked every command.
 #[derive(Default)]
-struct RenderState {
+struct RenderState<'a> {
     pipeline: Option<Bound>,
     /// Each slot's group and descriptor set, and whether the command buffer lacks it.
-    groups: Slots<(u32, vk::DescriptorSet, bool)>,
+    groups: Slots<(u32, vk::DescriptorSet, &'a [u32], bool)>,
     unbound_groups: bool,
     layout: Option<vk::PipelineLayout>,
     vertices: Slots<(u32, u64, u64)>,
@@ -382,13 +395,13 @@ struct RenderState {
     constant_set: bool,
 }
 
-impl RenderState {
+impl<'a> RenderState<'a> {
     fn command(
         &mut self,
         encoder: &ffi::Encoder,
         r: &Resources<'_>,
-        groups: &resources::FxMap<u32, &Rc<resources::Group>>,
-        c: &Command,
+        groups: &resources::FxMap<u32, &'a Rc<resources::Group>>,
+        c: &'a Command,
         count: &mut Counters,
     ) {
         use Command::*;
@@ -407,10 +420,15 @@ impl RenderState {
                 // A pipeline with a static blend constant leaves the dynamic one undefined.
                 self.constant_set &= p.constant;
             }
-            SetBindGroup(slot, h) => {
-                if self.groups.get(*slot).is_none_or(|g| g.0 != h.index) {
-                    self.groups
-                        .set(*slot, (h.index, groups[&h.index].set, true));
+            SetBindGroup(slot, h) | SetBindGroupOffsets(slot, h, _) => {
+                let group = groups[&h.index];
+                let offsets = group.offsets(c);
+                if self
+                    .groups
+                    .get(*slot)
+                    .is_none_or(|g| g.0 != h.index || g.2 != offsets)
+                {
+                    self.groups.set(*slot, (h.index, group.set, offsets, true));
                     self.unbound_groups = true;
                 }
             }
@@ -464,11 +482,12 @@ impl RenderState {
                 }
                 if all || self.unbound_groups {
                     for slot in 0..pipeline.groups {
-                        let (group, set, unbound) = self.groups.get(slot).expect("validated group");
+                        let (group, set, offsets, unbound) =
+                            self.groups.get(slot).expect("validated group");
                         if all || unbound {
-                            encoder.bind_set(layout, slot, set);
+                            encoder.bind_set(layout, slot, set, offsets);
                             count.descriptor_binds(1);
-                            self.groups.set(slot, (group, set, false));
+                            self.groups.set(slot, (group, set, offsets, false));
                         }
                     }
                     self.unbound_groups = false;

@@ -1098,8 +1098,22 @@ fn pager_reuses_the_departing_day() -> Result<()> {
 #[ignore = "samples a keyed word moving in a UIKit list"]
 fn kana_move() -> Result<()> {
     let (_scratch, product) = build_list_probe("kana")?;
-    let mut device = Simulator::named(&format!("li-reorder-motion-{}", std::process::id()))?;
+    let mut device = Simulator::named(&format!("apple-motion-{}", std::process::id()))?;
     device.install(&product)?;
+    for check in ["height", "discard-placement"] {
+        let report = run_check(&mut device, &product, check)?;
+        eprintln!("{check} {report}");
+        let gap = if check == "height" { 8. } else { 38. };
+        for (name, expected) in [("height", 70.), ("gap", gap)] {
+            assert!(
+                (report[name].as_f64().unwrap() - expected).abs() < 0.5,
+                "{name}"
+            );
+        }
+        for name in ["independent", "pool", "pair"] {
+            assert_eq!(report[name], true, "{name}");
+        }
+    }
     for check in ["kana", "discard-origin"] {
         let report = run_check(&mut device, &product, check)?;
         eprintln!("{check} {report}");

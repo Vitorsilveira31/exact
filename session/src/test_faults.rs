@@ -568,6 +568,7 @@ impl DeferredReplies {
 
 #[derive(Default)]
 pub(crate) struct Table {
+    pub time_zone: Option<Arc<tz::TimeZoneRef<'static>>>,
     fetch: Prefixes,
     /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
     /// keeps this.

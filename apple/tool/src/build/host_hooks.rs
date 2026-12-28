@@ -49,7 +49,8 @@ impl SwiftHooks {
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
-            self.shortcuts || self.accessibility_actions => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.shortcuts || self.accessibility_actions || self.paragraph_selection => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.list_rotors && self.scene_content => [include_str!("../../../accessibility/PageRotors.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
                 swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),
@@ -249,7 +250,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
                  @MainActor @inline(__always) func cornerCurveHook(_ view: SessionView, _ id: UInt32) -> CALayerCornerCurve { view.cornerCurve(id) }\n\
                  @MainActor @inline(__always) func syncTransformHook(_ view: SessionView, _ id: UInt32) { view.syncTransform(id) }\n\
-                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32) { view.retireTransform(id) }\n\
+                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32, keepingDisplay: Bool) { view.retireTransform(id, keepingDisplay: keepingDisplay) }\n\
                  @MainActor @inline(__always) func resetRecycledTransform(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledTransformView(id, child) }\n\
                  @MainActor @inline(__always) func closeTransformHost(_ view: SessionView) { view.detachTransformHost() }\n",
             );
@@ -461,6 +462,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             &self.background_tasks,
             &self.activity_presses,
             self.background_calls,
+            self.app_http,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");

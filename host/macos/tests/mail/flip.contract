@@ -1,4 +1,11 @@
+keyframes leave:
+  from translate="0px 0px"
+  to translate="80px 0px"
+
 component App:
+  state shown = true
+  action drop:
+    shown = false
   state flipped = false
   state opened = false
   state calm = false
@@ -16,6 +23,15 @@ component App:
     calm = true
   view:
     column padding=40 gap=10:
+      row height=40 gap=20:
+        button "Drop" press=drop testId="drop"
+        box testId="alone" width=80 height=40 overflow="hidden" border-radius=12:
+          if shown:
+            box width=60 height=40 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
+        box testId="pair" width=80 height=40 overflow="hidden" border-radius=12:
+          if shown:
+            box width=60 height=40 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
+          box position="absolute" width=10 height=10
       button "Flip" press=go testId="go"
       button "Open" press=open testId="open"
       button "Still" press=still testId="still"
@@ -29,6 +45,8 @@ component App:
         box width=40 height=(flipped ? 60 : 20) transform-origin="0 0" scale=1.5 transition=(calm ? "none" : "scale 220ms linear, height 220ms ease-out") background-color="#aa22cc" border-radius=6 box-shadow="0 2px 6px #00000055" testId="corner"
       row height=100 gap=40:
         box width=40 height=(flipped ? 60 : 20) scale=1.5 transform-origin="0 0" transition="height 220ms ease-out" background-color="#aa22cc" testId="pinned"
+        box width=40 height=(flipped ? 60 : 20) scale=(flipped ? 1.5 : 1) transform-origin="0 0" transition="height 220ms ease-out" background-color="#aa22cc" testId="instant"
+        box width=40 height=(flipped ? 60 : 20) scale=(calm ? 2 : flipped ? 1 : 1.5) transform-origin="0 100%" transition="height 220ms ease-out" background-color="#aa22cc" testId="bottom"
         box width=40 height=(flipped ? 60 : 20) scale=1.5 transform-origin="100% 100%" transition="height 220ms ease-out" background-color="#aa22cc" testId="hung"
         box width=40 height=(flipped ? 60 : 20) scale=1.5 transform-origin="50% 10px" transition="height 220ms ease-out" background-color="#aa22cc" testId="held"
         box width=40 height=(flipped ? 60 : 20) scale=1.5 transition="height 220ms ease-out" background-color="#aa22cc" testId="middle"

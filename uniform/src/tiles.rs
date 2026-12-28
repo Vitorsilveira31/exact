@@ -23,7 +23,7 @@ const BEHIND: i32 = 1;
 /// Where the system cannot take their memory, one screen's worth is kept of a page that is gone. Of
 /// what is scrolled away only its pictures are kept, as many screens' worth. They take less memory
 /// than its tiles, and the GPU draws a tile fast once they are made.
-const SPARE: i64 = 4;
+pub(crate) const SPARE: i64 = 4;
 const SPARE_PIXELS: i64 = 12 << 20;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
@@ -256,12 +256,12 @@ struct Cell {
 
 /// Keeps a page as tiles, and draws those that show or soon will.
 pub struct Tiles {
-    renderer: Renderer,
+    pub(crate) renderer: Renderer,
     size: Size,
     /// Where the left top of the window is in the page, in device pixels.
     corner: [i32; 2],
     background: Option<[u8; 3]>,
-    apart: Vec<Apart>,
+    pub(crate) apart: Vec<Apart>,
     planes: Vec<Plane>,
     /// The page's groups within their layers, where a layer's scroller moves and cuts nothing.
     groups: Vec<Group>,
@@ -360,7 +360,18 @@ impl Tiles {
 
     /// Lets go of every tile until a page is shown again, and gives their textures.
     pub fn clear(&mut self) -> Vec<Handle<TextureView>> {
-        (self.planes, self.apart) = (vec![], vec![]);
+        self.apart = vec![];
+        self.drop_tiles()
+    }
+
+    /// The boxes in the page that have pages of their own.
+    pub fn apart(&self) -> impl Iterator<Item = u32> {
+        self.apart.iter().map(|part| part.node)
+    }
+
+    /// Lets go of every tile until the next plan, and gives their textures.
+    pub fn drop_tiles(&mut self) -> Vec<Handle<TextureView>> {
+        self.planes = vec![];
         self.placed.clear();
         self.rests = false;
         for (_, kept) in self.kept.drain() {
@@ -372,6 +383,7 @@ impl Tiles {
         }
         self.free
             .extend(self.left.drain().map(|(_, left)| left.view));
+        self.settle();
         self.freed()
     }
 
@@ -518,7 +530,7 @@ impl Tiles {
             }
         }
         plan.layers = layers;
-        plan.parts = self.parts(&window);
+        plan.parts = self.parts(&window, self.screen());
         plan.free = self.freed();
         self.window = window;
         self.rests = plan.frame.is_none()
@@ -576,28 +588,27 @@ impl Tiles {
         if self.placed.is_empty() {
             return vec![];
         }
-        let (groups, window) = (&self.renderer.groups, &self.window);
-        let screen = floats(self.screen());
-        let port = |(at, placed): (usize, &Placed)| {
-            let mover = scroller(groups, window, at)
-                .filter(|at| self.planes.iter().any(|plane| plane.scroller == Some(*at)));
-            Port {
-                node: groups[at].node,
-                mover: mover.map_or(0, |at| groups[at].node),
-                offset: window[groups[at].within].offset.map(|by| by as i32),
-                clip: shown(UNCLIPPED, *placed, screen).map(|edge| edge as i32),
-                round: self.round(window, at),
-            }
-        };
-        let scrollers = window
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| groups[*at].scrolls);
+        let groups = self.renderer.groups.iter().enumerate();
+        let scrollers = groups.filter(|(_, group)| group.scrolls);
+        let port = |(at, _)| self.port_of(at, &self.window, self.screen());
         scrollers.map(port).collect()
     }
 
-    fn parts(&self, window: &[Placed]) -> Vec<Place> {
-        let screen = floats(self.screen());
+    pub(crate) fn port_of(&self, at: usize, window: &[Placed], screen: [i32; 4]) -> Port {
+        let groups = &self.renderer.groups;
+        let mover = scroller(groups, window, at)
+            .filter(|at| self.planes.iter().any(|plane| plane.scroller == Some(*at)));
+        Port {
+            node: groups[at].node,
+            mover: mover.map_or(0, |at| groups[at].node),
+            offset: window[groups[at].within].offset.map(|by| by as i32),
+            clip: shown(UNCLIPPED, window[at], floats(screen)).map(|edge| edge as i32),
+            round: self.round(window, at),
+        }
+    }
+
+    pub(crate) fn parts(&self, window: &[Placed], screen: [i32; 4]) -> Vec<Place> {
+        let screen = floats(screen);
         let place = |part: &Apart| Place {
             node: part.node,
             offset: window[part.group].offset.map(|by| by as i32),

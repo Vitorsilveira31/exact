@@ -8,6 +8,8 @@ mod function_requests;
 mod gestures;
 #[path = "web_tests/pages.rs"]
 mod pages;
+#[path = "web_tests/reach.rs"]
+mod reach;
 #[path = "web_tests/replies.rs"]
 mod replies;
 #[path = "web_tests/routes.rs"]
@@ -177,7 +179,7 @@ test "import"
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
         (15, "Move it to the launch lines"),
-        (19, "web tests do not support `emit"),
+        (19, "without a host, from a file of its own"),
         (21, "needs a finger"),
         (23, "has no `error` action on the web"),
     ];

@@ -1,0 +1,29 @@
+use ChosenDocument, openDocuments, readText, writeText from "local/documents"
+
+component Editor:
+  state id = ""
+  state draft = ""
+  mutation picked as shape ChosenDocument[] then read
+  mutation body as shape string then show
+  mutation saved as shape bool
+  action open:
+    send picked = openDocuments(types=["text/*", ".md"], multiple=false)
+  action read:
+    match (picked ?? []).at(0):
+      some(document):
+        id = document.id
+        send body = readText(id=document.id)
+      none:
+  action show:
+    draft = body ?? ""
+  action edit(text: string):
+    draft = text
+  action save:
+    send saved = writeText(id=id, text=draft)
+  view:
+    column:
+      button "Open" press=open disabled=pending(body)
+      textarea value=draft input=edit aria-label="Document text"
+      button "Save" press=save disabled=(id == "" || pending(body) || failed(body))
+      if failed(picked) || failed(body) || failed(saved):
+        text "Choose the file again"

@@ -580,6 +580,7 @@ fn maxlength_tracks_the_live_limit_without_truncating_the_value() {
   view:
     column:
       input value="Assigned" maxlength=limit padding=12 aria-label="line" testId="line"
+      input type="email" multiple=true maxlength=limit aria-label="People" testId="people"
       textarea maxlength=4096 padding=3 aria-label="area" testId="area"
       input type="number" maxlength=2 aria-label="number" testId="number"
       button "Reduce" press=reduce testId="reduce"
@@ -608,6 +609,7 @@ fn maxlength_tracks_the_live_limit_without_truncating_the_value() {
         let field = |name| &mirror.nodes[&mirror.by_test_id(name).unwrap()];
         assert_eq!(field("line").text, "Assigned");
         assert_eq!(field("line").max_length, expected);
+        assert_eq!(field("people").max_length, expected);
         assert_eq!(field("line").field_insets, [12.; 4]);
         assert_eq!(field("area").max_length, Some(4096));
         assert_eq!(field("number").max_length, None);

@@ -117,9 +117,13 @@ component App:
     }
     assert_eq!(ios(lookup, own), stops);
     use AdmissionHost::*;
-    for host in [AppKit, AndroidCanvas, Gtk] {
+    for host in [AppKit, Gtk] {
         assert_eq!(gap(host, lookup, &whole), absent);
     }
+    assert_eq!(gap(AndroidCanvas, lookup, &whole), None);
+    assert_eq!(gap(AndroidCanvas, lookup, &choice("90", "120")), stops);
+    // Android has no heights of a page's own.
+    assert_eq!(gap(AndroidCanvas, shared, own), absent);
     let many: Vec<_> = (1..=33).map(|n| n.to_string()).collect();
     let long = source(lookup, &whole).replace(
         "120 medium large\" undimmed",

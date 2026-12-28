@@ -274,13 +274,17 @@ impl TextureCopy<'_> {
     }
 }
 
-pub(crate) fn bind(enc: &Encoder, vertex: bool, slot: u8, b: &Bound) {
+pub(crate) fn bind(enc: &Encoder, vertex: bool, slot: u8, b: &Bound, offsets: &[u32]) {
     let s = slot as usize;
     // SAFETY: D2's verified stage map bounds each typed slot; binding creation retains the validated range or object.
     unsafe {
         match (b, vertex) {
-            (Bound::Buffer(b, o, _), true) => enc.setVertexBuffer_offset_atIndex(Some(b), *o, s),
-            (Bound::Buffer(b, o, _), false) => enc.setFragmentBuffer_offset_atIndex(Some(b), *o, s),
+            (Bound::Buffer(b, o, _), true) => {
+                enc.setVertexBuffer_offset_atIndex(Some(b), o.resolve(offsets), s)
+            }
+            (Bound::Buffer(b, o, _), false) => {
+                enc.setFragmentBuffer_offset_atIndex(Some(b), o.resolve(offsets), s)
+            }
             (Bound::Heap(heap), vertex) => {
                 let Heap { textures, ids } = &**heap;
                 let stage = if vertex {
@@ -297,9 +301,9 @@ pub(crate) fn bind(enc: &Encoder, vertex: bool, slot: u8, b: &Bound) {
                 }
                 let ptr = NonNull::from(&ids[0]).cast();
                 if vertex {
-                    enc.setVertexBytes_length_atIndex(ptr, size_of_val(ids), s);
+                    enc.setVertexBytes_length_atIndex(ptr, size_of_val(ids.as_ref()), s);
                 } else {
-                    enc.setFragmentBytes_length_atIndex(ptr, size_of_val(ids), s);
+                    enc.setFragmentBytes_length_atIndex(ptr, size_of_val(ids.as_ref()), s);
                 }
             }
             (Bound::Texture(t), true) => enc.setVertexTexture_atIndex(Some(t), s),

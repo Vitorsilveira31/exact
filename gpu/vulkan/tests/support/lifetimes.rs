@@ -166,22 +166,41 @@ fn a_submit_that_fails_otherwise_releases_its_unsubmitted_work() {
 }
 
 #[test]
-#[ignore = "requires a Vulkan adapter with sparse depth"]
+#[ignore = "requires a Vulkan adapter with sparse images"]
 fn sparse_bind_survives_failed_upload_submission() {
     for timeline in [true, false] {
         let validation = std::env::var_os("EXACT_VULKAN_VALIDATION").is_some();
         let mut d = VulkanDevice::open(Capabilities::default(), validation, timeline).unwrap();
-        let Some(tile) = d.depth_atlas_tile_size() else {
+        let probe = Size {
+            width: 1,
+            height: 1,
+        };
+        let atlas = [AtlasDesc::depth(probe), AtlasDesc::color(probe)]
+            .into_iter()
+            .enumerate()
+            .find_map(|(i, mut desc)| {
+                let tile = d
+                    .atlas_tile_size(desc.texture.format, desc.texture.usage)
+                    .ok()?;
+                desc.texture.size = Size {
+                    width: tile.width * 4,
+                    height: tile.height * 4,
+                };
+                let handle = Handle::new(i as u32, 1);
+                let format = desc.texture.format;
+                d.create_texture_atlas(handle, desc, 1)
+                    .unwrap()
+                    .tile_size()?;
+                Some((handle, format))
+            });
+        let Some((handle, format)) = atlas else {
+            eprintln!("no sparse color or depth atlas");
             return;
         };
-        let size = Size {
-            width: tile.width * 4,
-            height: tile.height * 4,
-        };
-        let handle = Handle::new(0, 1);
-        if d.create_depth_atlas(handle, size, 1).unwrap().is_none() {
-            return;
-        }
+        eprintln!(
+            "testing sparse {format:?} upload failure on {:?}",
+            d.profile().completion
+        );
         let a = AtlasTile { x: 0, y: 0 };
         let b = AtlasTile { x: 1, y: 0 };
         d.enqueue_atlas_tiles(handle, AtlasUpdate::Replace(&[a]))

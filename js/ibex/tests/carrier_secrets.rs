@@ -469,3 +469,39 @@ fn a_change_after_a_write_is_refused_and_kept() {
     let alone = start(&carrier, "note", "again");
     assert_eq!(finish(alone), Ok("noted".into()));
 }
+
+#[test]
+fn a_wakes_http_authority_does_not_authorize_secret_writes() {
+    use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+    use std::net::IpAddr;
+
+    struct Offline;
+    impl HttpTransport for Offline {
+        fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+            panic!("no request")
+        }
+
+        fn send_hop(
+            &self,
+            _: &HttpRequest,
+            _: IpAddr,
+            _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+        ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+            panic!("no request")
+        }
+    }
+
+    let (carrier, store) = carrier();
+    let mut wake = carrier.with_wake_http("add", Arc::new(Offline)).unwrap();
+    let args = Value::list(vec![Value::str("entry")]).to_bytes();
+    assert_eq!(
+        wake.call_reply("add", &args),
+        Reply::Called(Ok(Value::str("denied").to_bytes()))
+    );
+    assert_eq!(
+        *store.operations.lock().unwrap(),
+        1,
+        "only the read reached the store"
+    );
+    assert!(store.items.lock().unwrap().is_empty());
+}

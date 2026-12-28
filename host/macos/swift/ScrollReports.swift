@@ -262,6 +262,7 @@ extension SessionView {
       && (abs(delta) > 1e-7 || snapMoved())
     {
       scroll.movedGeneration = node.generation
+      MacSwipe.pageMoved(scroll)
       // Relative commands can move the clip outside a live gesture.
       if axis.across {
         scroll.stripReader.cancel()

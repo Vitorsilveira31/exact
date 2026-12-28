@@ -265,7 +265,7 @@ open class ExactActivity : FileInputActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                if (UNIFORM) scene.uniform.join(h)
+                if (UNIFORM) scene.uniform.join(h, codeCacheDir)
                 if (VIDEO_PICTURE) offerPicture(h)
                 if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
@@ -404,6 +404,7 @@ open class ExactActivity : FileInputActivity() {
                 }
             },
         )
+        if (UNIFORM) scene.uniform.beneath(canvasView, rootLayout)
         rootLayout.addView(
             canvasView,
             FrameLayout.LayoutParams(

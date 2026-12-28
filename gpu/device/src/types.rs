@@ -106,11 +106,15 @@ impl Capabilities {
         self.0 & (1 << capability as u32) != 0
     }
 }
-variants!(Format { Rgba8Unorm=0, Rgba8UnormSrgb=1, Bgra8Unorm=2, Bgra8UnormSrgb=3, Depth32Float=4, R8Unorm=5, Rgba16Float=6, Rg16Float=7, R32Uint=8, R32Float=9, Astc4x4Unorm=10, Astc4x4UnormSrgb=11, Astc8x8Unorm=12, Astc8x8UnormSrgb=13, Bc7RgbaUnorm=14, Bc7RgbaUnormSrgb=15, Bc4RUnorm=16, Bc5RgUnorm=17, #[native_only = "wasm32"] R64Uint=18 });
+variants!(Format { Rgba8Unorm=0, Rgba8UnormSrgb=1, Bgra8Unorm=2, Bgra8UnormSrgb=3, Depth32Float=4, R8Unorm=5, Rgba16Float=6, Rg16Float=7, R32Uint=8, R32Float=9, Astc4x4Unorm=10, Astc4x4UnormSrgb=11, Astc8x8Unorm=12, Astc8x8UnormSrgb=13, Bc7RgbaUnorm=14, Bc7RgbaUnormSrgb=15, Bc4RUnorm=16, Bc5RgUnorm=17, #[native_only = "wasm32"] R64Uint=18, Depth16Unorm=19 });
 impl Format {
+    pub const fn is_depth(&self) -> bool {
+        matches!(self, Self::Depth32Float | Self::Depth16Unorm)
+    }
     pub fn bytes_per_pixel(&self) -> u32 {
         match self {
             Self::R8Unorm => 1,
+            Self::Depth16Unorm => 2,
             #[cfg(not(target_arch = "wasm32"))]
             Self::R64Uint => 8,
             Self::Rgba16Float => 8,
@@ -188,7 +192,7 @@ variants!(BlendOp { Add=0, Subtract=1, ReverseSubtract=2, Min=3, Max=4 });
 variants!(AddressMode { ClampToEdge=0, Repeat=1, MirrorRepeat=2 });
 variants!(Filter { Nearest=0, Linear=1 });
 variants!(Stages { Vertex=0, Fragment=1, VertexFragment=2, Compute=3 });
-variants!(BindingKind { Uniform=0, StorageRead=1, Texture=2, Sampler=3, DepthTexture=4, ComparisonSampler=5, TextureArray=6, StorageReadWrite=7, StorageTextureWriteRgba16Float=8, StorageTextureWriteR32Float=9, StorageTextureWriteRgba8Unorm=10, TextureUnfilterable=11, TextureUint=12, TextureHeap=13, StorageTextureWriteR32Uint=14, StorageTextureWriteRg16Float=15, StorageTextureWriteR8Unorm=16, Texture3d=17, Texture3dUnfilterable=18, StorageTexture3dWriteRgba16Float=19, StorageTexture3dWriteR32Float=20, StorageTexture3dWriteRgba8Unorm=21, StorageTextureArrayWriteRgba16Float=22, StorageTextureArrayWriteR32Float=23, StorageTextureArrayWriteRgba8Unorm=24, #[native_only = "wasm32"] StorageTextureAtomicR64Uint=25 });
+variants!(BindingKind { Uniform=0, StorageRead=1, Texture=2, Sampler=3, DepthTexture=4, ComparisonSampler=5, TextureArray=6, StorageReadWrite=7, StorageTextureWriteRgba16Float=8, StorageTextureWriteR32Float=9, StorageTextureWriteRgba8Unorm=10, TextureUnfilterable=11, TextureUint=12, TextureHeap=13, StorageTextureWriteR32Uint=14, StorageTextureWriteRg16Float=15, StorageTextureWriteR8Unorm=16, Texture3d=17, Texture3dUnfilterable=18, StorageTexture3dWriteRgba16Float=19, StorageTexture3dWriteR32Float=20, StorageTexture3dWriteRgba8Unorm=21, StorageTextureArrayWriteRgba16Float=22, StorageTextureArrayWriteR32Float=23, StorageTextureArrayWriteRgba8Unorm=24, TextureArrayUnfilterable=30, #[native_only = "wasm32"] StorageTextureAtomicR64Uint=25, #[native_only = "wasm32"] StorageTextureAtomicR32Uint=26, #[native_only = "wasm32"] TextureHeap8=29 });
 variants!(ColorLoad { Load=0, Clear(value: [Scalar;4])=1 });
 variants!(DepthLoad { Load=0, Clear(value: Scalar)=1 });
 variants!(Store { Store=0, Discard=1 });
@@ -264,15 +268,26 @@ impl TextureDesc {
 }
 
 impl BindingKind {
+    pub fn texture_heap_width(self) -> Option<u32> {
+        match self {
+            Self::TextureHeap => Some(4),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::TextureHeap8 => Some(8),
+            _ => None,
+        }
+    }
+
     pub fn texture_shape(self) -> TextureShape {
         use BindingKind::*;
         match self {
+            kind if kind.texture_heap_width().is_some() => TextureShape::Array,
             Texture3d
             | Texture3dUnfilterable
             | StorageTexture3dWriteRgba8Unorm
             | StorageTexture3dWriteRgba16Float
             | StorageTexture3dWriteR32Float => TextureShape::Volume,
             TextureArray
+            | TextureArrayUnfilterable
             | StorageTextureArrayWriteRgba8Unorm
             | StorageTextureArrayWriteRgba16Float
             | StorageTextureArrayWriteR32Float => TextureShape::Array,
@@ -353,13 +368,15 @@ record!(BindingLayout {
     visibility: Stages,
     kind: BindingKind
 });
-variants!(BindingResource { Buffer(handle:Handle<Buffer>, offset:u64, size:u64)=0, Texture(view:Handle<TextureView>)=1, Sampler(handle:Handle<Sampler>)=2, TextureHeap(views:[Handle<TextureView>;4])=3 });
+variants!(BindingResource { Buffer(handle:Handle<Buffer>, offset:u64, size:u64)=0, Texture(view:Handle<TextureView>)=1, Sampler(handle:Handle<Sampler>)=2, TextureHeap(views:[Handle<TextureView>;4])=3, #[native_only = "wasm32"] TextureHeap8(views:[Handle<TextureView>;8])=5 });
 
 impl BindingResource {
     pub fn sampled_views(&self) -> &[Handle<TextureView>] {
         match self {
             Self::Texture(view) => std::slice::from_ref(view),
             Self::TextureHeap(views) => views,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::TextureHeap8(views) => views,
             _ => &[],
         }
     }
@@ -465,7 +482,15 @@ variants!(
     #[native_only = "wasm32"]
     MultiDrawIndirectCount(buffer:Handle<Buffer>, offset:u64, count:Handle<Buffer>, count_offset:u64, max_count:u32)=43,
     // GPU block rows. Region coordinates are texels in the selected mip.
-    CopyBlockRegion {source:Handle<Buffer>, offset:u64, bytes_per_row:u32, target:Handle<Texture>, region:Rect, layer:u32, mip:u32}=44
+    CopyBlockRegion {source:Handle<Buffer>, offset:u64, bytes_per_row:u32, target:Handle<Texture>, region:Rect, layer:u32, mip:u32}=44,
+    // Dynamic buffer bindings in strictly increasing order. Offsets follow this
+    // order in bytes. The ordinary setters supply zero for every binding.
+    #[native_only = "wasm32"]
+    CreateDynamicBindGroupLayout(handle:Handle<BindGroupLayout>, entries:Vec<BindingLayout>, bindings:Vec<u32>)=45,
+    #[native_only = "wasm32"]
+    SetBindGroupOffsets(index:u32, handle:Handle<BindGroup>, offsets:Vec<u32>)=46,
+    #[native_only = "wasm32"]
+    SetComputeBindGroupOffsets(index:u32, handle:Handle<BindGroup>, offsets:Vec<u32>)=47
 });
 record!(#[derive(Default)] Frame { commands:Vec<Command>, bytes:Vec<u8> });
 macro_rules! copies { ($($t:ty),*) => { $(impl Copy for $t {})* }; }

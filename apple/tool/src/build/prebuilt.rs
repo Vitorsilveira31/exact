@@ -202,6 +202,7 @@ impl Recipe {
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
+            (shared || app.list_rotors, "exact_list_rotors"),
             (
                 shared || app.accessibility_actions,
                 "exact_accessibility_actions",

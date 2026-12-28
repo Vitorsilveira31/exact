@@ -358,7 +358,7 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = withLanguages(revision.presented, revision)
+      let presented = withMeters(withLanguages(revision.presented, revision), revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -1216,6 +1216,7 @@ extension SessionView {
       let label =
         caption.flatMap { (snapshot.row(id, .label) as ExactSceneLabel?) == nil ? $0.title : nil }
         ?? snapshot.name(id)
+      syncMacMeter(box, snapshot, role)
       box.syncAccessibility(
         role: role, subrole: subrole, label: label, identifier: identifier ?? "",
         enabled: !disabled && !inert, hidden: axHidden)
@@ -1385,6 +1386,8 @@ struct MacUpdateFonts {
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}
 
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
+private func syncMacMeter<T>(_: T, _: Snapshot, _: NSAccessibility.Role) {}
+private func withMeters<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 
 @inline(__always) private func macButtonDrawsDisabled<T>(_: T, _: UInt32) -> Bool { false }

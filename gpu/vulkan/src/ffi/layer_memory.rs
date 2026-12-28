@@ -22,6 +22,9 @@ const RGBA: u32 = 1;
 /// `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE` and `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`. The driver
 /// adds its own, without which some keep the picture uncompressed.
 const USAGE: u64 = 1 << 8 | 1 << 9;
+/// `AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY`. Without it the window system's GPU copies the picture onto
+/// the screen.
+const OVERLAY: u64 = 1 << 11;
 
 #[link(name = "android")]
 unsafe extern "C" {
@@ -79,15 +82,24 @@ impl Drop for Imported {
 }
 
 impl Context {
-    /// Memory for a picture of this size that the window system shows.
-    pub fn layer_memory(&self, pixels: [u32; 2]) -> std::result::Result<LayerMemory, String> {
+    /// Memory for a picture of this size that the window system shows, `alone` or in what an app's
+    /// canvas draws. Shaders may read one that is alone.
+    pub fn layer_memory(
+        &self,
+        pixels: [u32; 2],
+        alone: bool,
+    ) -> std::result::Result<LayerMemory, String> {
+        let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST;
+        if alone {
+            usage |= vk::ImageUsageFlags::SAMPLED;
+        }
         let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default()
             .handle_type(vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID);
         let image = vk::PhysicalDeviceImageFormatInfo2::default()
             .format(vk::Format::R8G8B8A8_UNORM)
             .ty(vk::ImageType::TYPE_2D)
             .tiling(vk::ImageTiling::OPTIMAL)
-            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST)
+            .usage(usage)
             .push_next(&mut external);
         let mut driver = vk::AndroidHardwareBufferUsageANDROID::default();
         let mut found = vk::ImageFormatProperties2::default().push_next(&mut driver);
@@ -106,7 +118,9 @@ impl Context {
                 height: pixels[1],
                 layers: 1,
                 format: RGBA,
-                usage: USAGE | driver.android_hardware_buffer_usage,
+                usage: USAGE
+                    | driver.android_hardware_buffer_usage
+                    | if alone { OVERLAY } else { 0 },
                 reserved: [0; 2],
             };
             AHardwareBuffer_allocate(&wanted, &mut made);

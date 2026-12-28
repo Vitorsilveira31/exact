@@ -959,6 +959,34 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
     assert!(!keeps(&app, &hello().1));
 }
 
+/// The carrier of LLP 1231.000 D7 sends one header, and only to this computer.
+#[test]
+fn seeded_only_a_loopback_request_may_name_its_client() {
+    for (method, reads) in [("GET", true), ("POST", false), ("PATCH", false)] {
+        let request = |url: &str, header: &str| {
+            let app = match reads {
+                true => "  resource n = call() as shape number\n  view:\n    text n.toString()\n",
+                false => "  mutation n as shape number\n  action save:\n    send n = call()\n  view:\n    button \"Save\" press=save\n",
+            };
+            refused(&plan(&format!(
+                "source call() -> number:\n  url \"{url}\"\n  method \"{method}\"\n  header \"{header}\" \"mail-reader\"\ncomponent App:\n{app}"
+            )))
+        };
+        let client = exact_linux_api::LOOPBACK_CLIENT_HEADER;
+        assert_eq!(request("http://127.0.0.1:1/x", client), "", "{method}");
+        for (url, header) in [
+            ("https://a.example/x", client),
+            ("http://127.0.0.1:1/x", "X-Key"),
+        ] {
+            let message = request(url, header);
+            assert!(
+                message.contains(exact_linux_api::HEADERS_REPAIR),
+                "{message}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_select_accepts_conditional_and_repeated_options() {
     let menu = |options| view(&format!("select aria-label=\"Plan\":\n        {options}"));

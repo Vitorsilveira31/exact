@@ -62,9 +62,9 @@ fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
     .unwrap();
     let watched = SOURCE.replace(
         "  view:\n",
-        "  action seen(e: IntersectionObserverEntry):\n    count = count + 1\n  view:\n",
+        "  action seen(e: IntersectionObserverEntry):\n    count = count + 1\n  action sized(w: number, h: number):\n    count = h\n  view:\n",
     );
-    let watched = watched.replacen("press=", "intersect=seen press=", 1);
+    let watched = watched.replacen("press=", "intersect=seen resize=sized press=", 1);
     assert_ne!(watched, SOURCE);
     package(&watched, SLOTS).unwrap();
     assert!(package(&SOURCE.replace("deliveryCheck()", "setScheme()"), SLOTS).is_err());

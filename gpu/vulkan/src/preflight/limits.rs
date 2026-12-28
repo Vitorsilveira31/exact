@@ -47,6 +47,7 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
         Format::Bgra8Unorm,
         Format::Bgra8UnormSrgb,
         Format::Depth32Float,
+        Format::Depth16Unorm,
         Format::R8Unorm,
         Format::Rgba16Float,
         Format::Rg16Float,
@@ -97,6 +98,50 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
     formats
 }
 
+/// Refuses a shader that needs an image feature the device was not created with, which
+/// `vkCreateShaderModule` requires. It checks all entries before creating any native module,
+/// including on recovery.
+/// A fixed-index heap can have a reflected binding without an indexing capability.
+pub(crate) fn check_shader_images(
+    artifact: &BakedVulkanShader,
+    extended_storage: bool,
+    sampled_indexing: bool,
+) -> Result<(), String> {
+    use exact_gpu_manifest::vulkan::{
+        spirv_uses_extended_storage_formats, spirv_uses_sampled_image_indexing,
+    };
+    let bindings = || artifact.reflection.entries.iter().flat_map(|e| &e.bindings);
+    if !extended_storage
+        && (bindings().any(|b| {
+            matches!(
+                b.kind,
+                BindingKind::StorageTextureWriteRg16Float | BindingKind::StorageTextureWriteR8Unorm
+            )
+        }) || artifact
+            .modules
+            .iter()
+            .any(|m| spirv_uses_extended_storage_formats(m)))
+    {
+        return Err(
+            "Vulkan storage texture format unavailable: the device lacks shaderStorageImageExtendedFormats; fix: use a core WebGPU storage format"
+                .into(),
+        );
+    }
+    if !sampled_indexing
+        && (bindings().any(|b| b.kind.texture_heap_width().is_some())
+            || artifact
+                .modules
+                .iter()
+                .any(|m| spirv_uses_sampled_image_indexing(m)))
+    {
+        return Err(
+            "Vulkan texture heap unavailable: the device lacks non-uniform sampled image indexing; fix: bind each texture on its own"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Refuses loading a SPIR-V shader declaring F16/16-bit capabilities when
 /// `Capabilities::SHADER_F16` was not granted on this device (`P13`).
 pub(crate) fn check_shader_capabilities(
@@ -117,29 +162,6 @@ pub(crate) fn check_shader_capabilities(
     if artifact.requires_shader_f16() && !caps.contains(Capabilities::SHADER_F16) {
         return Err(
             "Vulkan shader declares F16/16-bit SPIR-V capability without granted ShaderF16; fix: request Capabilities::SHADER_F16 or bake without f16"
-                .into(),
-        );
-    }
-    Ok(())
-}
-
-/// Refuses a shader whose SPIR-V needs a feature that the device was not created with, which
-/// `vkCreateShaderModule` requires.
-pub(crate) fn check_shader_features(
-    artifact: &BakedVulkanShader,
-    cx: &ffi::Context,
-) -> Result<(), String> {
-    use exact_gpu_manifest::vulkan::{spirv_uses_extended_storage, spirv_uses_texture_heaps};
-    let uses = |needs: fn(&[u32]) -> bool| artifact.modules.iter().any(|m| needs(m));
-    if !cx.sampled_indexing && uses(spirv_uses_texture_heaps) {
-        return Err(
-            "Vulkan texture heap unavailable: the device lacks non-uniform sampled image indexing; fix: bind each texture on its own"
-                .into(),
-        );
-    }
-    if !cx.extended_storage && uses(spirv_uses_extended_storage) {
-        return Err(
-            "Vulkan storage texture format unavailable: the device lacks shaderStorageImageExtendedFormats; fix: use a core WebGPU storage format"
                 .into(),
         );
     }
@@ -240,6 +262,45 @@ pub(super) fn binding(
     Ok(())
 }
 
+// Dynamic descriptors also count toward the ordinary totals in layout_totals.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DynamicBuffers {
+    pub uniform: usize,
+    pub storage: usize,
+}
+
+impl DynamicBuffers {
+    pub fn count(entries: &[BindingLayout], dynamic: &[u32]) -> Self {
+        if dynamic.is_empty() {
+            return Self::default();
+        }
+        let uniform = entries
+            .iter()
+            .filter(|e| e.kind == BindingKind::Uniform && dynamic.binary_search(&e.binding).is_ok())
+            .count();
+        Self {
+            uniform,
+            storage: dynamic.len() - uniform,
+        }
+    }
+
+    pub fn check(self, limits: &vk::PhysicalDeviceLimits) -> Result<(), String> {
+        if self.uniform > limits.max_descriptor_set_uniform_buffers_dynamic as usize
+            || self.storage > limits.max_descriptor_set_storage_buffers_dynamic as usize
+        {
+            return Err("Vulkan dynamic buffer descriptor limit; fix: use fewer dynamic bindings across the pipeline layout".into());
+        }
+        if (self.uniform > 0 && limits.min_uniform_buffer_offset_alignment > BINDING_ALIGNMENT)
+            || (self.storage > 0 && limits.min_storage_buffer_offset_alignment > BINDING_ALIGNMENT)
+        {
+            return Err(
+                "Vulkan dynamic offset alignment exceeds 256 bytes; fix: use fixed bindings".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Refuses a pipeline layout whose descriptors, summed over its sets, exceed a per-stage or a
 /// per-layout limit, though each set alone may be supported.
 pub(super) fn layout_totals(
@@ -261,11 +322,7 @@ pub(super) fn layout_totals(
             vk::DescriptorType::SAMPLER => 4,
             _ => unreachable!("unexpected descriptor type"),
         };
-        let count = if entry.kind == BindingKind::TextureHeap {
-            4
-        } else {
-            1
-        };
+        let count = entry.kind.texture_heap_width().unwrap_or(1);
         layout[class] += count;
         for (stage, counts) in [Stages::Vertex, Stages::Fragment, Stages::Compute]
             .into_iter()
@@ -337,6 +394,31 @@ mod capability_preflight_tests {
     use super::*;
     use exact_gpu_manifest::vulkan::StageInterface;
 
+    #[test]
+    fn mixed_heap_widths_count_each_descriptor() {
+        let sets = [BindingKind::TextureHeap, BindingKind::TextureHeap8].map(|kind| {
+            [BindingLayout {
+                binding: 0,
+                visibility: Stages::Fragment,
+                kind,
+            }]
+        });
+        let sets = [&sets[0][..], &sets[1][..]];
+        let mut limits = vk::PhysicalDeviceLimits {
+            max_bound_descriptor_sets: 2,
+            max_per_stage_descriptor_sampled_images: 12,
+            max_descriptor_set_sampled_images: 12,
+            max_per_stage_resources: 12,
+            ..Default::default()
+        };
+        layout_totals(&sets, &limits).unwrap();
+        limits.max_per_stage_descriptor_sampled_images = 11;
+        assert!(layout_totals(&sets, &limits).is_err());
+        limits.max_per_stage_descriptor_sampled_images = 12;
+        limits.max_descriptor_set_sampled_images = 11;
+        assert!(layout_totals(&sets, &limits).is_err());
+    }
+
     fn f16_artifact() -> BakedVulkanShader {
         let mut a = BakedVulkanShader {
             reflection: ShaderReflection {
@@ -369,6 +451,47 @@ mod capability_preflight_tests {
         };
         a.manifest_sha256 = a.digest();
         a
+    }
+
+    #[test]
+    fn shader_images_follow_the_installing_devices_grants() {
+        use BindingKind::*;
+        for (kind, extended) in [
+            (StorageTextureWriteRg16Float, true),
+            (StorageTextureWriteR8Unorm, true),
+            (TextureHeap, false),
+            (TextureHeap8, false),
+        ] {
+            let mut artifact = f16_artifact();
+            artifact.reflection.entries[0]
+                .bindings
+                .push(ShaderBindingReflection {
+                    group: 0,
+                    binding: 0,
+                    kind,
+                    visibility: Stages::Vertex,
+                    min_binding_size: 0,
+                });
+            check_shader_images(&artifact, extended, !extended).unwrap();
+            assert!(check_shader_images(&artifact, !extended, extended).is_err());
+        }
+        for (capability, extended, indexing) in [
+            (49, true, false),
+            (29, false, true),
+            (5307, false, true),
+            // Mesh storage indexing does not imply sampled image indexing.
+            (5301, false, false),
+        ] {
+            let mut artifact = f16_artifact();
+            artifact.modules[0][8] = capability;
+            artifact.manifest_sha256 = artifact.digest();
+            artifact.verify().unwrap();
+            check_shader_images(&artifact, extended, indexing).unwrap();
+            assert_eq!(
+                check_shader_images(&artifact, false, false).is_err(),
+                extended || indexing
+            );
+        }
     }
 
     #[test]

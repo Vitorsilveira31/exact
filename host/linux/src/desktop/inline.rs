@@ -28,6 +28,15 @@ impl Parts {
     }
 }
 
+/// Whether a text needs more than a label: for its elements, or to report what is selected.
+pub(super) fn needs_paragraph(c: &Control) -> bool {
+    #[cfg(feature = "commands")]
+    if c.meta.hears_selection {
+        return true;
+    }
+    parts(c).is_some()
+}
+
 pub(super) fn parts(c: &Control) -> Option<&Parts> {
     Some(&c.inner.as_ref()?.parts).filter(|p| !p.is_empty())
 }
@@ -282,6 +291,17 @@ pub(super) struct ParagraphData {
     label: std::cell::OnceCell<Label>,
     parts: RefCell<Parts>,
     dark: Cell<bool>,
+    #[cfg(feature = "commands")]
+    listener: std::cell::OnceCell<Listener>,
+}
+
+/// The app's ear for the selection of a paragraph.
+#[cfg(feature = "commands")]
+struct Listener {
+    target: Target,
+    input: Sender<Action>,
+    /// The start and the words that it last reported.
+    last: RefCell<(u32, String)>,
 }
 
 #[glib::object_subclass]
@@ -310,6 +330,8 @@ impl WidgetImpl for ParagraphData {
             fill(snapshot, f.rect, &f.paint());
         }
         self.parent_snapshot(snapshot);
+        #[cfg(feature = "commands")]
+        self.report(&lines);
         if parts.spaces.iter().all(|p| p.graphic.is_none()) {
             return;
         }
@@ -328,6 +350,62 @@ impl WidgetImpl for ParagraphData {
                 eprintln!("inline symbol drawing failed: {e}");
             }
         }
+    }
+}
+
+#[cfg(feature = "commands")]
+impl ParagraphData {
+    /// GTK has no signal for the selection of a label, but it draws the label again. A drag
+    /// then reports once in a frame.
+    fn report(&self, lines: &[Line]) {
+        let (Some(listener), Some(label)) = (self.listener.get(), self.label.get()) else {
+            return;
+        };
+        let mut selection = exact_engine_api::TextSelection::default();
+        // Symbols alone have no words, so the app hears that nothing is selected.
+        let range = selected(label).filter(|range| {
+            selection.text = plain(label, range.clone());
+            !selection.text.is_empty()
+        });
+        if let Some(range) = &range {
+            selection.start = plain(label, 0..range.start).encode_utf16().count() as u32;
+        }
+        let words = (selection.start, selection.text.clone());
+        let last = listener.last.replace(words);
+        if last == *listener.last.borrow() {
+            return;
+        }
+        if let Some(range) = range {
+            let text = label.text();
+            let span = Span {
+                target: listener.target,
+                start: range.start as i32,
+                end: range.end as i32,
+                hears: false,
+                paint: Paint::default(),
+            };
+            if let Some(corner) = native::aim::bounds(self.obj().upcast_ref()) {
+                selection.lines = fragments(&text, lines, &[span])
+                    .iter()
+                    .map(|f| [f.rect.x, f.rect.y, f.rect.w, f.rect.h].map(|v| v as f32))
+                    .map(|[x, y, w, h]| [x + corner.x(), y + corner.y(), w, h])
+                    .collect();
+            }
+        }
+        let empty = selection.text.is_empty();
+        let action = Action::Select(listener.target, Box::new(selection));
+        let input = listener.input.clone();
+        let send = move |action| drop(input.send(action));
+        if empty {
+            return send(action);
+        }
+        // A selection can leave a paragraph that this frame draws later. The app hears of that
+        // first, so what it hears last is what is selected.
+        let mut waiting = Some(action);
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            waiting.take().into_iter().for_each(&send);
+            glib::ControlFlow::Break
+        });
     }
 }
 
@@ -375,6 +453,15 @@ impl Paragraph {
         this
     }
 
+    #[cfg(feature = "commands")]
+    pub fn report_selection(&self, target: Target, input: Sender<Action>) {
+        self.imp().listener.get_or_init(|| Listener {
+            target,
+            input,
+            last: RefCell::default(),
+        });
+    }
+
     pub fn label(&self) -> &Label {
         self.imp().label.get().expect("a paragraph keeps its label")
     }
@@ -410,20 +497,30 @@ pub(super) fn label(widget: &Widget) -> Option<&Label> {
         .or_else(|| widget.downcast_ref())
 }
 
-fn copy_label(label: &Label) {
-    let (Some((a, b)), Some(attrs)) = (label.selection_bounds(), label.attributes()) else {
-        return;
-    };
+/// The bytes of a label that are selected.
+fn selected(label: &Label) -> Option<std::ops::Range<usize>> {
+    let (a, b) = label.selection_bounds()?;
     let text = label.text();
     let byte = |index: i32| {
         let place = text.char_indices().nth(index as usize);
         place.map_or(text.len(), |(i, _)| i)
     };
-    let signs = attrs.attributes().into_iter();
+    Some(byte(a)..byte(b))
+}
+
+/// A part of a label's text without its spacers.
+fn plain(label: &Label, range: std::ops::Range<usize>) -> String {
+    let attrs = label.attributes().map(|a| a.attributes());
+    let signs = attrs.into_iter().flatten();
     let signs = signs.filter(|a| a.type_() == pango::AttrType::Shape);
-    let plain = copy(&text, byte(a)..byte(b), signs.map(|a| a.start_index()));
-    label.stop_signal_emission_by_name("copy-clipboard");
-    label.clipboard().set_text(&plain);
+    copy(&label.text(), range, signs.map(|a| a.start_index()))
+}
+
+fn copy_label(label: &Label) {
+    if let Some(range) = selected(label) {
+        label.stop_signal_emission_by_name("copy-clipboard");
+        label.clipboard().set_text(&plain(label, range));
+    }
 }
 
 #[cfg(test)]

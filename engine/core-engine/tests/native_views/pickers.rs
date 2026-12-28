@@ -329,6 +329,28 @@ fn a_displayed_picker_is_held_to_its_bounds_and_step() {
             &[("1969-12-31T23:58", true), ("1969-12-31T23:59", false)],
         ),
         (
+            Kind::Date,
+            r#"min="2024-01-31" max="2024-02-03" step="3""#,
+            3.,
+            &[
+                ("2024-01-31", true),
+                ("2024-02-01", false),
+                ("2024-02-02", false),
+                ("2024-02-03", true),
+                ("2024-02-06", false),
+            ],
+        ),
+        (
+            Kind::Date,
+            r#"step="3""#,
+            3.,
+            &[
+                ("1969-12-29", true),
+                ("1969-12-31", false),
+                ("1970-01-04", true),
+            ],
+        ),
+        (
             Kind::Time,
             quarters,
             15.,

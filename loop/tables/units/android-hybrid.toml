@@ -23,6 +23,7 @@ paths = [
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
     "engine/core-engine/tests/scroll_placement/shown.rs",
     "markdown/tests/commands/cases.rs",
+    "uniform/text/fonts/InterVariable.ttf",
     "vector/tests/dashes",
     "vector/tests/loops",
 ]

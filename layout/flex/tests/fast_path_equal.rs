@@ -1271,10 +1271,11 @@ fn zero_gutter_scroll_flex_and_shrink_block_children_match_reference() {
                 } else {
                     FlexWrap::Nowrap
                 },
-                align_items: if i == 3 {
-                    AlignItems::Stretch
-                } else {
-                    AlignItems::Center
+                align_items: match i {
+                    // Its clipped label is asked for the baseline that the row reads.
+                    1 => AlignItems::Baseline,
+                    3 => AlignItems::Stretch,
+                    _ => AlignItems::Center,
                 },
                 gap: [LengthValue::Px(8.), LengthValue::Px(4.)],
                 ..Default::default()

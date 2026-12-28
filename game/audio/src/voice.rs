@@ -11,12 +11,11 @@
 //! that long, so no boundary clicks.
 
 use crate::mixer::SoundKey;
-use crate::sound::{Distance, Envelope, Filter, Source, Wave, LONGEST};
+use crate::sound::{Distance, Envelope, Filter, Pcm, Source, Wave, LONGEST};
 use crate::{Fault, VoiceKey, VoiceState};
 use exact_game_core::data::Hasher;
 use exact_game_core::math::{round, sin, sqrt, Quat, Vec3};
 use exact_game_core::{Tick, Track};
-use std::sync::Arc;
 
 /// One in a 32-bit fraction.
 const FRACTION: f64 = 4_294_967_296.0;
@@ -67,7 +66,7 @@ impl Shape {
 #[derive(Clone, Debug)]
 pub(crate) enum Prepared {
     Samples {
-        data: Arc<[i16]>,
+        data: Pcm,
         stereo: bool,
         frames: u64,
         /// The source's frames per output frame at unity pitch.
@@ -456,7 +455,7 @@ impl Slot {
                 };
                 let channels = 1 + *stereo as u64;
                 let fraction = (self.position & 0xffff_ffff) as f32 / FRACTION as f32;
-                let frames = (data.as_ref(), channels, index, next, fraction);
+                let frames = (data, channels, index, next, fraction);
                 let (left, right) = (between(frames, 0), between(frames, channels - 1));
                 self.position = self.position.wrapping_add(step(pitch, *ratio));
                 Some((left, right))
@@ -498,12 +497,12 @@ impl Slot {
 /// [`Slot::frame`] is.
 #[inline(always)]
 fn between(
-    (data, channels, index, next, fraction): (&[i16], u64, u64, Option<u64>, f32),
+    (data, channels, index, next, fraction): (&Pcm, u64, u64, Option<u64>, f32),
     channel: u64,
 ) -> f32 {
-    let a = data[(index * channels + channel) as usize] as f32 / 32_768.0;
+    let a = data.sample((index * channels + channel) as usize) as f32 / 32_768.0;
     let b = match next {
-        Some(f) => data[(f * channels + channel) as usize] as f32 / 32_768.0,
+        Some(f) => data.sample((f * channels + channel) as usize) as f32 / 32_768.0,
         None => 0.0,
     };
     a + (b - a) * fraction

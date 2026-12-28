@@ -35,6 +35,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Accepted;
         };
         let open = offset <= low - 1. || offset >= high + 1.;
+        self.set_swipe_open(row, generation, open, writes)
+    }
+
+    pub(super) fn set_swipe_open(
+        &mut self,
+        row: SlotId,
+        generation: u32,
+        open: bool,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::Ended;
+        };
         let held = |s: &OpenSwipe| s.row == row && s.generation == generation;
         if open == session.open_swipes().iter().any(held) {
             return Verdict::Accepted;

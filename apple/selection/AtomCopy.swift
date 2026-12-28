@@ -7,3 +7,7 @@ extension SelectableParagraph {
     UIPasteboard.general.string = atomSource(textStorage, selectedRange)
   }
 }
+
+func paragraphLabel(_ text: NSAttributedString, _ index: Int) -> String? {
+  (text.attribute(.attachment, at: index, effectiveRange: nil) as? AtomPill)?.label
+}

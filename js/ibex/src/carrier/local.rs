@@ -645,6 +645,15 @@ mod immediate {
             Ok(Self { carrier, answers })
         }
 
+        /// Select the authored test's zone before the first module evaluation.
+        #[cfg(feature = "test-zone")]
+        pub fn with_test_zone(mut self, zone: std::sync::Arc<tz::TimeZoneRef<'static>>) -> Self {
+            self.carrier
+                .engine
+                .set_clock(crate::clock::Clock::Test(zone));
+            self
+        }
+
         /// The app a session actor starts its calls with.
         pub fn app(&self) -> &IbexAppCarrier {
             &self.carrier

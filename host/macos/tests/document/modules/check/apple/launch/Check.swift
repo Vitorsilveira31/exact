@@ -5,7 +5,7 @@ enum CheckLaunch: ExactLaunchPart {
   static func launch() throws -> () -> Void {
     let mode = environment["LESSON_CHECK"] ?? ""
     // The lesson opens once this file is gone.
-    if mode == "away" { try Data().write(to: held) }
+    if mode == "away" || mode == "commands" { try Data().write(to: held) }
     Task { @MainActor in
       await Check().run(mode)
     }
@@ -55,16 +55,19 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     center.post(name: NSApplication.willResignActiveNotification, object: NSApp)
     window.resignKey()
     require(commands() == [0, 0, 1], "\(commands())")
+    require(!file.items.contains { ["New", "Duplicate", "Revert to Saved…"].contains($0.title) })
     try! files.removeItem(at: held)
     await until("a document") { window.windowController?.document != nil }
     window.becomeKey()
     center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
     require(commands() == [1, 1, 1], "\(commands())")
-    exit(0)
   }
 
   func run(_ mode: String) async {
-    if mode == "away" { await away() }
+    if mode == "away" || mode == "commands" {
+      await away()
+      if mode == "away" { exit(0) }
+    }
     func window() -> ExactWindow? {
       NSApp.windows.lazy.compactMap { $0 as? ExactWindow }.first {
         $0.windowController?.document != nil
@@ -130,6 +133,83 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     }
 
     switch mode {
+    case "commands":
+      let host = window.sessionView!
+      require(host.performAccessiblePress(host.testIds.first { $0.value == "lesson" }!.key))
+      await until("the lesson route") {
+        stringBytes { exact_session_url(host.session, $0) } == "/lesson"
+      }
+      let url = home.appendingPathComponent("One.lesson")
+      type("A")
+      await write(url)
+      type("B")
+      func open(_ name: String) async -> (NSDocument, NSTextView) {
+        let existing = NSDocumentController.shared.documents
+        let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }!.submenu!
+        let item = file.item(withTitle: name)!
+        require(NSApp.sendAction(item.action!, to: document, from: item))
+        func next() -> NSDocument? {
+          NSDocumentController.shared.documents.first { !existing.contains($0) }
+        }
+        await until(name) { next() != nil }
+        let other = next()!
+        let child = other.windowControllers.first!.window as! ExactWindow
+        require(
+          child.sessionView!.startURL == "/lesson",
+          "opened \(child.sessionView!.startURL) instead of /lesson")
+        let view = child.contentView!
+        await until("an independent editor") { find(view) != nil }
+        return (other, find(view)!)
+      }
+      let (copy, second) = await open("Duplicate")
+      await until("the edits in the copy") { second.string == "AB" }
+      require(document.isDocumentEdited && copy.isDocumentEdited && copy.fileURL == nil)
+      require(saved(url) == "A" && audio(url)[0] != audio(copy.autosavedContentsFileURL!)[0])
+      let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }!.submenu!
+      // The lesson reader refuses a question mark. Only the first copy may be recovered.
+      type("?")
+      let duplicate = file.item(withTitle: "Duplicate")!
+      require(NSApp.sendAction(duplicate.action!, to: document, from: duplicate))
+      await until("the refused duplicate") {
+        NSApp.windows.contains {
+          ($0 as? ExactWindow)?.sessionView?.testIds.values.contains("refused") == true
+        }
+      }
+      let drafts = copy.autosavedContentsFileURL!.deletingLastPathComponent()
+      require(
+        try! files.contentsOfDirectory(atPath: drafts.path).filter { $0.hasSuffix(".lesson") }.count
+          == 1)
+      let revert = file.item(withTitle: "Revert to Saved…")!
+      require(document.validateMenuItem(revert))
+      require(NSApp.sendAction(revert.action!, to: document, from: revert))
+      await until("confirmation before reverting") { window.attachedSheet != nil }
+      require(!document.validateMenuItem(revert))
+      var answered = false
+      document.autosave(withImplicitCancellability: false) { error in
+        require(error == nil)
+        answered = true
+      }
+      window.endSheet(window.attachedSheet!, returnCode: .alertFirstButtonReturn)
+      await until("the saved text after Revert") { answered && editor.string == "A" }
+      require(saved(url) == "A")
+      require(!document.isDocumentEdited && second.string == "AB")
+      let (new, third) = await open("New")
+      require(third.string.isEmpty && !new.isDocumentEdited && new.fileURL == nil)
+      require(
+        new.autosavedContentsFileURL == nil && NSDocumentController.shared.documents.count == 3)
+      require(host.performAccessiblePress(host.testIds.first { $0.value == "open" }!.key))
+      await until("a different writer") { editor.string == "Book" }
+      let book = window.windowController!.document as! NSDocument
+      require(book.fileType == "test.lesson.book" && copy.fileType == "test.lesson.document")
+      let target = home.appendingPathComponent("Two.book")
+      await withCheckedContinuation { done in
+        book.save(to: target, ofType: book.fileType!, for: .saveAsOperation) { error in
+          require(error == nil, String(describing: error))
+          done.resume()
+        }
+      }
+      copy.close()
+      exit(0)
     case "save":
       require(!document.isDocumentEdited && document.fileURL == nil)
       let url = home.appendingPathComponent("One.lesson")

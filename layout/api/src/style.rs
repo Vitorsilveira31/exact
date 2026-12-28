@@ -1019,6 +1019,11 @@ pub trait LayoutTree {
     fn natural_gen(&self) -> Option<u64> {
         None
     }
+    /// Whether no box reads the baseline of the measured box, or how far its lines reach where they
+    /// can reach past it. A tree that cannot tell says no.
+    fn is_unread(&self, _node: NodeKey) -> bool {
+        false
+    }
     fn deps(&self, node: NodeKey) -> &SubtreeDeps;
     #[inline]
     fn hints(&self, _node: NodeKey) -> SubtreeHints {
@@ -1172,6 +1177,8 @@ struct TreeNode {
     /// The style of the node's anonymous text box, made when first read: a tree whose
     /// texts are all measured leaves never reads one.
     anonymous: core::cell::OnceCell<Box<BoxStyle>>,
+    /// [`crate::leaf::Unread`] in the low four bits, and `SimpleTree::readers_gen` then.
+    unread: core::cell::Cell<u64>,
 }
 impl TreeNode {
     fn text(&self) -> &str {
@@ -1225,6 +1232,8 @@ pub struct SimpleTree {
     /// The height of each root's page.
     pages: crate::no_std_collections::HashMap<NodeKey, Option<LayoutUnit>>,
     natural_gen: u64,
+    /// Changes with what a box can read of the boxes in it, or of which boxes.
+    readers_gen: u64,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.

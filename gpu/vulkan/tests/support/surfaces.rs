@@ -222,6 +222,41 @@ fn validated_surface_frames() {
     }
 }
 
+/// Presentation copies or samples its source, so a sparse atlas needs those usages even when
+/// its descriptor names only the attachment.
+#[test]
+#[ignore = "requires a real headless surface and synchronization validation"]
+fn validated_sparse_atlas_presents_with_attachment_usage_alone() {
+    model::claim_strict_sparse(true);
+    // The window double takes every wait for an acquisition, and a page binding adds one.
+    let headless = Some(SurfacePlatform::Headless);
+    let mut d = VulkanDevice::open_for(Capabilities::default(), true, true, headless).unwrap();
+    model::claim_strict_sparse(false);
+    let mut atlas = AtlasDesc::color(SIZE);
+    atlas.texture.usage = TextureUsage::RENDER_ATTACHMENT;
+    let Ok(tile) = d.atlas_tile_size(atlas.texture.format, atlas.texture.usage) else {
+        eprintln!("sparse attachment unavailable");
+        return;
+    };
+    let size = Size {
+        width: tile.width * 2,
+        ..tile
+    };
+    atlas.texture.size = size;
+    let format = atlas.texture.format;
+    let backing = d.create_texture_atlas(Handle::new(0, 1), atlas, 1).unwrap();
+    assert_eq!(backing, AtlasBacking::Sparse(tile));
+    d.set_atlas_tiles(Handle::new(0, 1), &[AtlasTile { x: 0, y: 0 }])
+        .unwrap();
+    d.attach_headless_surface(SurfaceId(0), size, format)
+        .unwrap();
+    d.submit(SubmissionId(1), &frame(vec![present(0)]));
+    committed(&output(&mut d), 1);
+    let messages = d.close_with_validation_messages().unwrap();
+    let errors: Vec<_> = messages.iter().filter(|m| m.starts_with("ERROR")).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 /// A desktop may advertise BGRA only. Render the game's RGBA texture,
 /// present it to a real BGRA chain, and read both sides of the conversion.
 #[test]

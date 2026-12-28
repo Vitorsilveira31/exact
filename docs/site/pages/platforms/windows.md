@@ -573,7 +573,7 @@ If the process of a page or a document ends, the place of the `iframe` says that
 ## Data
 
 - **Small values.** A root `state` or a run-time dial with `persist` keeps its value between launches.
-- **HTTP.** A `source` can `GET`, and `POST` or `PATCH` with a JSON body, over HTTPS or to `127.0.0.1` and `[::1]`. A page loads its data with `GET`, or with a `POST` whose `query` argument is a GraphQL query written in the resource. Custom headers and paths on your own server are refused. Windows never sends a write twice. If the app stops before the answer arrives, the next launch says that the last change may not have been saved.
+- **HTTP.** A `source` can `GET`, and `POST` or `PATCH` with a JSON body, over HTTPS or to `127.0.0.1` and `[::1]`. A page loads its data with `GET`, or with a `POST` whose `query` argument is a GraphQL query written in the resource. A request to `127.0.0.1` or `[::1]` can [name the app to a local service](linux.md#name-your-app-to-a-local-service). Other custom headers and paths on your own server are refused. Windows never sends a write twice. If the app stops before the answer arrives, the next launch says that the last change may not have been saved.
 - **Sample rows.** `local` under `host.windows` in `app.json` serves an address from a file in the app and keeps the person's edits, as [Notes](https://github.com/expo/exact/blob/main/apps/notes/app.json) does.
 - **Collections.** An app with a `collection` is refused.
 

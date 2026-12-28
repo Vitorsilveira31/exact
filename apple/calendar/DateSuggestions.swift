@@ -73,7 +73,7 @@ private final class DateSuggestions: NSObject, UICalendarViewDelegate,
   func dateSelection(_ selection: UICalendarSelectionSingleDate, canSelectDate day: DateComponents?)
     -> Bool
   {
-    guard let day else { return false }
+    guard let day, value.selectedDay(day) != nil else { return false }
     return !restricted || contains(day)
   }
 

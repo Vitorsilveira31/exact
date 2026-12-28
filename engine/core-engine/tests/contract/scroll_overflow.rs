@@ -690,3 +690,60 @@ fn a_clip_margin_widens_the_paint_beside_the_scroll_axis_and_moves_nothing() {
         .row::<exact_scene::ScrollClip>(children(&zero)[0])
         .is_none());
 }
+
+#[test]
+fn a_rounded_parent_still_clips_its_last_departing_child() {
+    use super::{find, present};
+    use exact_scene::ClipRect;
+    let plan = contract::compile(
+        r##"keyframes leave:
+  from translate="0 0"
+  to translate="100px 0"
+component App:
+  state shown = true
+  action drop:
+    shown = false
+  view:
+    column:
+      button "Drop" testId="drop" press=drop
+      scroll testId="empty" height=40 width=80
+      box testId="alone" width=80 height=40 overflow="hidden" border-radius=12:
+        if shown:
+          box width=60 height=30 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
+      box testId="pair" width=80 height=40 overflow="hidden" border-radius=12:
+        if shown:
+          box width=60 height=30 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
+        box width=10 height=10
+"##,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let empty = find(&mut engine, "empty").unwrap();
+    assert!(scene.row::<ClipRect>(empty).is_none());
+    let parents = ["pair", "alone"].map(|name| find(&mut engine, name).unwrap());
+    let drop = find(&mut engine, "drop").unwrap();
+    for remaining in [1, 0] {
+        if remaining == 0 {
+            assert_eq!(engine.post(Event::Press { node: drop }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+        }
+        for (parent, extra) in parents.into_iter().zip([1, 0]) {
+            assert_eq!(
+                scene.item(parent).unwrap().children.len(),
+                remaining + extra
+            );
+            let clip = scene
+                .row::<ClipRect>(parent)
+                .map(|(c, _)| (c.width, c.height));
+            assert_eq!(
+                clip,
+                Some((80., 40.)),
+                "{remaining} departing, {extra} siblings"
+            );
+        }
+    }
+}

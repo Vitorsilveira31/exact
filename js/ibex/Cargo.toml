@@ -12,12 +12,14 @@ name = "profile_call"
 test = true
 
 [features]
+test-zone = ["dep:tz-rs", "ibex-vm/host-time-zone"]
 default = []
 intl = ["dep:exact-js-intl-catalogue"]
 # `download::stage`, for a host that writes a reply to an app file.
 reply-files = ["dep:exact-fs"]
 
 [dependencies]
+tz-rs = { version = "0.7.3", default-features = false, optional = true }
 base64 = "0.23"
 exact-data-crypto = { path = "../../data/crypto" }
 exact-engine-api = { path = "../../engine/api" }

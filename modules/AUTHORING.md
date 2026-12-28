@@ -156,7 +156,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
-| [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| [`documents`](#edit-documents-in-place-on-android) | Android, iOS, macOS | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
@@ -1660,7 +1660,20 @@ Run `exact module install documents` and add `"storage.documents"` to
 `grants` in `app.json`. The person picks files or a folder in Android's
 own picker, in local storage or in the app of a cloud service, and your
 app reads and writes them where they are. The app needs no storage
-permission. `exact check` refuses the module on other hosts.
+permission.
+
+The [text editor](schema/src/local/install/documents/text.contract) also runs
+on iOS and macOS. Use `openDocuments` to pick existing files. Cancellation
+returns an empty list. Pass a chosen file’s `id` to `readText` or
+`writeText(id=, text=)`. The ID belongs to this session. If access ends,
+keep the edit and ask the person to choose the file again. Reads require
+UTF-8 and accept up to 16 MiB. A save writes through the original file
+and can leave a partial write if interrupted. The other calls below,
+including folder operations and keeping access across launches, require Android.
+
+While `modules/documents/apple/TextDocuments.swift` is present, the Apple
+adapter exposes only those three calls. To supply the whole interface,
+replace that file with your own implementation under a different name.
 
 The [editor example](schema/src/local/install/documents/editor.contract)
 opens a text file, saves it in place, works in a folder and shows the kept
@@ -1863,10 +1876,10 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
-- On the web, Android and Linux, a command can answer its caller. Declare the
-  type of the answer before `once`, as in `command undo() -> UndoResult once`,
-  and [send it to a mutation](#get-the-answer-of-a-view-command). iOS, macOS
-  and tvOS refuse the declaration. There, send the value in an event.
+- On iOS, macOS, Android, Linux and the web, a command can answer its caller.
+  Declare the type before `once`, as in `command undo() -> UndoResult once`,
+  and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
+  the value in an event instead.
 - Declare the action in the component that places the view. Place the view there
   once, outside any `for`, and give no other element of the component its `id`.
   The command then goes to the view of the same component instance, so the
@@ -2243,9 +2256,9 @@ Then [send the file](https://exact.expo.dev/docs/learn/typescript#send-an-app-fi
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
 Contract and TypeScript. The safe range is **−9007199254740991 through
-9007199254740991**, inclusive. On iOS and macOS, an operation rejects
-the whole result if any `int` falls outside that range, even inside a
-record or list. In `app.ts`, the promise rejects before the caller sees
+9007199254740991**, inclusive. On iOS and macOS, an operation or a view
+command rejects the whole result if any `int` falls outside that range, even
+inside a record or list. In `app.ts`, the promise rejects before the caller sees
 a rounded value.
 
 If a SQLite row ID or revision counter can use all 64 bits, declare it
@@ -4184,7 +4197,7 @@ override fun setColors(dark: Boolean, accent: Int?) {
 }
 ```
 
-For a command, implement `command(name, args)` on web,
+For a command without an answer, implement `command(name, args)` on the web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on
 Android, `override func perform(_ command: Command) throws` on Apple and
 `fn command(&mut self, command: Command)` on Linux. Switch on the
@@ -4517,7 +4530,7 @@ component App:
       button "Undo" press=undo
       match undone:
         some(done):
-          text `${done.remaining} strokes left`
+          text `Strokes left ${done.remaining}`
         none:
           text ""
 ```
@@ -4526,7 +4539,25 @@ component App:
 or when that view left before it answered. The command did not reach another
 view. On the web, a view can take time to answer. New props or a hidden view do
 not end the wait. An answer of the wrong type, or an error in the view, gives `refused` on
-the web and `error` on Android and Linux.
+the web and `error` on iOS, macOS, Android and Linux.
+
+On iOS and macOS, override the generated method on the view. It runs on the
+main actor. For example, if the view keeps its strokes in an array, it can
+remove the last stroke and return the count in one call.
+
+```swift
+override func undo() throws -> UndoResult {
+  let changed = strokes.popLast() != nil
+  return UndoResult(changed: changed, remaining: Double(strokes.count))
+}
+```
+
+An empty canvas returns `changed: false` and `remaining: 0`. A command with
+arguments uses their declared labels, as in
+`override func undo(count: Double) throws -> UndoResult`. Only commands
+without an answer go to `perform(_:)`. If the method conflicts with a
+Swift view member, `exact check` names the command to rename. For example,
+use `clear()` to erase a drawing. The host calls `destroy()` to retire the view.
 
 - On the web, return the value from `command(name, args)`, or a promise of it.
 - On Android, return it from `command(name, arguments)`, as the class that the

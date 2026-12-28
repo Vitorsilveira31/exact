@@ -2365,15 +2365,11 @@
               "description": "Custom callback schemes reserved for selected macOS modules using auth.redirect."
             },
             "document": {
-              "type": "object",
-              "required": ["name", "type", "extension"],
-              "additionalProperties": false,
-              "properties": {
-                "name": { "type": "string", "pattern": "\\S", "description": "The document kind that Finder shows." },
-                "type": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "A reverse-DNS type name that the app owns." },
-                "extension": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "description": "The file extension without a dot." }
-              },
-              "description": "The package type that a Swift module saves with openDocument."
+              "oneOf": [
+                { "type": "object", "$ref": "#/$defs/macPackage" },
+                { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/macPackage" } }
+              ],
+              "description": "One package type or a list of package types with distinct identifiers and extensions."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -3031,6 +3027,17 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "macPackage": {
+      "type": "object",
+      "required": ["name", "type", "extension"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "\\S", "description": "The document kind that Finder shows." },
+        "type": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "A reverse-DNS type name that the app owns." },
+        "extension": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "description": "The file extension without a dot." }
+      },
+      "description": "The package type that a Swift module saves with openDocument."
+    },
     "mcpHttpOnWeb": {
       "not": {},
       "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. A site can offer its tools to the browser's assistant with intents."

@@ -228,6 +228,7 @@ pub(super) fn populate_all_sides_for_node(
             .text_line_inks
             .insert(key, (TextLineInk { node, lines: 3, ..Default::default() }, String::new()));
         sides.sparse.image_stand_ins.insert(key, (ImageStandIn::new(node, 250.), "b.png".into()));
+        sides.sparse.meter_ranges.insert(key, (MeterRange::new(node, 0., 10., 6.), String::new()));
         sides.sparse.runtime_vectors.insert(
             key,
             (
@@ -403,6 +404,7 @@ pub(super) fn populate_all_sides_for_node(
         sides.foreground_blurs.insert(key, (ForegroundBlur::new(node, 3.), String::new()));
         sides.scroll_edges.insert(key, (ScrollEdge::new(node, 1, 0, 0, 0), String::new()));
         sides.sparse.slider_limits.insert(key, (SliderLimits::new(node, 2., 4.), String::new()));
+        sides.sparse.list_rotors.insert(key, (ListRotor::new(node), "Missed".into()));
         sides.sparse.keyboard_contexts.insert(key, (KeyboardContext::new(node), "word".into()));
         sides.sparse.suggestions.insert(key, (Suggestion::new(node), "とうきょう".into()));
         sides

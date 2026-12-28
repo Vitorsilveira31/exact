@@ -887,7 +887,7 @@ impl Lowerer<'_> {
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {
             if tag != "list" || !tile_grid(self, attrs, children) {
                 return err("lower-reorder-collection",
-                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. \
+                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on iOS, Android and web, a `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
                      Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. \
                      Put borders with varying widths or styles on a child. \
@@ -1181,7 +1181,7 @@ impl Lowerer<'_> {
             }
         }
         if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on Android or web", reorder.span);
+            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on iOS, Android or web", reorder.span);
         }
         for gap in attrs
             .iter()

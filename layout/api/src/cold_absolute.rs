@@ -21,6 +21,9 @@ pub struct AbsoluteBox {
     pub room: [U; 2],
     /// Whether its width is its content's, so its parent depends on more than its layout.
     pub shrinks: bool,
+    /// The widths of its content, where they give its own. A minimum within the room can be less
+    /// than the true one. A box without content has none on record.
+    widths: Option<MinMaxSizes>,
     insets: [Option<U>; 4],
     margin: [U; 4],
     auto_margin: [bool; 4],
@@ -99,6 +102,7 @@ impl AbsoluteParent {
         space.available = room.map(Available::Definite);
         Some(AbsoluteBox {
             shrinks: style.size[0].is_auto() && space.fixed[0].is_none(),
+            widths: None,
             space,
             room,
             insets,
@@ -176,6 +180,9 @@ impl ColdContext<'_> {
         } else {
             self.kept_widths(node, room, false, find)
         }?;
+        // The question on record does not name the height that insets give, and no width found here
+        // follows one: the solvers leave those to their general path.
+        child.widths = Some(sizes);
         child.space.available[0] = Available::Definite(sizes.fit(child.space.available[0]));
         Some(())
     }
@@ -230,7 +237,12 @@ impl ColdContext<'_> {
                     let room = child.room[0] - edges[0];
                     measure_leaf_over(tree, node, source, space.env, room, memos)?
                 };
-                let fit = used(0, max)?.0.min(child.room[0]).max(used(0, min)?.0);
+                let sizes = MinMaxSizes {
+                    min_content: used(0, min)?.0,
+                    max_content: used(0, max)?.0,
+                };
+                child.widths = Some(sizes);
+                let fit = sizes.max_content.min(child.room[0]).max(sizes.min_content);
                 space.available[0] = Available::Definite(fit);
             }
             let ([width, height], baseline, proof) =
@@ -285,8 +297,19 @@ impl ColdContext<'_> {
     ) -> PlacedChild {
         if self.recording_obs() && !(parent.run.1 && in_slot) {
             let parent = (parent.node, parent.solver, parent.run.0);
+            // As wide as its room, a box has content that only allows that. Otherwise one of the
+            // two widths is its own.
+            let room = child.room[0];
+            let allows = |w: &MinMaxSizes| w.min_content <= room && room < w.max_content;
+            let allows = child.widths.as_ref().is_some_and(allows);
             self.record_obs(ColdObs {
-                ineligible: child.shrinks,
+                ineligible: child.shrinks && child.widths.is_none(),
+                intrinsic_sizes: match allows {
+                    true => Some(MinMaxSizes::fixed(room)),
+                    false => child.widths,
+                },
+                max_content_only: child.widths.is_some_and(|w| w.max_content <= room),
+                allows,
                 ..ColdObs::layout(parent, (node, solver, run), fragment)
             });
         }

@@ -113,7 +113,11 @@ final class Snapshot {
     styles[id] = row
   }
 
-  func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  var nodeReads = 0
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    nodeReads += 1
+    return nodes[id]
+  }
   func node(_ id: Int64) -> ExactSceneNode? { UInt32(exactly: id).flatMap { nodes[$0] } }
   func parent<T>(_ id: T) -> Int64 { -1 }
   func displayNone(_ id: UInt32) -> Bool { false }

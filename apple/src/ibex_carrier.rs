@@ -461,3 +461,69 @@ pub use local_background::{
     exact_ibex_local_bridge_complete, exact_ibex_local_bridge_create, exact_ibex_local_bridge_free,
     LocalStartCallback,
 };
+
+#[cfg(any(exact_app_http, test))]
+pub(crate) mod wake_http {
+    use super::*;
+    use crate::url_session::{Control, Sender, Start};
+    use exact_js_ibex::capsec_carriers::HttpCalls;
+    use std::sync::Arc;
+
+    /// # Safety
+    /// The carrier is exclusive and fresh. The name has len readable bytes. The callbacks live for the process.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_wake_http_install(
+        raw: *mut c_void,
+        name: *const u8,
+        len: usize,
+        start: Start,
+        control: Control,
+    ) -> *const HttpCalls<()> {
+        if raw.is_null() || name.is_null() {
+            return std::ptr::null();
+        }
+        let holder = &mut *raw.cast::<AppleIbexCarrier>();
+        let Ok(handler) = std::str::from_utf8(slice::from_raw_parts(name, len)) else {
+            return std::ptr::null();
+        };
+        let Some(carrier) = holder.carrier.take() else {
+            return std::ptr::null();
+        };
+        // A wake runs one handler. All its hops retire together.
+        let calls = Arc::new(HttpCalls::default());
+        calls.issue(0, ());
+        let sender = Sender {
+            owner: Arc::downgrade(&calls),
+            start,
+            control,
+            #[cfg(any(exact_app_upload, test))]
+            upload: None,
+            #[cfg(any(exact_app_download, test))]
+            download: None,
+        };
+        match carrier.with_wake_http(handler, Arc::new(sender)) {
+            Ok(bound) => {
+                holder.carrier = Some(bound);
+                Arc::into_raw(calls)
+            }
+            Err(error) => {
+                holder.error = error;
+                std::ptr::null()
+            }
+        }
+    }
+
+    /// # Safety
+    /// The wake owns a live ticket from install.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_wake_http_cancel(ticket: *const HttpCalls<()>) {
+        (*ticket).finish(std::iter::once(0));
+    }
+
+    /// # Safety
+    /// Release once after the handler and any cancellation have returned.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_wake_http_free(ticket: *const HttpCalls<()>) {
+        drop(Arc::from_raw(ticket));
+    }
+}

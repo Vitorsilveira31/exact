@@ -2124,7 +2124,8 @@
     {"id": 398, "name": "fadeDuration", "kind": "float", "_comment": "Milliseconds."},
     {"id": 399, "name": "keyboardContext", "kind": "str", "_comment": "UIResponder.textInputContextIdentifier, LLP 1172.013 E4."},
     {"id": 400, "name": "navigationBackDisplay", "kind": "str", "_comment": "LLP 1172.007 E7. `text` on a route or the navigation root: iOS draws the title of the Back control in place of the chevron."},
-    {"id": 401, "name": "tabPlacement", "kind": "str", "_comment": "LLP 1172.007 E7. `separate` on the search tab: iOS sets it apart from the other tabs."}
+    {"id": 401, "name": "tabPlacement", "kind": "str", "_comment": "LLP 1172.007 E7. `separate` on the search tab: iOS sets it apart from the other tabs."},
+    {"id": 402, "name": "listRotor", "kind": "str", "_comment": "UIAccessibilityCustomRotor name for a matching row, empty for another row in the list."}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {

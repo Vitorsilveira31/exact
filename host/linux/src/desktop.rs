@@ -724,6 +724,14 @@ impl WindowState {
                 announce(&native.widget, &message, if urgent { High } else { Medium });
             }
         }
+        #[cfg(feature = "commands")]
+        if frame.unselect {
+            let labels = self
+                .widgets
+                .values()
+                .filter_map(|n| inline::label(&n.widget));
+            labels.for_each(|label| label.select_region(0, 0));
+        }
         ground.aim.replace(native::aim::mount(
             &self.widgets,
             &self.editors,
@@ -830,6 +838,8 @@ async fn session(
         .and_then(|p| p.workspace.as_ref())
         .map(|spec| workspace::Workspace::new(&window, &fixed, input.clone(), spec));
     #[cfg(feature = "commands")]
+    let page = options.commands.as_ref().is_some_and(|p| p.page);
+    #[cfg(feature = "commands")]
     let commands = options.commands.map(|policy| {
         commands::Menus::attach(
             &window,
@@ -913,7 +923,7 @@ async fn session(
         source
     });
     #[cfg(feature = "commands")]
-    if port.as_ref().is_some_and(|p| p.page) {
+    if page {
         let tx = input.clone();
         window.connect_is_active_notify(move |w| {
             let _ = tx.send(Action::Active(w.is_active()));

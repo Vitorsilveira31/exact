@@ -310,7 +310,7 @@ final class NativeMount {
     attachment = Attachment(parent: parent, child: label, instance: nil)
   }
 
-  func teardown() {
+  func teardown(keepingDisplay: Bool = false) {
     nonce &+= 1
     events?.endFrames()
     events = nil
@@ -326,6 +326,14 @@ final class NativeMount {
     guard let attachment else { return }
     self.attachment = nil
     if let parent = attachment.parent, attachment.child.superview === parent {
+      #if !os(macOS)
+        // A module can clear its view in destroy(). Leave UIKit the last presented frame.
+        if keepingDisplay, let picture = attachment.child.snapshotView(afterScreenUpdates: false) {
+          picture.frame = attachment.child.frame
+          picture.isUserInteractionEnabled = false
+          parent.addSubview(picture)
+        }
+      #endif
       attachment.child.removeFromSuperview()
     }
     attachment.instance?.destroy()

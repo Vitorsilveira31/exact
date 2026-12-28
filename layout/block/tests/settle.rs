@@ -2,6 +2,8 @@
 //! until acknowledgement or the next edit (LLP 1186.006).
 #![forbid(unsafe_code)]
 mod common;
+#[path = "settle/declined.rs"]
+mod declined;
 #[path = "settle/framed.rs"]
 mod framed;
 use common::{block, px, registry, sized, space};

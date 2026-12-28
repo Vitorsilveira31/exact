@@ -1,6 +1,6 @@
-//! The pointer events that a host takes from its native widgets.
+//! The pointer events and the selections that a host takes from its native widgets.
 use super::*;
-use exact_engine_api::{Contact, ContactEdge};
+use exact_engine_api::{Contact, ContactEdge, TextSelection};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -53,14 +53,47 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Tell an element of the shown scene about the pointer.
     pub fn contact(&mut self, node: u32, contact: &Contact) -> Result<bool, String> {
-        let Some((id, kind, record)) = self.contact_event(node, contact) else {
+        let event = self.contact_event(node, contact);
+        self.tell_shown(event)
+    }
+
+    /// The `selectionchange` handler of a paragraph, and its `Selection`.
+    pub(super) fn selection_event(
+        &self,
+        node: u32,
+        selection: &TextSelection,
+    ) -> Option<(SlotId, EventKind, Value)> {
+        let (session, id) = self.mounted_node(node)?;
+        let kind = EventKind::Selectionchange;
+        session.handler(id, kind)?;
+        let start = f64::from(selection.start);
+        let length = selection.text.encode_utf16().count() as f64;
+        let lines = selection.lines.iter();
+        let lines = lines.map(|line| exact_core_plan::geometry_record(Some(line.map(f64::from))));
+        let record = Value::record(vec![
+            Value::str(&selection.text),
+            Value::Number(start),
+            Value::Number(start + length),
+            Value::list(lines.collect()),
+        ]);
+        Some((id, kind, record))
+    }
+
+    /// Tell a paragraph of the shown scene what is selected in it.
+    pub fn select_text(&mut self, node: u32, selection: &TextSelection) -> Result<bool, String> {
+        let event = self.selection_event(node, selection);
+        self.tell_shown(event)
+    }
+
+    fn tell_shown(&mut self, event: Option<(SlotId, EventKind, Value)>) -> Result<bool, String> {
+        let Some((id, kind, record)) = event else {
             return Ok(false);
         };
         let sample = self.sample_turn_clock();
         let session = self.session.as_mut().expect("mounted target");
         let changed = session
             .dispatch_at_args(id, kind, &[record], sample)
-            .map_err(|e| format!("pointer dispatch failed: {e:?}"))?;
+            .map_err(|e| format!("{kind:?} dispatch failed: {e:?}"))?;
         #[cfg(not(exact_native))]
         self.after_companion_event(&changed);
         #[cfg(exact_native)]

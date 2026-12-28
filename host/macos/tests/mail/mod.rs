@@ -847,7 +847,9 @@ fn swipe_actions_say_when_they_open_and_close_on_appkit() {
         exercise_list_fixture(
             worker,
             "SwipeState",
-            include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract"),
+            // AppKit admits only immediate offset writes.
+            &include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract")
+                .replace(r#" scroll-behavior="smooth""#, ""),
             include_str!("SwipeStateWindow.swift"),
         );
     }

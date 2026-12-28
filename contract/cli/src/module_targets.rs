@@ -461,7 +461,7 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
-                } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
+                } else if package_reason.is_none() && matches!((pkg, slice), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
                     format!("Remove `{}` from `{pkg}` on `{target}`. {why}", name.declared)
                 } else if package_reason.is_some() {
                     let names = || {

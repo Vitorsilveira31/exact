@@ -407,11 +407,13 @@ pub(super) struct SwiftHooks {
     pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub paragraph_selection: bool,
     pub smart_typing: bool,
     pub writing_suggestions: bool,
     /// Buttons join the menu of selected text.

@@ -95,8 +95,71 @@ final class TransformHost {
 
   fileprivate func detachPaint(_ id: UInt32) { policies[id]?.background?.detach() }
   private func clear(_ id: UInt32) { policies.removeValue(forKey: id)?.clear() }
+  private struct Placement {
+    let id: UInt32
+    let layer: CALayer
+    let parent: CALayer
+    let y: CGFloat
+    let height: CGFloat
+  }
+  private var tracksHeight = false
+  private var placements: [ObjectIdentifier: Placement] = [:]
+  fileprivate static let followKey = "exact.follow.position.y"
+
+  fileprivate func remember(_ id: UInt32, _ layer: CALayer?, under parent: CALayer) {
+    guard tracksHeight, let layer else { return }
+    guard layer.superlayer === parent else {
+      layer.removeAnimation(forKey: Self.followKey)
+      return
+    }
+    let key = ObjectIdentifier(layer)
+    if placements[key] == nil {
+      placements[key] = Placement(
+        id: id, layer: layer, parent: parent, y: layer.position.y, height: layer.bounds.height)
+    }
+  }
+
   func finish(in session: SessionView) {
-    for policy in policies.values { policy.finish(in: session) }
+    tracksHeight = false
+    for policy in policies.values {
+      policy.finish(in: session)
+      if policy.row.transitions & 24 == 8 { tracksHeight = true }
+    }
+    guard !placements.isEmpty else { return }
+    defer { placements.removeAll() }
+    // A new placement supersedes any unfinished movement with the previous box.
+    for item in placements.values
+    where item.layer.position.y != item.y || item.layer.bounds.height != item.height
+      || item.layer.superlayer !== item.parent
+    {
+      guard item.layer.animation(forKey: Self.followKey) != nil else { continue }
+      for target in [item.layer] + outerShadowLayers(session, item.id) {
+        target.removeAnimation(forKey: Self.followKey)
+      }
+    }
+    // A row that moved by the change in height keeps its gap, including on reversal.
+    // Copy the height track so that a shortened reverse and a delayed step stay in sync.
+    for place in placements.values where place.height != place.layer.bounds.height {
+      let box = place.layer
+      guard box.superlayer === place.parent, (policies[place.id]?.row.transitions ?? 0) & 24 == 8
+      else { continue }
+      guard let height = box.animation(forKey: "exact.bounds.size.height") as? CABasicAnimation
+      else { continue }
+      let change = box.bounds.height - place.height
+      for item in placements.values where item.parent === place.parent && item.id != place.id {
+        let layer = item.layer
+        guard layer.superlayer === item.parent, layer.position.y != item.y,
+          layer.bounds.height == item.height, item.y >= place.y,
+          abs(layer.position.y - item.y - change) < 0.5
+        else { continue }
+        guard layer.animation(forKey: "exact.position.y") == nil else { continue }
+        for target in [layer] + outerShadowLayers(session, item.id) {
+          copyHeight(
+            height, to: target, key: Self.followKey, path: "position.y",
+            end: target.position.y, height: box.bounds.height, share: 1)
+        }
+      }
+    }
   }
 
   private static let token = NSObject()
@@ -224,18 +287,44 @@ final class TransformHost {
     return active.remove(id) != nil
   }
 
-  func retire(_ id: UInt32, on session: SessionView) {
-    if release(id) {
+  func retire(_ id: UInt32, on session: SessionView, keepingDisplay: Bool = false) {
+    if release(id) && !keepingDisplay {
       withoutActions { applyMatrix(CATransform3DIdentity, to: id, on: session) }
     }
   }
 
   func resetRecycled(_ id: UInt32, _ view: UIView) {
     release(id)
+    view.layer.removeAnimation(forKey: Self.followKey)
     if !CATransform3DIsIdentity(view.layer.transform) {
       withoutActions { view.layer.transform = CATransform3DIdentity }
     }
   }
+}
+
+@MainActor func resetRowPlacement(_ host: SessionView, _ layer: CALayer) {
+  layer.removeAnimation(forKey: TransformHost.followKey)
+}
+
+@MainActor func rememberPlacement(_ host: SessionView, _ id: UInt32, _ parent: CALayer) {
+  guard let presenter = TransformHost.attached(to: host) else { return }
+  presenter.remember(id, host.views[id]?.layer, under: parent)
+  #if APPEARANCE
+    presenter.remember(id, host.layers[id], under: parent)
+  #endif
+}
+
+private func copyHeight(
+  _ heightTrack: CABasicAnimation, to layer: CALayer, key: String, path: String,
+  end: CGFloat, height: CGFloat, share: CGFloat
+) {
+  guard let track = heightTrack.copy() as? CABasicAnimation,
+    let start = track.fromValue as? CGFloat, let finish = track.toValue as? CGFloat
+  else { return }
+  track.keyPath = path
+  track.fromValue = end + (start - height) * share
+  track.toValue = end + (finish - height) * share
+  layer.add(track, forKey: key)
 }
 
 extension SessionView {
@@ -283,8 +372,8 @@ extension SessionView {
     }
   }
 
-  func retireTransform(_ id: UInt32) {
-    TransformHost.attached(to: self)?.retire(id, on: self)
+  func retireTransform(_ id: UInt32, keepingDisplay: Bool = false) {
+    TransformHost.attached(to: self)?.retire(id, on: self, keepingDisplay: keepingDisplay)
   }
 
   func resetRecycledTransformView(_ id: UInt32, _ view: UIView) {
@@ -498,7 +587,7 @@ private final class PresentationPolicy {
           let active = layer.animation(forKey: "exact." + key) as? CABasicAnimation
           return active?.reverses(to: value) ?? (values[key] == value)
         }
-        if row.transitions & 32 != 0 {
+        if row.transitions & 33 == 33 {
           // Translation is the scale pivot correction. A resized box with the same
           // scale takes its new offset with its size, without moving the pivot.
           let resizes = !changingScale && !row.scale_timing.disabled
@@ -537,6 +626,21 @@ private final class PresentationPolicy {
           cancelFoldAnimations(host, layer, verticalOnly: true)
           update(keys[5], layer.bounds.height, row.height_timing)
           update(keys[6], layer.position.y, row.height_timing)
+          if row.transitions & 33 == 32 {
+            let key = "exact." + keys[4]
+            for target in [layer] + (layer === face ? shadows : []) {
+              if row.ty_pct != 0,
+                let track = layer.animation(forKey: "exact." + keys[5]) as? CABasicAnimation
+              {
+                copyHeight(
+                  track, to: target, key: key, path: keys[4],
+                  end: layer.transform.m42, height: layer.bounds.height,
+                  share: CGFloat(row.ty_pct) * 0.01)
+              } else {
+                target.removeAnimation(forKey: key)
+              }
+            }
+          }
         }
       }
       previous[id] = values

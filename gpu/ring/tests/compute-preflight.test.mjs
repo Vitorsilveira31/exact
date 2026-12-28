@@ -383,7 +383,9 @@ test('EXACT_GPU_COMPUTE = false compiles to 0 B of compute machinery, matches wi
     for (let i = 0; i < refusedFrames.length; i++) {
       dev.submit_bytes(BigInt(i + 1), encodeFrame({ commands: refusedFrames[i], bytes: new Uint8Array() }));
       const replies = await drain(dev);
-      assert(replies.some(r => r.body.name === 'Refused'), `stripped bundle must refuse compute case ${i}: ${show(replies)}`);
+      const refusal = replies.find(r => r.body.name === 'Refused');
+      assert(refusal, `stripped bundle must refuse compute case ${i}: ${show(replies)}`);
+      if (i === 1) assert.match(show(refusal), /unsupported StorageBinding; fix: enable compute commands/);
     }
     assert.equal(gpu.log.length, 0, 'stripped bundle must execute zero GPU calls for refused compute frames');
   } finally {
@@ -459,7 +461,7 @@ test('volume and array bindings keep their WebGPU dimensions', async () => {
   const gpu = makeComputeGpu();
   const device = new RingDevice(gpu.raw);
   try {
-    const kinds = ['Texture3d', 'Texture3dUnfilterable', 'StorageTexture3dWriteR32Float', 'StorageTextureArrayWriteRgba8Unorm'];
+    const kinds = ['Texture3d', 'Texture3dUnfilterable', 'StorageTexture3dWriteR32Float', 'StorageTextureArrayWriteRgba8Unorm', 'TextureArrayUnfilterable', 'TextureArray'];
     const entries = kinds.map((name, binding) => ({ binding, visibility: { name: 'Compute' }, kind: { name } }));
     device.submit_bytes(1n, encodeFrame({ commands: [
       { name: 'CreateBindGroupLayout', handle: h(1), entries },
@@ -467,8 +469,102 @@ test('volume and array bindings keep their WebGPU dimensions', async () => {
     const replies = await drain(device);
     assert(replies.some(r => r.body.name === 'Committed'), show(replies));
     assert.deepEqual(gpu.layouts[0].entries.map(e => (e.texture ?? e.storageTexture).viewDimension),
-      ['3d', '3d', '3d', '2d-array']);
+      ['3d', '3d', '3d', '2d-array', '2d-array', '2d-array']);
+    assert.equal(gpu.layouts[0].entries[4].texture.sampleType, 'unfilterable-float');
+    assert.equal(gpu.layouts[0].entries[5].texture.sampleType, 'float');
   } finally { device.free(); }
+});
+
+function submitter(api, device, live) {
+  let id = 0n;
+  return async (commands, staging = true) => {
+    const bytes = encodeFrame({ commands, bytes: new Uint8Array() });
+    if (live) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      view.setUint32(4, view.getUint32(4, true) + 0x80000000, true);
+      view.setBigUint64(bytes.length - 8, hash(bytes.subarray(0, -8)), true);
+      const token = {};
+      api.testAccess(device).encoded.set(token, { bytes, arenaLength: 0, staging });
+      device.submit_encoded(++id, token);
+    } else device.submit_bytes(++id, bytes);
+    return (await drain(device))[0].body;
+  };
+}
+
+test('storage shapes and compute mip hazards fail before WebGPU staging on recorded and live frames', async () => {
+  const api = await implementation('compute-aliases');
+  for (const live of [false, true]) {
+    const gpu = makeComputeGpu(['texture-formats-tier1']);
+    let calls = 0;
+    for (const method of ['pushErrorScope', 'createCommandEncoder', 'createTexture']) {
+      const create = gpu.raw[method];
+      gpu.raw[method] = (...args) => { calls++; return create(...args); };
+    }
+    const device = new api.RingDevice(gpu.raw);
+    const submit = submitter(api, device, live);
+    const texture = { name: 'CreateMipTexture', handle: h(1), levels: 3, desc: {
+      size: { width: 8, height: 8 }, format: { name: 'R32Float' }, samples: { name: 'One' }, usage: 36, layers: 1,
+    } };
+    const view = (i, base_mip, mip_count = 1) => ({
+      name: 'CreateTextureViewMip', handle: h(i), texture: h(1), base_mip, mip_count,
+    });
+    const setup = [texture, view(2, 0), view(3, 0), view(4, 1), view(5, 0, 2), view(6, 2),
+      { name: 'CreateTextureView', handle: h(7), texture: h(1) }];
+    const pass = (reads, writes) => [
+      { name: 'BeginComputePass', desc: { reads: reads.map(i => h(i)), writes: writes.map(i => h(i)), pass: 1 } },
+      { name: 'EndComputePass' },
+    ];
+    try {
+      for (const name of ['CreateTexture', 'CreateMipTexture']) {
+        for (const format of ['R32Uint', 'R8Unorm', 'Rg16Float']) {
+          for (const usage of [32, 32 | 64]) {
+            const result = await submit([{ ...texture, name, desc: { ...texture.desc, usage, format: { name: format } } }]);
+            assert.equal(result.name, 'Refused', show({ name, format, usage, result }));
+            assert.match(result.refusal.reason, /storage format/);
+          }
+        }
+      }
+      for (const overrides of [{ samples: { name: 'Four' } }, { usage: 32 | 16 }]) {
+        const result = await submit([{ name: 'CreateTexture', handle: h(1), desc: { ...texture.desc, layers: 0, ...overrides } }]);
+        assert.equal(result.name, 'Refused');
+        assert.match(result.refusal.reason, /storage texture descriptor/);
+      }
+      for (const [reads, writes] of [
+        [[2], [2]], [[2], [3]], [[5], [4]], [[7], [6]], [[], [2, 3]], [[], [5]],
+      ]) {
+        const result = await submit([...setup, ...pass(reads, writes)]);
+        assert.equal(result.name, 'Refused');
+        assert.equal(result.refusal.command_index, setup.length);
+        assert.match(result.refusal.reason, /compute pass/);
+      }
+      for (const usage of [4, 32]) {
+        const result = await submit([{ ...texture, desc: { ...texture.desc, usage } }, view(2, 0), view(3, 1), ...pass([2], [3])]);
+        assert.equal(result.name, 'Refused');
+        assert.match(result.refusal.reason, /compute pass/);
+      }
+      assert.equal(calls, 0);
+      const volume = { name: 'CreateTexture', handle: h(8), desc: { ...texture.desc, usage: 32 | 64 } };
+      const volumeView = { name: 'CreateTextureView', handle: h(9), texture: h(8) };
+      assert.equal((await submit([...setup, volume, volumeView, ...pass([5, 3], [6, 9])])).name, 'Committed');
+      const before = calls;
+      assert.equal((await submit(pass([5], [4]), false)).name, 'Refused');
+      assert.equal(calls, before);
+      assert.equal((await submit(pass([2], [4, 6]), false)).name, 'Committed');
+      assert.equal(gpu.log.filter(([event]) => event === 'beginComputePass').length, 2);
+      const layout = { name: 'CreateBindGroupLayout', handle: h(10), entries: [
+        { binding: 0, visibility: { name: 'Compute' }, kind: { name: 'TextureArrayUnfilterable' } },
+      ] };
+      const group = { name: 'CreateBindGroup', handle: h(11), layout: h(10), entries: [
+        { binding: 0, resource: { name: 'Texture', view: h(7) } },
+      ] };
+      let bound;
+      gpu.raw.createBindGroup = desc => { bound = desc.entries[0].resource; return { desc }; };
+      assert.equal((await submit([layout, group])).name, 'Committed');
+      assert.deepEqual(gpu.layouts[0].entries[0].texture, { sampleType: 'unfilterable-float', viewDimension: '2d-array' });
+      assert.equal(bound.texture.desc.format, 'r32float');
+      assert.equal(bound.viewDesc.dimension, '2d-array');
+    } finally { device.free(); }
+  }
 });
 
 test('a storage texture outside core WebGPU needs the device feature', async () => {
@@ -522,19 +618,7 @@ test('storage grants and block copies are checked before staging recorded and li
       ...encoder(), copyBufferToTexture: (...args) => copies.push(args),
     });
     const device = new api.RingDevice(gpu.raw);
-    let id = 0n;
-    const submit = async commands => {
-      const bytes = encodeFrame({ commands, bytes: new Uint8Array() });
-      if (live) {
-        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        view.setUint32(4, view.getUint32(4, true) + 0x80000000, true);
-        view.setBigUint64(bytes.length - 8, hash(bytes.subarray(0, -8)), true);
-        const token = {};
-        api.testAccess(device).encoded.set(token, { bytes, arenaLength: 0, staging: true });
-        device.submit_encoded(++id, token);
-      } else device.submit_bytes(++id, bytes);
-      return (await drain(device))[0].body;
-    };
+    const submit = submitter(api, device, live);
     const buffer = { name: 'CreateBuffer', handle: h(1), desc: { size: 512n, usage: 1 } };
     const texture = { name: 'CreateMipTexture', handle: h(2), levels: 7, desc: {
       size: { width: 128, height: 8 }, format: { name: 'Bc4RUnorm' }, samples: { name: 'One' }, usage: 2, layers: 0,

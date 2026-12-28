@@ -451,3 +451,71 @@ fn the_time_to_render_64_voices_is_reported() {
     };
     println!("64 voices at 48 kHz: {took:?} for one second of audio ({profile} build)");
 }
+
+#[test]
+fn static_pcm_matches_owned_samples_without_allocating() {
+    fn play(bank: &Audio) -> (u64, Vec<f32>) {
+        let before = allocations();
+        let mut mixer = Mixer::new(RATE, bank);
+        let setup = allocations() - before;
+        let mut stream = Stream::begin(1, Tick(0), RATE, HZ);
+        let start = AudioKind::Start {
+            key: VoiceKey::Instance(0),
+            voice: VoiceState {
+                sound: BEEP,
+                bus: BusId::MASTER,
+                gain: Track::constant(1.0),
+                pitch: Track::constant(1.0),
+                place: None,
+            },
+        };
+        mixer
+            .push(&stream.batch([AudioCommand::at(Tick(0), start)]))
+            .unwrap();
+        let mut out = rendered(&mut mixer, 0..1).unwrap();
+        mixer.render(Tick(1)..Tick(2), HZ, &mut out).unwrap();
+        let before = allocations();
+        mixer.render(Tick(2)..Tick(3), HZ, &mut out).unwrap();
+        assert_eq!(allocations(), before);
+        assert!(out.samples.iter().any(|&s| s != 0.0));
+        (setup, out.samples)
+    }
+
+    static RAW: [u8; 9] = [0, 0, 128, 255, 127, 1, 2, 254, 255];
+    let bytes = &RAW[1..];
+    let rate = RATE / 2;
+    let before = allocations();
+    let mono = Samples::mono_le16(rate, bytes, 1);
+    let stereo = Samples::stereo_le16(rate, bytes, 1);
+    assert_eq!(allocations(), before);
+    let bank = |clip| Audio::new().sound("beep", Source::Samples(clip));
+    for (clip, owned) in [
+        (
+            mono,
+            Samples::mono(rate, vec![i16::MIN, i16::MAX, 513, -2, 0]),
+        ),
+        (
+            stereo,
+            Samples::stereo(rate, vec![i16::MIN, i16::MAX, 513, -2, 0, 0]),
+        ),
+    ] {
+        assert_eq!(clip.frames(), owned.frames());
+        assert!(clip.iter().eq(owned.iter()));
+        let (actual, expected) = (bank(clip), bank(owned));
+        assert_eq!(actual.encode(), expected.encode());
+        assert_eq!(play(&actual), play(&expected));
+    }
+}
+
+#[test]
+fn static_pcm_refuses_partial_frames_and_excess_padding() {
+    for clip in [
+        Samples::mono_le16(RATE, &[0; 3], 1),
+        Samples::stereo_le16(RATE, &[0; 6], 1),
+        Samples::stereo_le16(RATE, &[0; 4], 1 << 30),
+        Samples::mono_le16(RATE, &[0; 2], u32::MAX),
+        Samples::mono_le16(RATE, &[], 0),
+    ] {
+        assert!(Source::Samples(clip).refusal().is_some());
+    }
+}

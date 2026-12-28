@@ -82,6 +82,7 @@ extension SessionView {
     (recyclePool as? RecyclePool)?.views[ObjectIdentifier(type)]?.popLast()
   }
   func poolRemovedLayer(_ layer: CALayer) {
+    resetRowPlacement(self, layer)
     resetPooledLayerMotion(self, layer)
     cancelFoldPaintTree(self, layer)
     layer.removeFromSuperlayer()
@@ -165,6 +166,7 @@ extension SessionView {
       }
       let keptLayer = detachRecycledLayer(old)
       if let keptLayer {
+        resetRowPlacement(self, keptLayer)
         resetLeafClip(keptLayer)
         cancelFoldPaintTree(self, keptLayer)
         // An entering item sends no record of a transform or an opacity that it does not have.
@@ -211,6 +213,7 @@ private func menuHoldsRow(_: some UIView, _: UIView) -> Bool { false }
 private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}
+private func resetRowPlacement(_: some UIView, _: CALayer) {}
 private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
 
 private func resetRecycledSelectHook(_: some UIView, _: UIView) {}

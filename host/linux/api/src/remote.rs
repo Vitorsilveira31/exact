@@ -4,7 +4,43 @@ use super::{
     streams::{declared_url, sends_headers, socket_message},
     App, Provider,
 };
-use exact_plan::Plan;
+use exact_plan::{FetchesRow, Plan};
+
+pub const LOOPBACK_CLIENT_HEADER: &str = "X-Exact-Loopback-Client";
+
+pub const HEADERS_REPAIR: &str = "No custom headers are sent, except `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
+
+/// Whether `value` may name the app, in public, to the local service at `url`.
+pub fn loopback_client(url: &str, value: &str) -> bool {
+    url.starts_with("http://")
+        && read_url(url)
+        && (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// Whether a request names the app to a local service.
+pub fn names_client(plan: &Plan) -> bool {
+    plan.fetches.iter().any(|request| {
+        plan.fetch_parts(request.headers)
+            .any(|(name, _)| name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER))
+    })
+}
+
+/// Whether a desktop window can send each header that `request` declares: the client
+/// identifier, and the content type of a JSON body. The compiler refuses a repeated header.
+pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
+    plan.fetch_parts(request.headers).all(|(name, value)| {
+        if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+            loopback_client(plan.str(request.url), value)
+        } else {
+            name.eq_ignore_ascii_case("content-type")
+                && value == "application/json"
+                && !plan.str(request.body).is_empty()
+        }
+    })
+}
 
 /// The compiler expands path arguments. An argument must never select an authority.
 pub fn read_url(url: &str) -> bool {
@@ -62,7 +98,8 @@ pub(crate) fn window_sources(
             return Err("duplicate Linux data source".into());
         }
         if matches!(name, "exactPage" | "exactViewport") {
-            if !provider.data_commands() && !plan.split_source(source.name) {
+            let window = provider.data_commands() || super::module_commands(app, plan);
+            if !window && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
             ids.insert(id);
@@ -111,21 +148,11 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         }
         // The connection carries the message, so it has no address of its own.
         let message = socket_message(&app.streams, plan, &read);
+        let headers = request_headers(plan, &read);
         let valid = match method {
             _ if message => true,
-            "GET" => {
-                body.is_empty()
-                    && (read.headers.is_empty() || sends_headers(&app.streams, plan, &read))
-            }
-            "POST" | "PATCH" => {
-                matches!(body, "" | "json" | "graphql")
-                    && read.headers.len <= 1
-                    && plan.fetch_parts(read.headers).all(|(name, value)| {
-                        name.eq_ignore_ascii_case("content-type")
-                            && value == "application/json"
-                            && !body.is_empty()
-                    })
-            }
+            "GET" => body.is_empty() && (headers || sends_headers(&app.streams, plan, &read)),
+            "POST" | "PATCH" => matches!(body, "" | "json" | "graphql") && headers,
             _ => false,
         };
         if !valid
@@ -136,11 +163,67 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
             if let Some(why) = invalid_socket_url(plan.str(read.url)) {
                 return Err(format!("Linux cannot open `{}`. {why}", plan.str(read.url)));
             }
-            return Err("Linux needs GET or a JSON POST or PATCH over HTTPS or numeric loopback HTTP without custom headers".into());
+            return Err(format!("Linux needs GET or a JSON POST or PATCH over HTTPS or numeric loopback HTTP. {HEADERS_REPAIR}"));
         }
     }
     if sources.len() != plan.sources.len() {
         return Err("Linux needs a declared URL for every remote source".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_identifier_admission_is_limited_to_numeric_loopback() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
+                .unwrap();
+        let check = |method: &str, url: &str, headers: &[(&str, &str)]| {
+            let calls = match method {
+                "GET" => "  resource subject = mailbox(\"inbox\") as shape string\n  view:\n    text subject\n",
+                _ => "  mutation subject as shape string\n  action file:\n    send subject = mailbox(\"inbox\")\n  view:\n    button \"File\" press=file\n",
+            };
+            let headers: String = headers
+                .iter()
+                .map(|(name, value)| format!("  header \"{name}\" \"{value}\"\n"))
+                .collect();
+            let mut plan = contract::compile(&format!(
+                r#"source mailbox(name: string) -> string:
+  url "{url}"
+  method "{method}"
+{headers}
+component Inbox:
+{calls}"#
+            ))
+            .unwrap();
+            plan.app_id.clone_from(&app.id);
+            network(&app, &plan)
+        };
+        let marker = (LOOPBACK_CLIENT_HEADER, "mail-reader");
+        let local = "http://127.0.0.1:1/{name}";
+        let long = "a".repeat(65);
+        for method in ["GET", "POST", "PATCH"] {
+            for url in [local, "http://[::1]:1/{name}"] {
+                assert_eq!(check(method, url, &[marker]), Ok(()), "{method}");
+            }
+            for (url, headers) in [
+                ("https://example.test/{name}", &[marker][..]),
+                ("https://127.0.0.1:1/{name}", &[marker]),
+                (local, &[("Authorization", "mail-reader")]),
+                (local, &[("Content-Type", "application/json")]),
+                (local, &[marker, ("X-Key", "k")]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, "two words")]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, "")]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, long.as_str())]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, "{name}")]),
+            ] {
+                let refusal =
+                    check(method, url, headers).expect_err(&format!("{method} {url} {headers:?}"));
+                assert!(refusal.contains(LOOPBACK_CLIENT_HEADER), "{refusal}");
+            }
+        }
+    }
 }

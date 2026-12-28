@@ -118,7 +118,7 @@ final class SceneRecipientField: NSTokenField, NSTokenFieldDelegate, MacDraftEdi
     history = (row?.content ?? 0) != 0 ? MacRecipients.store(in: host) : nil
   }
 
-  private func split(_ value: String) -> [String] {
+  func split(_ value: String) -> [String] {
     value.components(separatedBy: tokenizingCharacterSet)
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
   }

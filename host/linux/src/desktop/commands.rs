@@ -152,6 +152,8 @@ impl Chord {
 pub(super) struct Policy {
     close: Option<Chord>,
     menu: bool,
+    /// The app reads `exactPage()`, so the window reports its focus.
+    pub page: bool,
 }
 
 impl Policy {
@@ -184,7 +186,8 @@ impl Policy {
                 _ => {}
             }
         }
-        Self { close, menu }
+        let page = exact_linux_api::reads_page(plan);
+        Self { close, menu, page }
     }
 }
 

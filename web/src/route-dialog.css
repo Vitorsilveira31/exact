@@ -16,7 +16,7 @@ dialog[data-route-sheet]::backdrop {
   display:none;
 }
 @media (width < 840px) {
-  [data-sheet-resize] {
+  [data-sheet-resize]/*limit{*/:not([hidden])/*}else{*//*}limit*/ {
     display:block;
     flex:none;
     width:64px;

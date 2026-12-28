@@ -322,6 +322,7 @@ impl Retiring {
 struct Removing {
     undo: Box<RemoveUndo>,
     crossed: Vec<NodeKey>,
+    given_heights: crate::leaf::GivenHeights,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -844,7 +845,11 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_style");
         self.state.placed.get_mut().clear();
-        if self.state.deferred.waiting.iter().all(|r| r.root != key) {
+        // The next layout of the box replaces what waits to be recorded in it, but not for a text
+        // that the edit marks.
+        if self.state.deferred.waiting.iter().all(|r| r.root != key)
+            || self.tree.reads_otherwise(key, &style)
+        {
             self.asking().apply_waiting();
         }
         let observed = self.state.caches.observation(&key);
@@ -1106,6 +1111,7 @@ impl LayoutJob {
         });
         let parent = self.tree.parent(key);
         let mut crossed = Vec::new();
+        let given_heights = self.tree.given_heights_below(key);
         let removed = self
             .tree
             .remove_one_capturing(key, &mut crossed, self.state.txn.active);
@@ -1130,6 +1136,7 @@ impl LayoutJob {
                 accepted_root,
             }),
             crossed,
+            given_heights,
         });
     }
 
@@ -1147,7 +1154,14 @@ impl LayoutJob {
             self.state.txn.removing = Some(removing);
             return false;
         }
-        let Removing { undo, crossed } = removing;
+        let Removing {
+            undo,
+            mut crossed,
+            given_heights,
+        } = removing;
+        let mut on_crossed = |node| crossed.push(node);
+        self.tree
+            .asked_otherwise(given_heights, Some(&mut on_crossed));
         let key = undo.removed.key;
         if self.state.txn.active {
             self.state.txn.undo.push(TxnUndo::Remove(undo));

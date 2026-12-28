@@ -269,10 +269,10 @@ fn an_image_that_has_not_loaded_has_the_sizes_of_its_style() {
     for (change, [in_block, in_column, in_row], [first, w, h]) in cases {
         let mut image = style(Display::Block);
         change(&mut image);
-        // The general solver lays out a block or a grid around an image of automatic width, a flex
-        // container around one of a least height, and a row that shrinks one.
+        // The general solver lays out what holds an image of automatic width, a flex container
+        // around one of a least height, and a row that shrinks one.
         let given = !image.size[0].is_auto();
-        let is_free = image.min_size[1].is_auto();
+        let is_free = given && image.min_size[1].is_auto();
         let children = || {
             let mut image = host_image(image.clone());
             image.1 = Source::Unloaded;

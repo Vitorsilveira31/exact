@@ -363,13 +363,24 @@ fn volume_and_array_bakes_preserve_dimensions() {
 @group(0) @binding(1) var s: sampler;
 @group(0) @binding(2) var volume: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(3) var layers: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(4) var values: texture_2d_array<f32>;
 @compute @workgroup_size(1)
 fn copy_texel(@builtin(global_invocation_id) p: vec3u) {
     let c = textureSampleLevel(src, s, vec3f(0.5), 0.0);
     textureStore(volume, p, c);
-    textureStore(layers, p.xy, p.z, c);
+    textureStore(layers, p.xy, p.z, c + textureLoad(values, vec2i(p.xy), i32(p.z), 0));
 }";
     let translated = super::translate_metal(wgsl, &[]).unwrap();
+    use BindingKind::{TextureArray, TextureArrayUnfilterable};
+    use exact_gpu_manifest::binding_kind_compatible;
+    let kind = translated.reflection.entries[0].bindings[4].kind;
+    assert_eq!(kind, TextureArrayUnfilterable);
+    assert!(binding_kind_compatible(TextureArray, kind));
+    assert!(!binding_kind_compatible(kind, TextureArray));
+    assert!(!binding_kind_compatible(
+        BindingKind::TextureUnfilterable,
+        kind
+    ));
     assert!(translated.sources[0].contains("texture3d<"));
     assert!(translated.sources[0].contains("texture2d_array<"));
     #[cfg(target_os = "macos")]

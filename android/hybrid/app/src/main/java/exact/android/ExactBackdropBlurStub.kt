@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
 internal const val EXACT_BACKDROP_BLUR_ENABLED: Boolean = false
 
 internal class ExactBackdropBlur {
+    inline val any: Boolean get() = false
     inline val recording: Boolean get() = false
     inline val stopped: Boolean get() = false
     inline fun clear() {}

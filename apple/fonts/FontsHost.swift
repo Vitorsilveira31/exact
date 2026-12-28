@@ -298,14 +298,17 @@ final class CustomFontsHost {
   }
 
   private static func weightAxis(_ font: CTFont, size: CGFloat, weight: UInt32) -> CTFont? {
-    let tag = NSNumber(value: UInt32(0x7767_6874))  // 'wght'
+    let wght = NSNumber(value: UInt32(0x7767_6874))
+    let opsz = NSNumber(value: UInt32(0x6f70_737a))
     let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] ?? []
-    guard axes.contains(where: { $0[kCTFontVariationAxisIdentifierKey] as? NSNumber == tag })
-    else { return nil }
+    let tags = axes.compactMap { $0[kCTFontVariationAxisIdentifierKey] as? NSNumber }
+    guard tags.contains(wght) else { return nil }
     // Copying a named instance can keep its weight when the requested axis is the default.
     let base = CTFontDescriptorCreateWithNameAndSize(CTFontCopyPostScriptName(font), size)
-    let desc = CTFontDescriptorCreateCopyWithVariation(
-      base, tag, CGFloat(weight == 0 ? 400 : weight))
+    var desc = CTFontDescriptorCreateCopyWithVariation(
+      base, wght, CGFloat(weight == 0 ? 400 : weight))
+    // The instance can also hold the optical size of other text.
+    if tags.contains(opsz) { desc = CTFontDescriptorCreateCopyWithVariation(desc, opsz, size) }
     return CTFontCreateWithFontDescriptor(desc, size, nil)
   }
 

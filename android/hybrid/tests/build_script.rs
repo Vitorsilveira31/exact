@@ -1302,6 +1302,11 @@ echo "$f"
             "dialogs/FullSizeSheets.kt",
         ),
         (
+            "SheetStopsStub.kt",
+            "has_sheet_stops",
+            "dialogs/SheetStops.kt",
+        ),
+        (
             "PageKeyframesStub.kt",
             "has_page_keyframes",
             "motion/PageKeyframes.kt",

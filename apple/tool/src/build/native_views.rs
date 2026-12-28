@@ -37,7 +37,7 @@ pub const NATIVE_VIEW_HOOKS: &str = "\
 }\n\
 @MainActor @inline(__always) func nativeViewAnimations(_ view: SessionView, _ enabled: Bool) { AppModuleHost.attached(to: view)?.animatesUpdates = enabled && UIView.inheritedAnimationDuration == 0 }\n\
 @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
-@MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeViewChild(child) }\n\
+@MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView, keepingDisplay: Bool) { view.retireNativeViewChild(child, keepingDisplay: keepingDisplay) }\n\
 @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeViewChild(child) }\n\
 @MainActor @inline(__always) func syncNativeAccessoryMaskHook(_: SessionView, _ view: UIView, _ adopted: Bool) -> Bool { guard let box = view as? SceneNativeViewContainer else { return false }; box.setAccessoryAdopted(adopted); return true }\n";

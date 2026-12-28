@@ -961,15 +961,6 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 .iter()
                 .any(|id| plan.handler(id).event == event)
         };
-        // UIKit reports where a revision leaves such a row. An authored group already has bit 256,
-        // where this bit is part of its policy.
-        if crate::SWIPE_TOGGLES
-            && host == AdmissionHost::UIKit
-            && hears(EventKind::Toggle)
-            && node_bindings(plan, &node).any(|b| generated_delete(plan, &b))
-        {
-            row.grouped_edges |= 512;
-        }
         if hears(EventKind::Pan) {
             row.touch |= 4;
             if hears(EventKind::Panrelease) {

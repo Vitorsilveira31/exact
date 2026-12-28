@@ -52,4 +52,13 @@ font "Exeter":
 
 Extra and Exchequer Mono have no italic. Every character of Exchequer Mono has the same width, in both weights.
 
+The drawings of Exchequer Mono are in `exchequer-mono/source/`. The numbers in `regular/` and `bold/` are the outlines, so changing a letter means changing its numbers and building again:
+
+```sh
+pip install -r fonts/exchequer-mono/source/requirements.txt
+python3 fonts/exchequer-mono/source/build.py
+```
+
+The build replaces the two font files. Unchanged drawings give the same bytes.
+
 All four families are under the SIL Open Font License 1.1, which lets an app bundle them. Each folder has the text in `OFL.txt`, and every font file carries the notice.

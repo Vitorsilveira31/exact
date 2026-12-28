@@ -189,15 +189,21 @@ fn unsupported(source: &str, step: &Step) -> Error {
     let line = source.lines().nth(span.line as usize - 1);
     let line = line.unwrap_or(step.kind()).trim();
     let mut why = format!("web tests do not support `{line}`");
-    if matches!(step, Step::Emit { .. } | Step::ReleaseEmit { .. }) {
-        why.push_str(". Run this case with `exact test` without a host.");
+    if matches!(
+        step,
+        Step::Emit { .. } | Step::ReleaseEmit { .. } | Step::Prefer { .. }
+    ) {
+        why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }
     (span, why)
 }
 
 /// Whether the page of a test can open with this preference.
 fn opens_with(preference: &str) -> bool {
-    ["prefers-color-scheme", "prefers-reduced-motion", "pointer"].contains(&preference)
+    matches!(
+        preference,
+        "prefers-color-scheme" | "prefers-reduced-motion" | "pointer" | "permission.notifications"
+    )
 }
 
 fn preflight<'a>(
@@ -793,6 +799,13 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     json!(names.collect::<Vec<_>>())
 }
 
+/// The module calls that go on for as long as a resource reads them.
+fn module_streams(plan: &Plan) -> Value {
+    let live = plan.modules.iter().filter(|m| m.live && !m.send);
+    live.map(|m| json!(plan.str(plan.source(m.source).name)))
+        .collect()
+}
+
 /// The paths of the page's own origin that the case answers. The page holds only these requests of
 /// `app.ts`, because it also loads its own files.
 fn local_answers(test: &TestDecl) -> Value {
@@ -830,6 +843,7 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
                     ("prefers-color-scheme", "dark" | "light")
                         | ("prefers-reduced-motion", "reduce" | "no-preference")
                         | ("pointer", "coarse" | "fine")
+                        | ("permission.notifications", "granted" | "denied")
                 ) {
                     return Err((
                         *span,
@@ -838,10 +852,10 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
                         )),
                     ));
                 }
-                if name == "pointer" {
-                    config["touch"] = json!(value == "coarse");
-                } else {
-                    media.push(json!({"name":name,"value":value}));
+                match name.as_str() {
+                    "pointer" => config["touch"] = json!(value == "coarse"),
+                    "permission.notifications" => config["notifications"] = json!(value),
+                    _ => media.push(json!({"name":name,"value":value})),
                 }
             }
             Step::Stored { name, value, span } => {
@@ -920,6 +934,10 @@ pub(super) fn run(
                 let calls = held_calls(test, browser.plan().ok());
                 if calls != json!([]) {
                     settings["calls"] = calls;
+                }
+                let streams = browser.plan().map_or(json!([]), module_streams);
+                if streams != json!([]) {
+                    settings["streams"] = streams;
                 }
                 let local = local_answers(test);
                 if local != json!([]) {

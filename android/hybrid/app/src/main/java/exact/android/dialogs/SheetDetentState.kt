@@ -472,6 +472,10 @@ internal class SheetDetentState {
     private var routed = false
     // As the route lists them. [detents] then follow their heights.
     private var declared: List<SheetDetent> = emptyList()
+    private var appliedOffer = 0
+    // The stop that the page took away, until the heights are known.
+    private var lost: SheetDetent? = null
+    private var reoffered = false
     private var askedStop = 0
     private var askedRequest = 0
     var detents: List<SheetDetent> = listOf(SheetDetent.FitContent)
@@ -505,31 +509,59 @@ internal class SheetDetentState {
 
     /**
      * A route can list its stops in any order and mix heights with percentages, so only the window orders them.
-     * It opens at the first one listed.
+     * It opens at the first one listed. When its stop is gone, it takes the next taller one, or the tallest that
+     * is left. True when the page changed the stops, so that the sheet glides to its stop, also from under a finger.
      */
-    fun arrange(contentHeightDp: Float, availHeightPx: Int, density: Float) {
-        if (!routed) return
+    fun arrange(contentHeightDp: Float, availHeightPx: Int, density: Float): Boolean {
+        if (!routed) return false
+        fun height(stop: SheetDetent) = resolveDetentHeightPx(stop, contentHeightDp, availHeightPx, density)
         val shown = selected
-        detents = detents.sortedBy { resolveDetentHeightPx(it, contentHeightDp, availHeightPx, density) }
-        selectedIndex = detents.indexOf(shown)
+        val changed = SHEET_STOPS && reoffered
+        reoffered = false
+        detents = detents.sortedBy(::height)
+        val gone = if (SHEET_STOPS) lost else null
+        if (gone == null) {
+            selectedIndex = detents.indexOf(shown)
+            return changed
+        }
+        lost = null
+        val taller = detents.indexOfFirst { height(it) >= height(gone) }
+        selectedIndex = if (taller >= 0) taller else detents.lastIndex
+        return true
     }
 
     private val reservesHandleSpace get() = implicitDefault && grabberVisible
 
     // A true result interrupts an active drag or settling animation. An overlay alone leaves both running.
-    fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true, routed: Boolean = false): Boolean {
+    fun sync(
+        detentsRaw: String,
+        grabber: Int,
+        canDismiss: Boolean = true,
+        routed: Boolean = false,
+        offered: Int = 0,
+    ): Boolean {
         val couldDrag = canDrag
         val hadInset = reservesHandleSpace
         this.routed = routed
         var changed = this.canDismiss != canDismiss
         grabberMode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
         this.canDismiss = canDismiss
-        if (appliedRaw != detentsRaw) {
+        if (appliedRaw != detentsRaw || SHEET_STOPS && appliedOffer != offered) {
             val prevSelected = detents.getOrNull(selectedIndex)
-            val parsed = parseSheetDetents(detentsRaw, ordered = !routed)
+            val all = parseSheetDetents(detentsRaw, ordered = !routed)
+            val parsed = if (SHEET_STOPS && offered != 0) {
+                all.filterIndexed { i, _ -> offered ushr i and 1 != 0 }
+            } else {
+                all
+            }
             implicitDefault = detentsRaw.isBlank()
+            if (SHEET_STOPS && routed) {
+                lost = (if (appliedRaw == detentsRaw) lost ?: prevSelected else all[0]).takeIf { it !in parsed }
+            }
+            reoffered = appliedOffer != offered
+            appliedOffer = offered
             detents = parsed
-            declared = parsed
+            declared = all
             val preservedIdx = if (appliedRaw != null && prevSelected != null) {
                 parsed.indexOf(prevSelected)
             } else {
@@ -553,8 +585,9 @@ internal class SheetDetentState {
         if (stop == askedStop && request == askedRequest) return false
         askedStop = stop
         askedRequest = request
-        val asked = declared.getOrNull(stop - 1) ?: return false
-        return selectIndex(detents.indexOf(asked))
+        val index = detents.indexOf(declared.getOrNull(stop - 1) ?: return false)
+        // The page can ask for a stop that it does not leave available.
+        return (!SHEET_STOPS || index >= 0) && selectIndex(index)
     }
 
     // Give the default handle its own space without pushing content below the window.
@@ -579,10 +612,17 @@ internal class SheetDetentState {
 
     fun selectIndex(index: Int): Boolean {
         if (detents.isEmpty()) return false
+        if (SHEET_STOPS) lost = null
         val clamped = index.coerceIn(0, detents.lastIndex)
         if (clamped == selectedIndex) return false
         selectedIndex = clamped
         return true
+    }
+
+    /** Return a rebuilt sheet to the stop it had. If the page took that stop away meanwhile, [arrange] replaces it. */
+    fun restore(stop: SheetDetent?) {
+        val index = detents.indexOf(stop)
+        if (!SHEET_STOPS || index >= 0) selectIndex(index) else lost = stop
     }
 
     fun canCycle(contentHeightDp: Float, availHeightPx: Int, density: Float): Boolean {

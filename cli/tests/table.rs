@@ -51,6 +51,8 @@ mod states;
 #[path = "table/streams.rs"]
 mod streams;
 mod support;
+#[path = "table/text_selection.rs"]
+mod text_selection;
 #[path = "table/undescribed.rs"]
 mod undescribed;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

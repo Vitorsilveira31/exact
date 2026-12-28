@@ -481,7 +481,8 @@ impl Site {
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
             #[cfg(exact_native)]
-            selection_change: node.node_type == NodeType::TextInput as u8
+            selection_change: (node.node_type == NodeType::TextInput as u8
+                || Site::SELECTION && node.node_type == NodeType::Text as u8)
                 && handles(p, &node, EventKind::Selectionchange),
             #[cfg(exact_native)]
             composition_start: cfg!(any(not(exact_core_product), exact_composition))

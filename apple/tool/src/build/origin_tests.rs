@@ -1361,6 +1361,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             background_layers: false,
             button_hints: false,
             access_options: false,
+            list_rotors: false,
             accessibility_actions: false,
             access_focus: hooks.access_focus,
             access_disabled: hooks.access_disabled,

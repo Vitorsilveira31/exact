@@ -38,6 +38,7 @@
       || previous?.closed != next.closed || previous?.left != next.left
     {
       drag = nil
+      scroll.movedGeneration = nil
       close(scroll)
       if previous?.generation == next.generation { rest(scroll, placed: next.generation) }
     }
@@ -121,18 +122,41 @@
       if let id = result.press, phase == .ended { _ = host.performAccessiblePress(id) }
     } else {
       scroll.moveClip(to: CGPoint(x: result.x - row.left, y: 0))
-      let click = host.swipePresentation.click ?? SwipeClick(target: nil, action: nil)
-      if click.view == nil {
-        click.delaysPrimaryMouseButtonEvents = false
-        click.target = click
-        click.action = #selector(click.clicked)
-        host.pointerRoot.addGestureRecognizer(click)
-      }
-      click.opened = scroll
-      host.swipePresentation.click = click
+      watch(scroll, host)
       rest(scroll)
     }
     return true
+  }
+
+  func offsetWritten(_ scroll: SceneScrollView) {
+    guard let row, let host = scroll.host else { return }
+    if abs(scroll.contentView.scrollPosition.x + row.left - row.closed) < 1 {
+      detach(scroll)
+    } else {
+      if let previous = host.swipePresentation.click?.opened, previous !== scroll {
+        previous.swipe.close(previous)
+      }
+      watch(scroll, host)
+    }
+  }
+
+  private func watch(_ scroll: SceneScrollView, _ host: SessionView) {
+    let click = host.swipePresentation.click ?? SwipeClick(target: nil, action: nil)
+    if click.view == nil {
+      click.delaysPrimaryMouseButtonEvents = false
+      click.target = click
+      click.action = #selector(click.clicked)
+      host.pointerRoot.addGestureRecognizer(click)
+    }
+    click.opened = scroll
+    host.swipePresentation.click = click
+  }
+
+  static func pageMoved(_ page: SceneScrollView) {
+    guard let opened = page.host?.swipePresentation.click?.opened,
+      opened !== page, opened.isDescendant(of: page)
+    else { return }
+    opened.swipe.close(opened)
   }
 
   private func detach(_ scroll: SceneScrollView) {

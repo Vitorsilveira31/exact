@@ -188,14 +188,12 @@ impl TilePipeline {
         Ok(Some(Self { program, state }))
     }
 
-    pub fn dispatch(
-        &self,
-        enc: &Encoder,
-        groups: &[Option<&[(u32, Bound)]>],
-    ) -> Result<(), String> {
+    pub fn dispatch(&self, enc: &Encoder, groups: &[GroupSlot<'_>]) -> Result<(), String> {
         let lookup = |s: TileSource| {
             groups[s.group as usize]
-                .and_then(|g| g.iter().find(|(b, _)| *b == s.binding))
+                .entries
+                .iter()
+                .find(|(b, _)| *b == s.binding)
                 .map(|(_, bound)| bound)
         };
         enc.setRenderPipelineState(&self.state);
@@ -210,7 +208,8 @@ impl TilePipeline {
                     }
                     // SAFETY: registration bounds the slot. The retained buffer
                     // has a validated slice covering the shader's minimum.
-                    unsafe { enc.setTileBuffer_offset_atIndex(Some(buffer), *offset, slot) };
+                    let start = offset.resolve(groups[source.group as usize].offsets);
+                    unsafe { enc.setTileBuffer_offset_atIndex(Some(buffer), start, slot) };
                 }
                 TileBuffer::Textures(sources) => {
                     let texture = |s| match lookup(s) {

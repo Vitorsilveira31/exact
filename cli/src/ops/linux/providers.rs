@@ -421,6 +421,81 @@ component App:
 }
 
 #[test]
+fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+    let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    write("modules/meter/linux/lib.rs", "// boundary double");
+    let module = "module:\n  async read(name: string) -> string\n";
+    write("modules/meter/module.contract", module);
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.reader","name":"Reader"},"packages":["local/meter"],"grants":["clipboard.write"]}"#,
+    );
+    let build = |head: &str, state: &str, button: &str| {
+        let source = format!(
+            "{head}component Reader:\n{state}  view:\n    column:\n      button \"Go\" {button}\n"
+        );
+        write("app.contract", &source);
+        let (app, plan, _) = super::compile(root, false, None)?;
+        super::tests::open(&app, &plan, root).unwrap();
+        Ok::<_, String>(services(&app, &plan, false))
+    };
+    let copy = "  state words = \"\"\n  action go:\n    copyText(words)\n";
+    let call =
+        "  mutation reading as shape string\n  action go:\n    send reading = read(name=\"a\")\n";
+    let meter = "use read from \"local/meter\"\n";
+    let page = "type Page = { platform: string }\n";
+    let get = "source text() -> string:\n  url \"http://127.0.0.1:1/text\"\n";
+    let post = "source text(q: string) -> string:\n  url \"http://127.0.0.1:1/text\"\n  method \"POST\"\n  body json\n";
+    for (head, state, transport, lock) in [
+        ("", "", "desktop", "Provider.lock"),
+        (
+            get,
+            "  resource read = text() as shape string\n",
+            "reads",
+            "reads.lock",
+        ),
+        (
+            post,
+            "  mutation sent as shape string\n  action post:\n    send sent = text(\"a\")\n",
+            "sends",
+            "sends.lock",
+        ),
+    ] {
+        for (head, action) in [(head.to_owned(), copy), (format!("{meter}{head}"), call)] {
+            let state = format!("{state}{action}");
+            let plain = (transport.to_owned(), lock.to_owned());
+            assert_eq!(build(&head, &state, "press=go").unwrap(), plain);
+            let commands = (
+                format!(r#"{transport}", "commands"#),
+                format!("commands-{lock}"),
+            );
+            for button in ["pointerdown=go", "press=go aria-keyshortcuts=\"Control+G\""] {
+                assert_eq!(build(&head, &state, button).unwrap(), commands, "{button}");
+            }
+            for fact in ["exactPage", "exactViewport"] {
+                let state = format!("  resource page = {fact}() as shape Page\n{state}");
+                let page = page.replace(
+                    "platform: string",
+                    match fact {
+                        "exactPage" => "platform: string",
+                        _ => "width: number",
+                    },
+                );
+                let linked = build(&format!("{page}{head}"), &state, "press=go");
+                assert_eq!(linked.unwrap(), commands, "{fact}");
+            }
+        }
+    }
+    let routes = "routes nav:\n  home \"/\"\n";
+    let open = format!("{copy}    openWindow(path(\"home\"))\n");
+    let refused = build(routes, &open, "pointerdown=go").unwrap_err();
+    assert!(refused.contains("pointer"), "{refused}");
+}
+
+#[test]
 fn a_window_with_app_ts_or_a_device_collection_links_the_clipboard() {
     use api::providers::WindowServices;
     let fixtures =
@@ -583,6 +658,33 @@ pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, S
     Ok(sources.camera)
 }
 
+/// The features of the presenter's services, and the lockfile that fits them.
+fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
+    use api::providers::Transport;
+    let (extra, lock) = match api::providers::transport(app, plan) {
+        Transport::Offline => ("desktop", "Provider.lock"),
+        Transport::Reads => ("reads", "reads.lock"),
+        Transport::Sends => ("sends", "sends.lock"),
+    };
+    let mut features = extra.to_owned();
+    if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
+        for name in row.features {
+            features.push_str(&format!(r#"", "{name}"#));
+        }
+        return (features, row.lock.to_owned());
+    }
+    if script {
+        // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
+        features.push_str(r#"", "script"#);
+        return (features, "script-Provider.lock".into());
+    }
+    if api::module_commands(app, plan) {
+        features.push_str(r#"", "commands"#);
+        return (features, format!("commands-{lock}"));
+    }
+    (features, lock.to_owned())
+}
+
 pub(super) fn link(
     root: &Path,
     app: &api::App,
@@ -605,28 +707,11 @@ pub(super) fn link(
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");
     sources.bind_standard(&host)?;
-    use api::providers::Transport;
-    let (extra, lock) = match api::providers::transport(app, plan) {
-        Transport::Offline => ("desktop", "Provider.lock"),
-        Transport::Reads => ("reads", "reads.lock"),
-        Transport::Sends => ("sends", "sends.lock"),
-    };
     let mut bound = app.clone();
     let Some(api::Payload::Providers(data)) = &mut bound.payload else {
         unreachable!()
     };
-    let mut features = extra.to_owned();
-    let mut lock = lock.to_owned();
-    if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
-        for name in row.features {
-            features.push_str(&format!(r#"", "{name}"#));
-        }
-        lock = row.lock.to_owned();
-    } else if data.module.is_some() {
-        // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
-        features.push_str(r#"", "script"#);
-        lock = "script-Provider.lock".into();
-    }
+    let (mut features, mut lock) = services(app, plan, data.module.is_some());
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
     }

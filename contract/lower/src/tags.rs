@@ -714,6 +714,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autofocus" => Prop(Autofocus),
         "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
         "-exact-accessibility-action" => Prop(AccessibilityAction),
+        "-exact-rotor" => Prop(ListRotor),
         "-exact-input-labels" => Prop(AccessibilityInputLabels),
         "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
         "-exact-accessibility-value" => Prop(AccessibilityValue),

@@ -91,6 +91,7 @@ fn expected(selection: Option<Model>) -> Vec<(&'static str, &'static str)> {
         }
         if matches!(m, Adreno620 | Minimum11 | NarrowFormats) {
             rows.push(("sample Depth32Float Linear", "linear filtering"));
+            rows.push(("sample Depth16Unorm Linear", "linear filtering"));
         }
         if m == NarrowFormats {
             rows.push(("pipeline only R8Unorm", "COLOR_ATTACHMENT_BLEND"));
@@ -392,8 +393,10 @@ fn every_generated_frame_is_served_or_refused_before_the_driver_on_every_model()
         for (why, names) in &out.refused {
             eprintln!("  {:3} {why}: {}", names.len(), names.join(", "));
         }
-        if let Some(why) = out.refusals.get(SHADOW_FRAME) {
-            failures.push(format!("{selection:?}: shadow comparison refused: {why}"));
+        for name in [SHADOW_FRAME, "depth16 One", "sample Depth16Unorm Nearest"] {
+            if let Some(why) = out.refusals.get(name) {
+                failures.push(format!("{selection:?}: {name} refused: {why}"));
+            }
         }
         failures.extend(
             out.failures

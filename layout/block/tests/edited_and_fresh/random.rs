@@ -1,4 +1,5 @@
 //! Random rows, columns and grids of texts, edited and resized.
+use super::unread_texts::{assert_nothing_unread_shows, FLEX_SOLVERS};
 use super::wrapping_columns::{UNBROKEN, UNEVEN};
 use super::*;
 
@@ -164,6 +165,22 @@ fn random_tree(seed: u64) {
 #[test]
 fn random_trees_are_laid_out_after_edits_as_fresh_ones() {
     (1..=100).for_each(random_tree);
+}
+
+/// Of random pages, no solver reads more of a text than `leaf/unread.rs` names.
+#[test]
+fn random_pages_have_the_same_boxes_where_every_text_is_asked() {
+    let left_out: u32 = (1..=400)
+        .map(|seed| {
+            let mut random = Random::new(seed);
+            let root = random.root();
+            let tree = random.tree(3, &mut 1, &mut vec![]);
+            std::println!("seed {seed}");
+            let flex = FLEX_SOLVERS[seed as usize % 2];
+            assert_nothing_unread_shows(node(root, vec![tree]), flex).unwrap()
+        })
+        .sum();
+    assert!(left_out > 25, "{left_out}");
 }
 
 /// `EXACT_LAYOUT_SEEDS=1000..2000` sets other trees than these.

@@ -80,5 +80,10 @@ pub fn measure_simple_leaf(
     } else {
         HeightProof::Measured
     };
+    let baseline = if is_unread(tree, node, style) {
+        Some(Baselines::UNREAD)
+    } else {
+        baseline
+    };
     Some(([width + edges[0], height + edges[1]], baseline, proof))
 }

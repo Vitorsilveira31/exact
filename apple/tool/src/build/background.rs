@@ -112,11 +112,9 @@ pub(in crate::build) fn prepare(
         .filter(|name| !handler_names.contains(*name))
         .map(|name| (*name).to_owned())
         .collect();
-    // A wake runs the handler in a carrier of its own, which has the app's secret store and no
-    // HTTP transport.
-    reject_if!(exact_js_ibex::fetch_grants(bytes).is_ok_and(|grants| !grants.is_empty()) =>
-        "{what} cannot run an app.ts that imports `exact:http`, because a background wake sends no requests from app.ts. Remove the import, or remove {what} from app.json");
-    exact_js_ibex::IbexAppCarrier::verify_keeping(plan, bytes, &other_sources)
+    reject_if!(!presses.is_empty() && super::super::app_http(Some(bytes)) =>
+        "A Live Activity press cannot run an app.ts that imports `exact:http`. Remove the press handler from live_activities or remove the import.");
+    exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &other_sources)
         .map_err(|e| format!("{what}: bundled `app.ibc` failed export verification: {e}"))?;
     Ok(tasks)
 }
@@ -160,21 +158,23 @@ pub(super) fn emit_hooks(
     tasks: &[BackgroundTaskSpec],
     presses: &[(String, String)],
     app_modules: bool,
+    http: bool,
 ) {
     return_if!(tasks.is_empty() && presses.is_empty());
     let task_entries = format_task_entries(tasks);
-    let (params, invoke_args, body) = if app_modules {
-        (
-            "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0])\n",
-            "name, context in exactInvokeBundledBackgroundHandler(name, context)",
-            "  return exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc)\n",
-        )
+    let params = "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0]),\n  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil\n";
+    // Only a task sends. A press of a Live Activity passes no transport (LLP 1126.001).
+    let transport = if http {
+        ", prepareHTTP: { WakeHTTP($0, context, name) }"
     } else {
-        (
-            "  _ handlerName: String,\n  _ args: Data = Data([6, 0, 0, 0, 0])\n",
-            "name, _ in exactInvokeBundledBackgroundHandler(name)",
-            "  return exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)\n",
-        )
+        ""
+    };
+    let invoke_args =
+        format!("name, context in exactInvokeBundledBackgroundHandler(name, context{transport})");
+    let body = if app_modules {
+        "  return exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc, prepareHTTP: prepareHTTP)\n"
+    } else {
+        "  return exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: { context.isAuthorized }, prepareHTTP: prepareHTTP)\n"
     };
     let (mut table, mut start) = (String::new(), String::new());
     if !task_entries.is_empty() {
@@ -229,14 +229,13 @@ pub(super) fn emit_hooks(
         .iter()
         .map(|(kind, source)| format!("{kind:?}: {source:?}, "))
         .collect();
-    let context = if app_modules { "context, " } else { "" };
     let _ = write!(
         out,
         "let exactActivityPresses: [String: String] = [{rows}]\n\
          func exactRunActivityPress(\n\
          \x20 _ source: String, _ context: ExactBackgroundWakeContext, _ args: Data\n\
          ) -> ExactBackgroundHandlerOutcome {{\n\
-         \x20 exactInvokeBundledBackgroundHandler(source, {context}args)\n\
+         \x20 exactInvokeBundledBackgroundHandler(source, context, args)\n\
          }}\n"
     );
 }

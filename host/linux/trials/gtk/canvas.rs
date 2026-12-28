@@ -1080,6 +1080,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         Ok(delivered)
     }
     fn input(&mut self, action: Action) -> Result<(), String> {
+        let resized = matches!(action, Action::Resize(_));
         match action {
             #[cfg(feature = "activity-queries")]
             Action::Activity(event) => {
@@ -1115,7 +1116,10 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             other => self.fields.apply(&mut self.engine, &self.display, other)?,
         }
-        self.settle()
+        self.settle()?;
+        // The next element hears its size when the frame with this change is on screen.
+        self.dirty |= resized && self.engine.image_scene_pending();
+        Ok(())
     }
     fn deadline(&mut self) -> Option<f64> {
         let due = self.engine.armed_deadline().map(|a| a.time.at_ms);
@@ -1201,6 +1205,7 @@ impl FieldEvents {
                 engine.terminal_hover(t.node, over)?;
             }
             Action::Submit(t, _) if current(t) => engine.terminal_submit(t.node)?,
+            Action::Resize(t) if current(t) => engine.terminal_resize(t.node)?,
             _ => {}
         }
         Ok(())

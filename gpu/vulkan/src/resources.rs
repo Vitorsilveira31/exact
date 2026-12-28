@@ -39,6 +39,7 @@ impl Hasher for FxHasher {
 pub(super) type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 pub(super) type FxSet<K> = std::collections::HashSet<K, BuildHasherDefault<FxHasher>>;
 
+mod offsets;
 #[cfg(all(test, feature = "corpus"))]
 #[path = "../tests/support/probe_pipeline.rs"]
 pub(crate) mod probe;
@@ -168,7 +169,7 @@ impl Texture {
         layers: u32,
     ) -> vk::ImageSubresourceRange {
         vk::ImageSubresourceRange::default()
-            .aspect_mask(if self.desc.format == Format::Depth32Float {
+            .aspect_mask(if self.desc.format.is_depth() {
                 vk::ImageAspectFlags::DEPTH
             } else {
                 vk::ImageAspectFlags::COLOR
@@ -210,11 +211,13 @@ impl Texture {
         if desc.format != Format::Rgba8Unorm
             || desc.samples != SampleCount::One
             || desc.layers != 0
-            || desc.usage != TextureUsage::RENDER_ATTACHMENT
+            || !desc.usage.contains(TextureUsage::RENDER_ATTACHMENT)
+            || desc.usage.0 & !(TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING).0
+                != 0
             || [desc.size.width, desc.size.height] != memory.size()
         {
-            let refused = "a texture unlike the layer memory it was given; fix: only an attachment, \
-                           one level and sample of Rgba8Unorm, of the memory's size";
+            let refused = "a texture unlike the layer memory it was given; fix: only an attachment that \
+                           shaders may read, one level and sample of Rgba8Unorm, of the memory's size";
             return Err(ffi::Error::Refused(refused.into()));
         }
         Self::made(desc, 1, false, |info| {
@@ -397,27 +400,31 @@ pub(super) struct GroupLayout {
     raw: ffi::Owned<vk::DescriptorSetLayout>,
     entries: BTreeMap<u32, BindingLayout>,
     storage: Option<MeshStorage>,
+    pub dynamic: Box<[u32]>,
 }
 
 impl GroupLayout {
-    fn new(cx: &Rc<ffi::Context>, entries: &[BindingLayout]) -> Result<Self, ffi::Error> {
+    fn new(
+        cx: &Rc<ffi::Context>,
+        entries: &[BindingLayout],
+        dynamic: &[u32],
+    ) -> Result<Self, ffi::Error> {
         let mut slots: Vec<_> = entries
             .iter()
             .map(|e| {
                 vk::DescriptorSetLayoutBinding::default()
                     .binding(e.binding)
-                    .descriptor_type(cv::binding(e.kind))
-                    .descriptor_count(if e.kind == BindingKind::TextureHeap {
-                        4
-                    } else {
-                        1
-                    })
+                    .descriptor_type(offsets::descriptor_type(
+                        e.kind,
+                        dynamic.binary_search(&e.binding).is_ok(),
+                    ))
+                    .descriptor_count(e.kind.texture_heap_width().unwrap_or(1))
                     .stage_flags(cv::stages(e.visibility))
             })
             .collect();
         #[cfg(all(test, feature = "corpus"))]
         if crate::model::matched().layout {
-            return Self::flagged(cx, entries, &slots);
+            return Self::flagged(cx, entries, &slots, dynamic);
         }
         #[cfg(test)]
         crate::model::matched()
@@ -450,6 +457,7 @@ impl GroupLayout {
         Ok(Self {
             raw,
             storage,
+            dynamic: dynamic.into(),
             entries: entries.iter().map(|e| (e.binding, e.clone())).collect(),
         })
     }
@@ -470,7 +478,8 @@ pub(super) struct SampledImage {
 pub(super) struct Group {
     _pool: ffi::Owned<vk::DescriptorPool>,
     pub set: vk::DescriptorSet,
-    pub buffers: Vec<(u32, std::ops::Range<u64>, Scope, bool)>,
+    buffers: Vec<offsets::BufferBinding>,
+    zeros: Box<[u32]>,
     pub images: Vec<SampledImage>,
     #[cfg(test)]
     pub linear_sampler: bool,
@@ -503,8 +512,10 @@ impl Group {
                     stages |= Stage::TASK_SHADER_EXT;
                 }
             }
-            let descriptor_type = cv::binding(kind);
-            *counts.entry(descriptor_type.as_raw()).or_insert(0) += 1;
+            let slot = layout.dynamic.binary_search(&entry.binding).ok();
+            let descriptor_type = offsets::descriptor_type(kind, slot.is_some());
+            *counts.entry(descriptor_type.as_raw()).or_insert(0) +=
+                kind.texture_heap_width().unwrap_or(1);
             let descriptor = match entry.resource {
                 BindingResource::Buffer(h, offset, size) => {
                     let b = r.buffer(h.index);
@@ -520,33 +531,48 @@ impl Group {
                         ),
                         _ => (Access::SHADER_STORAGE_READ, false),
                     };
-                    buffers.push((h.index, offset..offset + size, Scope(stages, access), write));
+                    buffers.push(offsets::BufferBinding {
+                        id: h.index,
+                        range: offset..offset + size,
+                        scope: Scope(stages, access),
+                        write,
+                        slot,
+                    });
                     #[cfg(all(test, feature = "surface-tests"))]
                     if cx.trace.borrow().seed == crate::trace::Seed::RetainBinding {
                         retained_buffers.push(b.clone());
                     }
                     ffi::Descriptor::Buffer(info)
                 }
-                BindingResource::TextureHeap(views) => {
-                    *counts.entry(descriptor_type.as_raw()).or_insert(0) += 3;
-                    ffi::Descriptor::Heap(views.map(|h| {
-                        let view = r.view(h.index);
-                        images.push(SampledImage {
-                            texture: view.texture_index,
-                            base_mip: view.base_mip,
-                            mip_count: view.mip_count,
-                            storage: false,
-                            stages,
-                            #[cfg(test)]
-                            format: view.desc.format,
-                            #[cfg(all(test, feature = "surface-tests"))]
-                            _retained: (cx.trace.borrow().seed == crate::trace::Seed::RetainView)
-                                .then(|| view.clone()),
-                        });
-                        vk::DescriptorImageInfo::default()
-                            .image_view(view.sampled.as_ref().expect("validated image view").raw)
-                            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    }))
+                BindingResource::TextureHeap(_) | BindingResource::TextureHeap8(_) => {
+                    ffi::Descriptor::Heap(
+                        entry
+                            .resource
+                            .sampled_views()
+                            .iter()
+                            .map(|h| {
+                                let view = r.view(h.index);
+                                images.push(SampledImage {
+                                    texture: view.texture_index,
+                                    base_mip: view.base_mip,
+                                    mip_count: view.mip_count,
+                                    storage: false,
+                                    stages,
+                                    #[cfg(test)]
+                                    format: view.desc.format,
+                                    #[cfg(all(test, feature = "surface-tests"))]
+                                    _retained: (cx.trace.borrow().seed
+                                        == crate::trace::Seed::RetainView)
+                                        .then(|| view.clone()),
+                                });
+                                vk::DescriptorImageInfo::default()
+                                    .image_view(
+                                        view.sampled.as_ref().expect("validated image view").raw,
+                                    )
+                                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                            })
+                            .collect(),
+                    )
                 }
                 BindingResource::Texture(h) => {
                     let view = r.view(h.index);
@@ -618,6 +644,7 @@ impl Group {
             _pool: pool,
             set,
             buffers,
+            zeros: vec![0; layout.dynamic.len()].into_boxed_slice(),
             images,
             #[cfg(test)]
             linear_sampler,
@@ -1113,9 +1140,12 @@ impl<M: Mode> GraphicsQueue<M> {
                 CreateBakedShaderModule(_, key, _) => {
                     Object::ShaderModule(self.shaders[key].clone())
                 }
-                CreateBindGroupLayout(_, entries) => {
-                    Object::BindGroupLayout(Rc::new(GroupLayout::new(cx, entries).map_err(fail)?))
-                }
+                CreateBindGroupLayout(_, entries) => Object::BindGroupLayout(Rc::new(
+                    GroupLayout::new(cx, entries, &[]).map_err(fail)?,
+                )),
+                CreateDynamicBindGroupLayout(_, entries, dynamic) => Object::BindGroupLayout(
+                    Rc::new(GroupLayout::new(cx, entries, dynamic).map_err(fail)?),
+                ),
                 CreateBindGroup(_, layout, entries) => Object::BindGroup(Rc::new(
                     Group::new(cx, r.group_layout(layout.index), entries, &r).map_err(fail)?,
                 )),

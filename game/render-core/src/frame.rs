@@ -26,6 +26,13 @@ use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
 const SPARE_BYTES: usize = 64 * 1024;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Spare {
+    frame: Frame,
+    /// Last draw large enough to keep the shared arena, across all views.
+    last_use: Tick,
+}
+
 /// A frame being written.
 #[derive(Default)]
 pub(crate) struct Writer {
@@ -869,6 +876,12 @@ impl Renderer {
             target: key,
         });
         seat.arena = w.bytes.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(spare) = &mut self.spare {
+            if w.bytes.len() >= w.bytes.capacity() / 4 {
+                spare.last_use = self.tick;
+            }
+        }
         if self.fault(RenderFault::ArenaShared) {
             let arena = w.bytes.len();
             self.seats.for_each_mut(|_, seat| seat.arena = arena);
@@ -892,14 +905,20 @@ impl Renderer {
             let Frame {
                 mut commands,
                 mut bytes,
-            } = std::mem::take(&mut self.spare);
+            } = self
+                .spare
+                .as_mut()
+                .map(|spare| std::mem::take(&mut spare.frame))
+                .unwrap_or_default();
             commands.clear();
             bytes.clear();
             // Views take turns with one arena. A burst's is released once every view's
             // last frame is under a quarter of it.
-            let most = self.seats.iter().map(|(_, seat)| seat.arena).max();
-            let most = most.unwrap_or(0).max(SPARE_BYTES);
-            if bytes.capacity() < reserve || bytes.capacity() / 4 > most {
+            let quarter = bytes.capacity() / 4;
+            if bytes.capacity() < reserve
+                || (quarter > reserve.max(SPARE_BYTES)
+                    && self.seats.iter().all(|(_, seat)| seat.arena < quarter))
+            {
                 bytes = Vec::with_capacity(reserve);
             }
             Writer {
@@ -919,7 +938,34 @@ impl Renderer {
     /// allocated for each frame costs a page fault for every page written.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reuse(&mut self, frame: Frame) {
-        self.spare = frame;
+        match &mut self.spare {
+            Some(spare) => spare.frame = frame,
+            None => {
+                self.spare = Some(Box::new(Spare {
+                    frame,
+                    last_use: self.tick,
+                }))
+            }
+        }
+    }
+
+    /// A view can stop drawing while its host keeps syncing it. Expire the
+    /// arena on the simulation clock so no further draw is needed to free it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn expire_spare(&mut self, now: Tick) {
+        const IDLE_TICKS: u64 = 8;
+        let Some(spare) = &mut self.spare else { return };
+        let quarter = spare.frame.bytes.capacity() / 4;
+        if quarter <= SPARE_BYTES || now.0.wrapping_sub(spare.last_use.0) < IDLE_TICKS {
+            return;
+        }
+        spare.frame.bytes = Vec::new();
+        // A stale reservation would allocate the burst again on resume.
+        self.seats.for_each_mut(|_, seat| {
+            if seat.arena >= quarter {
+                seat.arena = 0;
+            }
+        });
     }
 }
 

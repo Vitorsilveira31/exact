@@ -665,3 +665,54 @@ fn a_paragraph_that_holds_a_float_is_not_balanced() {
         assert_eq!(ends(TextWrap::Balance, Some(size)), plain, "float {size}");
     }
 }
+
+#[test]
+fn a_line_reads_the_baseline_of_a_measured_text_of_given_size() {
+    struct Measured(LayoutUnit);
+    impl MeasureLeaf for Measured {
+        fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            let size = known.map(|side| side.unwrap_or(px(10)));
+            Ok(LeafMetrics {
+                baseline: Some(self.0),
+                ..LeafMetrics::fixed(size)
+            })
+        }
+    }
+    let top = |baseline, around: Option<Display>| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        tree.set_text(root, "aa".into());
+        let mut on_line = root;
+        if let Some(display) = around {
+            on_line = tree.insert(
+                Some(root),
+                BoxStyle {
+                    display,
+                    ..Default::default()
+                },
+            );
+        }
+        let mut style = sized(30., 10.);
+        if around.is_none() {
+            style.display = Display::InlineBlock;
+        }
+        let text = tree.insert(Some(on_line), style);
+        let source = std::rc::Rc::new(Measured(baseline));
+        tree.set_measured_leaf(text, tree.epoch(text), Some(source))
+            .unwrap();
+        let atomic = if around.is_some() { on_line } else { text };
+        let mut solvers = all_solvers();
+        solvers.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        job.start(root, space(200), Solver::Block).unwrap();
+        let root = bounded(&mut job, 1, 10_000).unwrap().root;
+        let root = job.arena().get(root);
+        let mut placed = root.children.iter();
+        let at = placed.find(|c| job.arena().get(c.fragment).node == atomic);
+        at.unwrap().offset.y
+    };
+    for around in [None, Some(Display::InlineBlock), Some(Display::InlineFlex)] {
+        let [high, low] = [px(8), px(3)].map(|baseline| top(baseline, around));
+        assert_eq!(low - high, px(5), "{around:?}");
+    }
+}

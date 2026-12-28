@@ -27,6 +27,10 @@ final class FieldChecks {
       Task { @MainActor in await checkFieldActions(host) }
       return
     }
+    if let host, CommandLine.arguments.contains("--a-edit-rotor") {
+      Task { @MainActor in await checkParagraph(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--selection-menu") {
       Task { @MainActor in await checkMenus(host) }
       return
@@ -1201,6 +1205,147 @@ final class FieldChecks {
       if field.text != cut { failures.append("Plain cut to \(field.text ?? "")") }
       press("Help")
     }
+  }
+
+  @MainActor private func checkParagraph(_ host: SessionView) async {
+    defer { finish() }
+    await expect("mount") { host.window?.isKeyWindow == true && shows("Ready") }
+    guard
+      let view = host.views.values.compactMap({ $0 as? UITextView }).first(where: {
+        $0.text == "生と生"
+      }),
+      view.becomeFirstResponder()
+    else { return failures.append("missing reader") }
+    view.selectedRange = NSRange(location: 2, length: 1)
+    if view.accessibilityCustomActions?.isEmpty == false || !menu().isEmpty {
+      failures.append("offered an unreported selection")
+    }
+    await expect("second occurrence") { shows("2:3:1:生") }
+    func menu() -> [UIMenuElement] {
+      view.delegate?.textView?(
+        view, editMenuForTextIn: view.selectedRange, suggestedActions: system
+      )?.children ?? []
+    }
+    let actions = menu()
+    guard actions.map(\.title) == ["Cut", "Copy", "Save word"],
+      let save = actions.last as? UIAction,
+      let rotor = view.accessibilityCustomActions?.first(where: { $0.name == "Save word" }),
+      #available(iOS 18.0, *), rotor.category == UIAccessibilityCustomAction.editCategory
+    else { return failures.append("missing paragraph actions") }
+    let sender = UIControl()
+    sender.sendAction(save)
+    await expect("menu") { shows("saved 2:3:1:生") }
+    guard rotor.actionHandler?(rotor) == true else { return failures.append("rotor") }
+    await expect("Edit") { shows("saved 2:3:1:生2:3:1:生") }
+    view.selectedRange = NSRange()
+    await expect("collapse") { shows("0:0:0:") }
+    if !menu().isEmpty || view.accessibilityCustomActions?.isEmpty == false
+      || rotor.actionHandler?(rotor) == true
+    {
+      failures.append("collapsed selection retained actions")
+    }
+    view.selectedRange = NSRange(location: 0, length: 1)
+    await expect("first occurrence") { shows("0:1:1:生") }
+    sender.sendAction(save)
+    if rotor.actionHandler?(rotor) == true { failures.append("saved another occurrence") }
+    let first = view.accessibilityCustomActions?.first
+    press("Replace")
+    await expect("replacement") {
+      view.text == "本と本" && view.selectedRange.length == 0 && shows("0:0:0:")
+        && shows("saved 2:3:1:生2:3:1:生")
+    }
+    view.selectedRange = NSRange(location: 0, length: 1)
+    await expect("new source") { shows("0:1:1:本") }
+    if let first, first.actionHandler?(first) == true { failures.append("saved replaced text") }
+    view.selectedRange = NSRange()
+    await expect("clear before sheet") { shows("0:0:0:") }
+    guard let id = host.views.first(where: { $0.value === view })?.key else {
+      return failures.append("missing paragraph node")
+    }
+    press("Open")
+    await expect("covered") {
+      guard let sheet = host.window?.rootViewController?.presentedViewController else {
+        return false
+      }
+      return !sheet.isBeingPresented
+    }
+    view.selectedRange = NSRange(location: 2, length: 1)
+    view.delegate?.textViewDidChangeSelection?(view)
+    await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+    if !shows("0:0:0:") { failures.append("reported under sheet") }
+    press("Done")
+    await expect("uncovered") { host.window?.rootViewController?.presentedViewController == nil }
+    view.selectedRange = NSRange(location: 2, length: 1)
+    view.delegate?.textViewDidChangeSelection?(view)
+    await expect("retry selection") { shows("2:3:1:本") }
+    var saved = "saved 2:3:1:生2:3:1:生"
+    for (text, location, expected, action) in [
+      ("A B C", 4, "5:6:1:C", "Save phrase"),
+      ("By \u{fffc} now", 3, "3:6:1:Red", "Save label"),
+    ] {
+      guard
+        let reader = host.views.values.compactMap({ $0 as? UITextView }).first(where: {
+          $0.textStorage.string == text
+        })
+      else {
+        failures.append("missing formatted paragraph \(text)")
+        continue
+      }
+      reader.selectedRange = NSRange(location: location, length: 1)
+      reader.delegate?.textViewDidChangeSelection?(reader)
+      await expect(action) { shows(expected) }
+      guard let command = reader.accessibilityCustomActions?.first(where: { $0.name == action }),
+        command.actionHandler?(command) == true
+      else {
+        failures.append("missing \(action)")
+        continue
+      }
+      saved += expected
+      await expect("saved \(action)") { shows(saved) }
+    }
+    guard let field = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
+      field.becomeFirstResponder()
+    else { return failures.append("missing field") }
+    select(field, NSRange(location: 1, length: 2))
+    await expect("field after paragraph") { shows("field 1:3") }
+
+    let fragments = FragmentView()
+    fragments.text = view.text
+    fragments.selectedRange = NSRange(location: 0, length: 1)
+    fragments.delegate = view.delegate
+    host.views[id] = fragments
+    fragments.delegate?.textViewDidChangeSelection?(fragments)
+    await expect("first 256 usable rectangles") { shows("0:1:256:本") }
+    host.views[id] = view
+
+    // Advance the engine's report number so it drops the next delegate report.
+    guard let target = host.snapshot?.nativeTarget(id),
+      host.nativeInput(target, .selectionchange, request: .max, value: "0 0 none change\n")
+    else { return failures.append("missing selection target") }
+    await expect("advance report") { shows("0:0:0:") }
+    view.selectedRange = NSRange(location: 1, length: 1)
+    view.delegate?.textViewDidChangeSelection?(view)
+    await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+    await expect("drop stale report") { shows("0:0:0:") }
+    if view.accessibilityCustomActions?.isEmpty == false {
+      failures.append("offered a dropped selection")
+    }
+  }
+
+  private final class FragmentView: UITextView {
+    private final class Fragment: UITextSelectionRect {
+      let box: CGRect
+      init(_ box: CGRect) { self.box = box }
+      override var rect: CGRect { box }
+    }
+
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+      let invalid = CGRect(x: CGFloat.infinity, y: 0, width: 1, height: 1)
+      return [Fragment(.zero), Fragment(invalid)]
+        + (1...257).map { Fragment(CGRect(x: $0, y: 1, width: 2, height: 3)) }
+    }
+
+    override func convert(_ rect: CGRect, to view: UIView?) -> CGRect { rect }
   }
 
   private func finish() {

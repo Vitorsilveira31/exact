@@ -411,3 +411,35 @@ fn right_to_left_grid_lanes_scroll_to_the_left() {
         assert_eq!(scroll.unwrap().overflow, expected);
     }
 }
+
+/// A row that stands in a column gives its height to the lanes in it. An item ends or is
+/// centered in these 16px (CSS Grid 3 §6.4), not in the 10px that the ratio gives the lanes.
+#[test]
+fn lanes_higher_than_their_ratio_align_in_the_height_of_a_row() {
+    for (align, y) in [(AlignSelf::Center, 8.), (AlignSelf::End, 16.)] {
+        for min in [LengthValue::Auto, px(0.), px(30.)] {
+            let mut lanes = columns(Display::GridLanes, &[15., 15.]);
+            lanes.size[0] = px(if min == px(30.) { 0. } else { 30. });
+            lanes.min_size[0] = min;
+            lanes.aspect_ratio = Some(AspectRatio::new(3., 1.));
+            let mut high = style(Display::Block);
+            high.size[1] = px(16.);
+            let mut last = style(Display::Block);
+            last.grid_item.align_self = GridAlignment::Standard(align);
+            let lanes = node(lanes, vec![node(high, vec![]), node(last, vec![])]);
+            let row = node(style(Display::Flex), vec![lanes]);
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            assert_boxes(
+                node(column, vec![row]),
+                &[
+                    [0., 0., 320., 16.],
+                    [0., 0., 320., 16.],
+                    [0., 0., 30., 16.],
+                    [0., 0., 15., 16.],
+                    [15., y, 15., 0.],
+                ],
+            );
+        }
+    }
+}

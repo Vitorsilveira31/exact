@@ -371,7 +371,7 @@ fn grouped_reorder_admission_requires_section_measurement() {
         (Host::Portable, true),
         (Host::AndroidCanvas, true),
         (Host::AndroidHybrid, true),
-        (Host::UIKit, false),
+        (Host::UIKit, true),
         (Host::AppKit, false),
         (Host::Gtk, false),
     ] {

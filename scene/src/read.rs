@@ -710,21 +710,6 @@ impl Snapshot {
         Some((x, y, n.width, n.height))
     }
 
-    /// The measured first text baseline from the top of the text box, in points.
-    pub fn text_baseline(&self, node: u32) -> Option<f32> {
-        #[cfg(exact_typography)]
-        {
-            self.row::<Text>(node)?;
-            let baseline = self.row::<TextStyle>(node)?.0.baseline;
-            (baseline > 0.).then_some(baseline)
-        }
-        #[cfg(not(exact_typography))]
-        {
-            let _ = node;
-            None
-        }
-    }
-
     /// The intersected scroll clips of ancestors, in window space at offset zero.
     /// A node clips descendants, never its own paint or a sibling's.
     pub fn scroll_clip(&self, node: u32) -> Option<(f32, f32, f32, f32)> {

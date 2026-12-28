@@ -396,6 +396,52 @@ fn route_detent_refusal_gives_a_working_android_repair() {
 }
 
 #[test]
+fn a_routed_page_limits_the_heights_of_its_sheet() {
+    let app = r#"routes nav:
+  reader "/":
+    lookup "/lookup" modal detents="120 medium large" undimmed="120"
+component App:
+  state editing = false
+  action lookupWord:
+    nav = push(nav, "/lookup")
+  action edit:
+    editing = !editing
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "reader":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Look up" press=lookupWord
+        else:
+          column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0 navigationDetent=(editing ? "medium large" : "120 medium large"):
+            button "Edit note" press=edit
+            text "Definition"
+"#;
+    for command in [
+        "exact check android",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let ok = run_app(command, app);
+        assert_eq!(ok.exit_code, 0, "{command}: {:?}", ok.findings);
+    }
+    let wrong = app.replace(r#"? "medium large""#, r#"? "300 large""#);
+    let bad = run_app("exact check android", &wrong);
+    let key = "value.prop.navigationDetent-stops";
+    let hint = finding(&bad, key).unwrap().expected.as_deref().unwrap();
+    assert!(
+        hint.contains("stops of the route's `detents` line"),
+        "{hint}"
+    );
+    for host in ["macos", "linux"] {
+        let refused = run_app(&format!("exact check {host}"), app);
+        assert!(
+            finding(&refused, "prop.navigationDetent").is_some(),
+            "{host}"
+        );
+    }
+}
+
+#[test]
 fn route_detents_are_clean_on_every_host() {
     let source = ROUTED.replace("modal", r#"modal detents="medium large""#);
     let shared = source.replace("modal", r#"modal android.detents="50%,large""#);

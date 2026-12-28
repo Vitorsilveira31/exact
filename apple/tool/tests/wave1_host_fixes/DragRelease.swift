@@ -9,6 +9,8 @@ private final class CancelledPan: UIPanGestureRecognizer {
 
 private final class Probe: DragScroll {
   var releases: [[Double]] = []
+  var simulatedDrag = false
+  override var isDragging: Bool { simulatedDrag }
   var accepts = true
   var cancelled = false
   private let pan = CancelledPan()
@@ -120,6 +122,20 @@ extension SessionView {
       host.scrollViewDidEndDecelerating(scroll)
     }
     precondition(scroll.releases.count == 6 && host.ends.count == 1)
+    scroll.tag = 1
+    host.views[1] = scroll
+    scroll.simulatedDrag = true
+    host.reports.applying = true
+    let origin = scroll.contentOffset
+    scroll.setContentOffset(CGPoint(x: 0, y: 80), animated: false)
+    host.scrollViewDidScroll(scroll)
+    reportDirectOffset(host, scroll, origin)
+    host.reports.applying = false
+    host.flushReports()
+    precondition(host.ends.count == 2 && host.ends.last == 100 && host.reports.moved[1] == nil)
+    scroll.simulatedDrag = false
+    host.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    precondition(host.ends.count == 2)
     print("drag releases passed")
   }
 }

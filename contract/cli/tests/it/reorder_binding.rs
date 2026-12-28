@@ -162,11 +162,10 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
     let source = tile_grid();
     let app = crate::diagnostics::App::new("tile-order");
     let path = app.write("app.contract", &source);
-    for target in ["android", "web"] {
+    for target in ["ios", "android", "web"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
     for (target, remedy) in [
-        ("ios", "virtualized=true"),
         ("macos", "virtualized=true"),
         ("linux", "`box` handles"),
         ("windows", "buttons"),
@@ -179,7 +178,7 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
             (e.id.as_str(), e.span.line),
             ("lower-reorder-collection", 7)
         );
-        for hint in [target, "reorderdrop", remedy, "target Android or web"] {
+        for hint in [target, "reorderdrop", remedy, "target iOS, Android or web"] {
             assert!(e.message.contains(hint), "{e}");
         }
     }
@@ -250,7 +249,7 @@ fn saved_plans_require_a_grid_capable_host_even_without_locations() {
     for opt in ["", "virtualized=false"] {
         let grid = tile_grid().replace("display=", &format!("{opt} display="));
         let plan = exact_plan::Plan::decode(&contract::compile(&grid).unwrap().encode()).unwrap();
-        for target in ["web", "android"] {
+        for target in ["web", "android", "ios"] {
             contract::check_plan_target(&plan, target, None, path).unwrap();
         }
         let errors = contract::check_plan_target(&plan, "linux", None, path).unwrap_err();
@@ -301,7 +300,7 @@ fn preview_and_native_admission_locate_each_grid() {
     session
         .check_target(path, Some("web"), &mut Default::default())
         .unwrap();
-    for host in [Some("ios"), None] {
+    for host in [Some("macos"), None] {
         let errors = session
             .check_target(path, host, &mut Default::default())
             .err()

@@ -11,9 +11,9 @@ const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_tit
 const TITLE_SEGMENTS: bool =
     cfg!(any(not(exact_core_product), exact_title_segments)) && !cfg!(exact_android_canvas);
 
-/// Only UIKit takes a page's choice among the stops of its route.
-const SHEET_STOPS: bool = cfg!(any(not(exact_core_product), exact_sheet_stops))
-    && !cfg!(any(exact_host_appkit, exact_android_canvas));
+/// AppKit's sheets have no stops for a page to choose among.
+const SHEET_STOPS: bool =
+    cfg!(any(not(exact_core_product), exact_sheet_stops)) && !cfg!(exact_host_appkit);
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct NavProps {

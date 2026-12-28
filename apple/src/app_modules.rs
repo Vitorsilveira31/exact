@@ -125,6 +125,8 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         return Err(CallFailure::new(CallFailureKind::Unavailable, message));
     }
     let (kind, code) = match body {
+        // A provider's custom code cannot contain NUL. Only the mount can report target loss.
+        b"targetGone\0" => (CallFailureKind::Unavailable, Some("targetGone")),
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
         #[cfg(feature = "clipboard-html")]

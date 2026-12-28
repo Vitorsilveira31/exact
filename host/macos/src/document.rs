@@ -38,12 +38,12 @@ impl DocumentConfig {
 
     /// Finder shows a folder of an exported package type as one file.
     pub(crate) fn declare(&self, xml: &mut String) {
-        xml.push_str("  <key>UTExportedTypeDeclarations</key>\n  <array><dict>\n");
+        xml.push_str("  <dict>\n");
         string_entry(xml, "UTTypeIdentifier", &self.identifier);
         string_entry(xml, "UTTypeDescription", &self.name);
         xml.push_str("  <key>UTTypeConformsTo</key>\n  <array><string>com.apple.package</string></array>\n  <key>UTTypeTagSpecification</key>\n  <dict><key>public.filename-extension</key><array><string>");
         xml.push_str(&self.extension);
-        xml.push_str("</string></array></dict>\n  </dict></array>\n");
+        xml.push_str("</string></array></dict>\n  </dict>\n");
     }
 }
 
@@ -100,7 +100,7 @@ impl MacosAppConfig {
                     "For {mime} in file_handlers.accept, list only .{ext}.");
                 reject_if!(self.workspace.is_some() && matches!(ext, "txt" | "md") =>
                     "Remove {mime} from file_handlers. The workspace edits this type.");
-                reject_if!(self.document.as_ref().is_some_and(|d| d.extension.eq_ignore_ascii_case(ext) || d.identifier.eq_ignore_ascii_case(identifier)) =>
+                reject_if!(self.documents.iter().any(|d| d.extension.eq_ignore_ascii_case(ext) || d.identifier.eq_ignore_ascii_case(identifier)) =>
                     "Choose a different host.macos.document type and extension. file_handlers already opens .{ext}.");
                 let row = Viewer {
                     name: name.clone().unwrap_or_else(|| kind.into()),
@@ -131,7 +131,7 @@ impl MacosAppConfig {
                     keyed("file_handlers", format!("Set file_handlers.action {path:?} to a declared local route path without a query or fragment.")));
             }
         }
-        reject_if!(self.document.is_some() && !local::has_calls(plan) && !local::has_views(plan) =>
+        reject_if!(!self.documents.is_empty() && !local::has_calls(plan) && !local::has_views(plan) =>
             keyed(KEY, format!("{KEY} needs a Swift module that calls openDocument. Add one with `exact module new` and use it in app.contract, or remove the setting.")));
         Ok(())
     }
@@ -139,7 +139,8 @@ impl MacosAppConfig {
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources! { swift;
-        selected.workspace => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands() }\n"];
+        selected.workspace && !selected.document => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands() }\n"];
+        selected.workspace && selected.document => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands(); installPackageCommands() }\n"];
         !selected.workspace && selected.document => [include_str!("../swift/DocumentCommands.swift")];
         !selected.workspace && !selected.document => ["@inline(__always) func installMacDocumentCommands() {}\n"];
         !selected.document => ["@inline(__always) func installMacDocuments() {}\n"];

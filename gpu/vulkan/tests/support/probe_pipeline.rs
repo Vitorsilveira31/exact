@@ -78,6 +78,7 @@ impl GroupLayout {
         cx: &Rc<ffi::Context>,
         entries: &[BindingLayout],
         slots: &[vk::DescriptorSetLayoutBinding<'_>],
+        dynamic: &[u32],
     ) -> Result<Self, ffi::Error> {
         let dense = slots
             .iter()
@@ -103,6 +104,7 @@ impl GroupLayout {
         Ok(Self {
             raw: cx.set_layout(&info)?,
             storage: None,
+            dynamic: dynamic.into(),
             entries: entries.iter().map(|e| (e.binding, e.clone())).collect(),
         })
     }

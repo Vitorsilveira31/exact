@@ -1119,7 +1119,7 @@ fn only_a_heard_swipe_links_the_report_of_its_rest() {
             hooks.select_list_paint(&plan, false, &mut sources);
             assert_eq!(
                 sources.iter().any(|s| s.ends_with("SwipeRest.swift")),
-                heard
+                heard && row != grouped
             );
             let mut out = String::new();
             hooks.emit(&mut out);

@@ -1069,3 +1069,27 @@ export { get };"#;
     worker.join().unwrap();
     assert_eq!(count.0.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn a_wake_sends_only_from_its_handler_to_a_granted_origin() {
+    let (carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
+    let carrier = carrier.with_wake_http("save", transport.clone()).unwrap();
+    let run = |source: &str, url: &str| {
+        let args = Value::list(vec![Value::str(url)]).to_bytes();
+        carrier
+            .start_local_call(source, &args)
+            .take_reply()
+            .unwrap()
+    };
+    let denied = Reply::Called(Ok(Value::str("refused:outside_grant").to_bytes()));
+    let granted = "https://api.example.test/items";
+    assert_eq!(run("sneak", granted), denied);
+    assert_eq!(run("save", "https://other.example.test/items"), denied);
+    assert_eq!(
+        run("save", granted),
+        Reply::Called(Ok(Value::str("hello").to_bytes()))
+    );
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url, granted);
+}

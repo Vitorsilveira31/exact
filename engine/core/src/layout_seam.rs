@@ -52,7 +52,7 @@ mod shift;
 mod text_limit;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
-    LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds,
+    LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds, BASELINE_NOT_KNOWN,
 };
 pub use session::SessionInputs;
 #[cfg(exact_tier2_text)]

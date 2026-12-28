@@ -103,6 +103,9 @@ impl Workspace {
         if !targets.is_empty() {
             unit.schema.providers[0].targets.clear();
             add_sources(&root, targets, &mut unit.schema, &mut ws.consulted)?;
+            if let [target] = targets {
+                install::document_provider(&mut unit.schema, *target);
+            }
         }
         unit.schema.validate().map_err(|errors| {
             format!("{}: {}", root.join("module.contract").display(), errors[0])

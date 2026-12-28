@@ -250,7 +250,7 @@ impl MeshProgram {
     pub(super) fn encode(
         &self,
         enc: &Encoder,
-        groups: &[Option<&[(u32, Bound)]>],
+        groups: &[GroupSlot<'_>],
         dirty_groups: u8,
         indirect: &ProtocolObject<dyn MTLBuffer>,
         offset: u64,
@@ -278,14 +278,16 @@ impl MeshProgram {
                             continue;
                         }
                         let Some((_, Bound::Buffer(b, start, len))) = groups[group as usize]
-                            .and_then(|g| g.iter().find(|(key, _)| *key == binding))
+                            .entries
+                            .iter()
+                            .find(|(key, _)| *key == binding)
                         else {
                             return Err("missing mesh buffer".into());
                         };
                         if *len < minimum {
                             return Err("mesh binding truncated".into());
                         }
-                        (&**b, *start, minimum)
+                        (&**b, start.resolve(groups[group as usize].offsets), minimum)
                     }
                 };
                 let length = buffer.length();

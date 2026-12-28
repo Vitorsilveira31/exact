@@ -71,6 +71,8 @@ impl RetiredTable {
 pub(crate) struct IndexedLayout {
     pub kinds: BTreeMap<u32, BindingKind>,
     pub declared: Box<[BindingLayout]>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub dynamic: Box<[u32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +83,12 @@ pub(crate) enum Live {
     Sampler,
     Shader,
     Layout(Box<IndexedLayout>),
-    Group(Handle<BindGroupLayout>, Box<[Binding]>),
+    Group(
+        Handle<BindGroupLayout>,
+        Box<[Binding]>,
+        // Entry indices in dynamic binding order.
+        #[cfg(not(target_arch = "wasm32"))] Box<[usize]>,
+    ),
     PipelineLayout(Box<[Handle<BindGroupLayout>]>),
     Pipeline(Arc<PipelineDesc>),
     ComputePipeline(Arc<ComputePipelineDesc>),
@@ -273,6 +280,42 @@ impl TableView<'_> {
         }
         self.changes.entries.insert(key, Some(value));
         Ok(())
+    }
+    pub(crate) fn checked_group(
+        &self,
+        h: &Handle<BindGroup>,
+        offsets: Option<&[u32]>,
+    ) -> Result<(&Handle<BindGroupLayout>, &[Binding]), String> {
+        let group = self.get(Kind::BindGroup, h)?;
+        let Live::Group(layout, entries, ..) = group else {
+            unreachable!()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Live::Group(_, _, slots) = group {
+            if let Some(offsets) = offsets {
+                require(
+                    offsets.len() == slots.len(),
+                    "dynamic offset count; fix: supply one offset per dynamic binding",
+                )?;
+            }
+            for (i, &slot) in slots.iter().enumerate() {
+                let BindingResource::Buffer(buffer, base, size) = &entries[slot].resource else {
+                    unreachable!()
+                };
+                let delta = offsets.map_or(0, |values| values[i]);
+                require(
+                    delta.is_multiple_of(256),
+                    "dynamic offset alignment; fix: use multiples of 256 bytes",
+                )?;
+                let offset = base
+                    .checked_add(u64::from(delta))
+                    .ok_or("dynamic offset overflow; fix: reduce the buffer offset")?;
+                self.buffer(buffer, BufferUsage(0), offset, *size)?;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = offsets;
+        Ok((layout, entries))
     }
     pub(crate) fn binding_layout(
         &self,

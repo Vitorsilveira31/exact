@@ -6,6 +6,7 @@ import UIKit
 // step reaches past the end of the text, and Undo then ends the app. A field that can do either
 // inserts the pasted text itself, so the step names what was inserted.
 extension SessionView: UITextPasteDelegate {
+  @inline(__always) func settleFieldRange<T>(_ input: T, _ range: NSRange) -> NSRange? { nil }
   @inline(__always) func lengthLimit<T>(_ input: T) -> FieldLimit? { nil }
 
   // UIKit ends the app when a field refuses an Undo or a Redo, even if the field has turned
@@ -25,13 +26,14 @@ extension SessionView: UITextPasteDelegate {
     to range: UITextRange
   ) -> UITextRange {
     guard let input = field as? TextInputView, textInputPermitsEdit(input) else { return range }
-    // UIKit can end a composition in an editor of its own without a report. The cut moves the range.
-    let whole = input.textInputText
-    settleFieldLength(input)
-    guard input.textInputText == whole else { return input.selectedTextRange ?? range }
     let origin = input.textInputStart
-    let start = max(0, input.offset(from: origin, to: range.start))
-    let replaced = max(0, input.offset(from: origin, to: range.end) - start)
+    let location = max(0, input.offset(from: origin, to: range.start))
+    let end = max(location, input.offset(from: origin, to: range.end))
+    let proposed = NSRange(location..<end)
+    let corrected = settleFieldRange(input, proposed)
+    let edit = corrected ?? proposed
+    let (start, replaced) = (edit.location, edit.length)
+    let range = corrected.flatMap(input.textInputRange) ?? range
     let value = verticalPaste(input)?(text.string) ?? text.string
     let kept =
       lengthLimit(input).map {

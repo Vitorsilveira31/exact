@@ -353,6 +353,7 @@ extension SessionView {
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
+    if framing { rememberPlacement(self, id, target.layer) }
     // Styling can precede placement on a new or recycled view.
     defer { if framing, let view { refreshGradient(view) } }
     if let object = view {
@@ -516,6 +517,7 @@ func refreshGradient(_: some UIView) {}
 private func makeControlView(_: some UIView, _: UIView.Type) -> UIView? { nil }
 private func bindPressFeedback(_: some UIView, _: UInt32) {}
 private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
+private func rememberPlacement(_: some UIView, _: UInt32, _: CALayer) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool) {}
 private func retireRefreshHook(_: some UIView, _: UInt32, _: UIView, _: Bool) {}

@@ -1,8 +1,9 @@
-//! What the fields of an app link.
+//! What fields and selectable paragraphs link.
 use super::super::{captured_inputs, core_archive::CoreArchivePlan, SwiftFiles};
 use super::SwiftHooks;
 use crate::selection;
-use exact_plan::Plan;
+use exact_core_plan::AdmissionHost;
+use exact_plan::{EventKind, Plan};
 use std::path::PathBuf;
 
 /// The app and the host whose fields are selected.
@@ -18,6 +19,23 @@ pub(in super::super) struct FieldScope<'a> {
 }
 
 impl SwiftHooks {
+    pub(super) fn select_paragraph_reports(
+        &mut self,
+        plan: &Plan,
+        reloadable: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.paragraph_selection = reloadable
+            || exact_core_plan::paragraph_readers::<{ u32::MAX }>(plan, AdmissionHost::UIKit).any(
+                |id| exact_core_plan::handles(plan, &plan.node(id), EventKind::Selectionchange),
+            );
+        sources.swift(self.paragraph_selection, "selection/ParagraphSelection");
+        sources.swift(
+            self.paragraph_selection && (reloadable || selection::selection_actions(plan)),
+            "selection/ParagraphMenu",
+        );
+    }
+
     pub(in super::super) fn emit_field_strings(
         &self,
         companion: bool,
@@ -26,6 +44,7 @@ impl SwiftHooks {
     ) {
         let prefix = if companion { "exact_images_" } else { "exact_" };
         for (selected, symbol, function) in [
+            (self.list_rotors, "list_rotor", "listRotorName"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
         ] {
@@ -85,8 +104,9 @@ impl SwiftHooks {
             "swift/TextAreaDismissal",
         );
         self.field_selection = self.field && enabled(selection::field_selection);
-        config.selection_events = self.field_selection;
-        self.selection_actions = self.field && enabled(selection::selection_actions);
+        config.selection_events =
+            self.field_selection || !canvas && enabled(exact_core_plan::selection_events);
+        self.selection_actions = (self.field || !canvas) && enabled(selection::selection_actions);
         self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
         let actions = self.selection_actions || self.keyboard_actions;
         let scan = self.field && enabled(selection::scan_text);
@@ -94,7 +114,10 @@ impl SwiftHooks {
         sources.swift(actions || scan, "scene/ActionButtons");
         sources.swift(actions && config.text_ranges, "selection/PressRange");
         sources.swift(self.keyboard_actions, "keyboard/KeyboardActions");
-        sources.swift(self.selection_actions, "selection/SelectionActions");
+        sources.swift(
+            self.selection_actions && self.field,
+            "selection/SelectionActions",
+        );
         config.writing_suggestions = self.select_typing(plan, reloadable);
         config.composition =
             self.field && captured_inputs::add_composition_sources(sources, plan, reloadable);
@@ -282,5 +305,30 @@ fn scan_text_links_only_the_camera_recipient_and_field_binding() {
         assert!(!linked("KeyboardActions.swift") && !linked("SelectionActions.swift"));
         assert!(!selection::menu_commands(&plan));
         assert!(exact_core_link::admit_ios(&plan, false).is_ok());
+    }
+}
+
+#[test]
+fn paragraphs_select_reports_without_editors() {
+    let fixture = include_str!("../../tests/fields/paragraph.contract");
+    for observed in [true, false] {
+        let source = if observed {
+            fixture.to_owned()
+        } else {
+            fixture
+                .replace(" selectionchange=capture", "")
+                .replace(" -exact-menu=\"selection\"", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let (config, sources, hooks) = field_sources(&plan, false, false);
+        assert_eq!(config.selection_events, observed);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ActionButtons.swift")),
+            observed
+        );
+        assert!(!sources
+            .iter()
+            .any(|p| p.ends_with("SelectionActions.swift")));
+        assert!(!hooks.field_selection);
     }
 }

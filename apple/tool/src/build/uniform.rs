@@ -21,6 +21,7 @@ const SCENE: &[&str] = &[
     "image_fade",
     "inset_clip",
     "interest",
+    "mac_meter",
     "mac_table",
     "mac_type_select",
     "native",

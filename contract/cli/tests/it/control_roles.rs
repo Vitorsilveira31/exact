@@ -818,6 +818,59 @@ component App:
 }
 
 #[test]
+fn a_selection_action_follows_an_observed_paragraph_on_ios() {
+    let view = r#"component App:
+  state passage = "生と生"
+  state selected = ""
+  action capture(e: Selection):
+    selected = e.text
+  action save:
+    passage = selected
+  view:
+    column:
+      text passage user-select="text" selectionchange=capture
+      button "Save word" press=save -exact-menu="selection"
+"#;
+    let path = app("paragraph-action", "", "", view);
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let article = view
+        .replace(r#" user-select="text""#, "")
+        .replace("column:", r#"article user-select="text":"#);
+    std::fs::write(&path, &article).unwrap();
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    for (host, source, remedy) in [
+        ("macos", view.to_owned(), "requires iOS"),
+        (
+            "ios",
+            article.replace(" selectionchange", r#" user-select="none" selectionchange"#),
+            "user-select",
+        ),
+        ("web", view.to_owned(), "requires iOS"),
+        (
+            "ios",
+            view.replace(" selectionchange=capture", ""),
+            "selectionchange",
+        ),
+        (
+            "ios",
+            view.replace(" user-select=\"text\"", ""),
+            "user-select",
+        ),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|e| e.id == "lower-menu-placement"
+                && e.message.contains("-exact-menu")
+                && e.message.contains(remedy)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_selection_action_follows_the_editor_it_names() {
     let view = r#"component App:
   state word = "生と生"

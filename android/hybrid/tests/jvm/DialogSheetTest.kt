@@ -293,7 +293,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(0, capped.selectedIndex, "wrap to the next distinct height")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
-    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0, open: Boolean = true, place: List<Int>? = null, commanded: Int = 1, stop: Int = 0, request: Int = 0, backdrop: DialogBackdrop? = null): ByteBuffer {
+    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0, open: Boolean = true, place: List<Int>? = null, commanded: Int = 1, stop: Int = 0, request: Int = 0, offered: Int = 0, backdrop: DialogBackdrop? = null): ByteBuffer {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         fun putStr(s: String) {
             val raw = s.toByteArray(Charsets.UTF_8)
@@ -310,7 +310,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.put(if (place != null) 3.toByte() else if (open) 1.toByte() else 0.toByte()) // open
         buf.put(grabber.toByte())
         buf.putInt(root)
-        if (root != 0) buf.putInt(stop).putInt(request)
+        if (root != 0) buf.putInt(stop).putInt(request).putInt(offered)
         place?.forEach(buf::putInt)
         buf.put(if (backdrop != null) 1.toByte() else 0.toByte())
         backdrop?.run { buf.putInt(argb).putFloat(blur) }
@@ -430,6 +430,32 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(false, ask(0, request = 1), "no request leaves the sheet alone")
     requireHybridEquals(1600, height(), "the stop stays without a request")
     requireHybridEquals(false, ask(4), "a stop that the route does not list")
+
+    // The page chooses among the stops of its route while the sheet is open, a bit for each as the route lists them.
+    val limited = SheetDetentState()
+    fun offer(stops: Int, stop: Int = 0): Pair<Boolean, Int> {
+        val tail = encodeExdg(GRABBER_AUTO, "", "large 120 50%", root = 9, stop = stop, offered = stops)
+        val row = ExactDialogHost.decodeTail(tail)!!.first.single()
+        requireHybridEquals(0, tail.remaining(), "complete limited tail")
+        row.syncSheet(limited)
+        val moved = limited.arrange(0f, 800, 2f)
+        return (limited.follow(row.stop, row.request) || moved) to limited.currentHeightPx(0f, 800, 2f)
+    }
+    requireHybridEquals(true to 240, offer(0b010), "opens at a stop that is left")
+    requireHybridEquals(false, limited.grabberVisible, "one stop that is left has no handle")
+    requireHybridEquals(true to 240, offer(0), "the stop stays when the others come back, and a drag glides to it")
+    requireHybridEquals(true to 400, offer(0b101), "moves to the next taller stop")
+    requireHybridEquals(listOf(400, 800), limited.resolveStopsPx(0f, 800, 2f).toList(), "a drag finds only those")
+    requireHybridEquals(false to 400, offer(0b101, stop = 2), "a stop that is not offered is ignored")
+    requireHybridEquals(true to 400, offer(0), "stays at the new stop")
+    requireHybridEquals(true to 800, offer(0, stop = 1), "a request counts in the order of the route")
+    requireHybridEquals(true to 800, offer(0b101, stop = 1), "the same request asks for nothing, whatever is left")
+    requireHybridEquals(true to 400, offer(0b110, stop = 1), "without a taller stop, the tallest")
+    val rebuilt = SheetDetentState()
+    rebuilt.sync("large 120 50%", GRABBER_AUTO, routed = true, offered = 0b101)
+    rebuilt.restore(SheetDetent.Points(120.0))
+    rebuilt.arrange(0f, 800, 2f)
+    requireHybridEquals(400, rebuilt.currentHeightPx(0f, 800, 2f), "a rebuilt sheet moves to the next taller stop too")
 
     // 7. First-show available height subtracts system-bar insets before backdrop layout and resyncs on layout change.
     // Android 16 repro: 1080x2424 display, 142px status bar + 63px nav bar -> 2219px available.

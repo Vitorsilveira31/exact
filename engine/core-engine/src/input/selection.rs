@@ -43,9 +43,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let (field, secure) = match self.view.sites.site(session.core(), slot) {
             Some((Kind::Field, site)) => (true, self.is_secure_slot(session, slot, site)),
-            Some((Kind::Text, _)) if cfg!(any(exact_host_appkit, exact_android_canvas)) => {
-                (false, false)
-            }
+            Some((Kind::Text, _)) if kind == EventKind::Selectionchange => (false, false),
             _ => return Verdict::Dropped,
         };
         // An Android canvas reports from its own thread, so the app's answer to one range can
@@ -106,10 +104,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Value::record(vec![value.clone(), start, end, fragments])
         };
         if kind == EventKind::Input {
-            self.deliver_action_args(slot, kind, &[value, record], writes)
-        } else {
-            self.deliver_action_args(slot, kind, &[record], writes)
+            return self.deliver_action_args(slot, kind, &[value, record], writes);
         }
+        let verdict = self.deliver_action_args(slot, kind, &[record], writes);
+        #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+        if !field && verdict == Verdict::Accepted {
+            self.view.native_decision =
+                NativeDecision::new(revision, target.node, target.generation, 1);
+        }
+        verdict
     }
 
     // A user edit is sent once. A newer scene can overtake it while the same

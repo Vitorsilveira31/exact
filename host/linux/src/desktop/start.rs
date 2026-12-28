@@ -109,6 +109,10 @@ pub fn run_providers(
     if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
         return Err("Linux clipboard writer and application disagree".into());
     }
+    let module_commands = api::module_commands(&app, &plan);
+    if module_commands && !cfg!(feature = "commands") {
+        return Err("Linux module presenter lacks the required window commands".into());
+    }
     #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
     let mut editors = editor::Inbox::connect(&mut calls, factories, &views)?;
     #[cfg(feature = "clipboard-image")]
@@ -143,8 +147,8 @@ pub fn run_providers(
         (receiver, entry)
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
-    let commands =
-        api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
+    let commands = module_commands
+        || api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
     #[cfg(feature = "script")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
         if let Some(module) = &data.module {
@@ -195,6 +199,8 @@ pub fn run_providers(
         badges,
         #[cfg(feature = "commands")]
         commands: commands.then(|| commands::Policy::read(&plan)),
+        #[cfg(feature = "commands")]
+        slider: exact_core_plan::needs_slider(&plan),
         #[cfg(feature = "tray")]
         tray: tray::Spec::read(&app.id, &plan),
         #[cfg(feature = "surfaces")]

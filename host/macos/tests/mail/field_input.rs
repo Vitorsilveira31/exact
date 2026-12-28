@@ -78,6 +78,14 @@ fn run(contract: &str, script: &str) {
             .unwrap(),
         "typealias MacLimitedBase = SceneTextAreaView",
         limit,
+        if contract.contains("maxlength") && !suggestions {
+            concat!(
+                include_str!("../../swift/Recipients.swift"),
+                include_str!("../../swift/RecipientLength.swift")
+            )
+        } else {
+            ""
+        },
         include_str!("../../../../apple/selection/TextReplacement.swift"),
         replacement,
         if suggestions {

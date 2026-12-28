@@ -500,7 +500,8 @@ extension SessionView: UITextFieldDelegate {
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
-    guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
+    guard let view = views[id], view is UITextField || view is UITextView,
+      let snapshot, let node = snapshot.node(id), let input = view as? TextInputView
     else { return }
     applyControlHint(input, node, snapshot)
     syncFieldPaste(input, node.flags)

@@ -1117,6 +1117,31 @@ pub fn surface_color<'a>(
 
 /// One element attribute's value.
 pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    if a.name == "-exact-rotor" {
+        // Normalization puts includes(keys, key) on the row. Point to the list declaration.
+        let args = match &a.value {
+            Expr::Ternary(test, ..) if !a.written => match test.as_ref() {
+                Expr::Call(op, args, _) if op == "includes" => args.as_slice(),
+                _ => &[],
+            },
+            _ => &[],
+        };
+        let valid = match args {
+            [keys, key] => {
+                let list = infer(keys, scope, shapes)?;
+                infer(key, scope, shapes)?.is_string()
+                    && accepts_expr(&Ty::List(Box::new(Ty::String)), keys, &list, scope, shapes)
+            }
+            _ => false,
+        };
+        if !valid {
+            return err(
+                "type-argument",
+                "Give `-exact-rotor` a list of strings in `keys` and use a stable string key for each row.",
+                a.span,
+            );
+        }
+    }
     if matches!(a.name.as_str(), "swipeLeading" | "swipeTrailing")
         && matches!(&a.value, Expr::Call(name, ..) if name == "SwipeActions")
     {

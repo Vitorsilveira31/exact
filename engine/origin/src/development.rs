@@ -34,6 +34,7 @@ impl Collecting {
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
         pub fn take_window_close(&mut self) -> bool;
+        pub fn take_selection_clear(&mut self) -> bool;
         /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
         pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
         /// The next window that the app asked for, on a host that opens one.

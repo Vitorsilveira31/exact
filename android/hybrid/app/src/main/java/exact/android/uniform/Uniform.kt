@@ -14,8 +14,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.View
+import android.view.ViewGroup
 import exact.android.images.ImageStore
+import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -29,7 +33,7 @@ internal object UniformNative {
     }
 
     @JvmStatic external fun apply(): Long
-    @JvmStatic external fun open(): Long
+    @JvmStatic external fun open(cache: String): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
@@ -43,6 +47,11 @@ internal object UniformNative {
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
         moves: IntArray,
+    ): Int
+    @JvmStatic external fun window(view: Long, surface: Surface?)
+    @JvmStatic external fun whole(
+        view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
+        pulled: Int, x: Float, y: Float, due: Long,
     ): Int
     @JvmStatic external fun rest(view: Long)
     @JvmStatic external fun letGo(view: Long): String?
@@ -158,6 +167,10 @@ internal class UniformPage {
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
     private val shows = HashMap<Int, HashMap<Int, Shown>>()
     private var page: ExactCanvasView? = null
+    /** What shows whole frames of the page, its surface, and whether the renderer has that. */
+    private var screen: UniformScreen? = null
+    private var window: SurfaceHolder? = null
+    private var windowed = false
     /** The width of each picture that the renderer has, by its source. */
     private val given = HashMap<String, Int>()
     /** The revision of the scene whose pictures were given, unless one has arrived since. */
@@ -201,9 +214,9 @@ internal class UniformPage {
     /** Whether the renderer draws the page. The host does where it cannot. */
     val draws: Boolean get() = view != 0L
 
-    /** Takes the scenes of a session, before it gives the first. */
-    fun join(session: Long) {
-        val opened = UniformNative.open()
+    /** Takes the scenes of a session, before it gives the first. The compiled shaders are kept in `cache`. */
+    fun join(session: Long, cache: File) {
+        val opened = UniformNative.open(File(cache, "uniform.pipelines").path)
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
         view = opened
     }
@@ -225,6 +238,7 @@ internal class UniformPage {
     /** Draws what the host shows over `ground`, or says that it cannot. */
     fun draw(host: ExactCanvasView, canvas: Canvas, ground: Int): Boolean {
         if (view == 0L) return false
+        if (host === page && screen?.covers(canvas) == true) return true
         val scene = host.scene
         for (id in scene.scrollableIds) {
             val node = scene.nodeById(id) ?: continue
@@ -246,15 +260,11 @@ internal class UniformPage {
         val top = host.renderRootOverride
         if (top !in shows) begin(host, top)
         val moves = moves(host)
+        if (whole(host, canvas, ground, density, moves)) return true
         val news = UniformNative.refresh(
             view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves,
         )
-        if (news and 1 != 0) host.postInvalidateOnAnimation()
-        images = host.images
-        drawn = SystemClock.uptimeMillis()
-        if (!rests) rests = main.postDelayed(rest, REST_MS)
-        if (news and 2 != 0) askAgain(host)
-        if (news and 4 != 0) letGo()
+        after(host, news)
         val shown = shows.getOrPut(top) { HashMap() }
         frame++
         if (collect(top, shown) < shown.size) shown.values.removeAll { it.frame != frame }
@@ -266,8 +276,66 @@ internal class UniformPage {
         return true
     }
 
+    /** Takes the canvas of the page, and puts the view that shows whole frames beneath it. */
+    fun beneath(host: ExactCanvasView, parent: ViewGroup) {
+        val made = UniformScreen(host)
+        made.take = { surface ->
+            window = surface
+            windowed = false
+            if (view != 0L && surface == null) UniformNative.window(view, null)
+        }
+        made.open(parent)
+        screen = made
+        page = host
+    }
+
+    /** Asks for a frame of the page, if whole frames show it. */
+    fun redraws(host: ExactCanvasView): Boolean {
+        val screen = screen?.takeIf { it.shows && host === page } ?: return false
+        screen.request()
+        return true
+    }
+
+    /** Shows the page as a whole frame, or says that only the host can. */
+    private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean {
+        val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return false
+        // While the splash screen goes, the window has a background of its own, which this is beneath.
+        val behind = host.passThroughUnclaimedTouches
+        val colour = if (ground == 0 && !behind) host.themeState.surfaceArgb(host.isDarkMode) else ground
+        if (!windowed) UniformNative.window(view, window?.surface)
+        windowed = true
+        val pulled = if (host.edges.active) host.activeScrollId else 0
+        if (pulled != 0) screen.pull(pulled)
+        val news = if (ids.size > still.size) -1 else UniformNative.whole(
+            view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
+            pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0,
+        )
+        if (news < 0) {
+            val drew = screen.shows
+            screen.leave()
+            // The window draws the page then.
+            return drew
+        }
+        screen.show()
+        after(host, news)
+        return true
+    }
+
+    /** Does what a frame asks for. */
+    private fun after(host: ExactCanvasView, news: Int) {
+        images = host.images
+        drawn = SystemClock.uptimeMillis()
+        if (!rests) rests = main.postDelayed(rest, REST_MS)
+        if (news and 1 != 0) host.postInvalidateOnAnimation()
+        if (news and 2 != 0) askAgain(host)
+        if (news and 4 != 0) letGo()
+    }
+
     private fun letGo() {
-        for (tile in UniformNative.gone(view)) {
+        val gone = UniformNative.gone(view)
+        // HWUI keeps the memory of those that it drew until the window's next frame.
+        if (gone.isNotEmpty() && screen?.shows == true) page?.redraw()
+        for (tile in gone) {
             // Not left to the garbage collector, which does not count the memory of a tile.
             tiles[tile]?.recycle()
             tiles.remove(tile)

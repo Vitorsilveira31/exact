@@ -590,7 +590,9 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
     let mut view = String::from(
         r##"component App:
   state shifted = false
+  state step = 0
   action shift:
+    step = step + 1
     shifted = !shifted
   view:
     column width="100%":
@@ -598,6 +600,10 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         button display="flex" press=shift testId="toggle" width=120 height=44:
           text (shifted ? "Less" : "More") width=100 height=24
         box width=120 height=400 background-color="#eee"
+      if step < 3:
+        box role="meter" aria-label="Daily goal" aria-valuemin=(step == 1 ? 2 : 0) aria-valuemax=(step == 1 ? 22 : 10) aria-valuenow=(step == 1 ? 14 : 6) aria-valuetext=(step == 2 ? "On track" : "") testId="goal" width=64 height=64 background-color="#eee"
+      if step == 4:
+        box role="group" aria-label="Plain" testId="plain" width=64 height=64 background-color="#eee"
 "##,
     );
     let roles = [
@@ -666,6 +672,19 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
     let local = toggle.frame
     let start = toggle.convert(toggle.bounds, to: list).minY
     precondition(toggle.accessibilityLabel() == "More")
+    let goal = element("goal")
+    func checkGoal(_ low: Double, _ high: Double, _ value: Double, _ words: String?) {
+      precondition(goal === element("goal") && goal.isAccessibilityElement())
+      precondition(goal.accessibilityRole() == .levelIndicator)
+      precondition(goal.accessibilitySubrole()?.rawValue == "AXMeter")
+      precondition(goal.accessibilityLabel() == "Daily goal")
+      let numbers = [goal.accessibilityMinValue(), goal.accessibilityMaxValue(), goal.accessibilityValue()]
+      guard numbers.map({ ($0 as? NSNumber)?.doubleValue }) == [low, high, value] else {
+        fatalError("Daily goal reported \(numbers)")
+      }
+      precondition(goal.accessibilityValueDescription() == words)
+    }
+    checkGoal(0, 10, 6, nil)
     for (caption, dy) in [("Less", CGFloat(-8)), ("More", 0)] {
       precondition(toggle.accessibilityPerformPress())
       window.layoutIfNeeded()
@@ -680,7 +699,17 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       guard toggle.accessibilityLabel() == caption else {
         fatalError("expected " + caption + ", announced " + (toggle.accessibilityLabel() ?? "nil"))
       }
+      if caption == "Less" { checkGoal(2, 22, 14, nil) }
+      else { checkGoal(0, 10, 6, "On track") }
     }
+    precondition(toggle.accessibilityPerformPress())
+    window.layoutIfNeeded()
+    precondition(goal.superview == nil)
+    precondition(toggle.accessibilityPerformPress())
+    window.layoutIfNeeded()
+    precondition(goal === element("plain") && goal.accessibilityLabel() == "Plain")
+    precondition(goal.accessibilityMinValue() == nil && goal.accessibilityMaxValue() == nil)
+    precondition(goal.accessibilityValue() == nil && goal.accessibilityValueDescription() == nil)
     func element(_ name: String) -> NSView {
       guard let id = host.testIds.first(where: { $0.value == name })?.key, let view = host.views[id]
       else { fatalError("no view for \(name) \(host.sessionError())") }

@@ -93,16 +93,15 @@ pub fn has_swipe_groups(plan: &Plan) -> bool {
 mod tests {
     use crate::{presentation, AdmissionHost};
 
-    /// UIKit announces no end when a revision closes a row, so the host must know which rows to report.
     #[test]
-    fn uikit_marks_each_swipe_row_that_hears_it_close() {
+    fn uikit_marks_cards_and_leaves_list_rows_to_the_list() {
         let list = "list:\n        row delete=go HEARS:\n          text \"Row\"";
         let grouped = "list listStyle=\"inset-grouped\":\n        section:\n          row delete=go HEARS:\n            text \"Row\"";
         let card = "column delete=go HEARS:\n        text \"Card\"";
         for (view, hears, marks) in [
-            (list, "toggle=changed", 512),
+            (list, "toggle=changed", 0),
             (list, "", 0),
-            (grouped, "toggle=changed", 512),
+            (grouped, "toggle=changed", 0),
             (grouped, "", 0),
             (card, "toggle=changed", 256),
             (card, "", 256),

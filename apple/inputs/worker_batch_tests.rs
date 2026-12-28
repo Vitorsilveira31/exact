@@ -612,3 +612,96 @@ component App:
         assert_eq!(wakes(), before + 1, "main has every call");
     }
 }
+
+#[cfg(all(exact_mac_view_commands, exact_host_appkit, exact_native))]
+#[test]
+fn view_commands_wait_for_their_frame_and_survive_a_delta_retry() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::exact_worker_app_modules_through;
+
+    let source = r#"component App:
+  state count = 0
+  mutation result as shape number
+  action tap:
+    count = count + 1
+    send result = undo()
+  view:
+    button press=tap:
+      text (count < 2 ? `step ${count}` : "active")
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let package = ("ink", "local/ink");
+    plan.module(
+        SourcesId(0),
+        package,
+        "ink-view.undo",
+        true,
+        false,
+        "",
+        "",
+        "",
+    );
+    let bytes = plan.finish().unwrap().encode();
+    let exercise = |second_press: bool| unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 217, 16.));
+        let raw = guard.0;
+        let wake = attach_wake(raw);
+        let first = take_unsettled(raw, &wake);
+        let button = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let worker = || (&*raw.cast::<WorkerSession>()).worker.as_ref().unwrap();
+        let press = || {
+            worker().post(Event::Press { node: button.node }).unwrap();
+            worker().turns(0).unwrap();
+        };
+        let released = || exact_worker_app_modules_through(raw, true);
+        press();
+        assert_eq!(released(), 0);
+        assert!(exact_worker_acknowledge(raw, &receipt(&first)));
+        if second_press {
+            // Wait for the delta to publish before issuing the next command.
+            worker().turns(0).unwrap();
+            press();
+        }
+        let delta = take_unsettled(raw, &wake);
+        assert_eq!(delta.header.whole, 0);
+        assert_eq!(revision_texts(&delta), ["step 1"]);
+        assert_eq!(exact_worker_app_modules_through(raw, false), 1);
+        assert_eq!(released(), 0);
+        assert!(exact_worker_refuse(raw, &receipt(&delta)));
+        let retry = take_unsettled(raw, &wake);
+        assert_ne!(retry.header.whole, 0);
+        let through = if second_press { 2 } else { 1 };
+        assert_eq!(
+            revision_texts(&retry),
+            [if second_press { "active" } else { "step 1" }]
+        );
+        assert_eq!(exact_worker_app_modules_through(raw, false), through);
+        press();
+        assert_eq!(released(), 0);
+        assert_eq!(exact_worker_app_modules_through(raw, false), through);
+        assert!(exact_worker_acknowledge(raw, &receipt(&retry)));
+        worker().turns(0).unwrap();
+        if !second_press {
+            let next = take_unsettled(raw, &wake);
+            assert_eq!(released(), 1);
+            assert!(exact_worker_acknowledge(raw, &receipt(&next)));
+            worker().turns(0).unwrap();
+        }
+        assert_eq!(released(), through + 1);
+        press();
+        assert_eq!(released(), through + 2);
+    };
+    exercise(false);
+    exercise(true);
+}
+
+// These plans use the fixed measurer and never request AppKit control sizes.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+extern "C" fn exact_mac_control_metrics(_: u32, _: u32, _: &mut f32, _: &mut f32, _: &mut f32) {
+    unreachable!()
+}

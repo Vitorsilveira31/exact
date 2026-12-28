@@ -80,7 +80,10 @@ pub(super) fn supports(p: &Plan) -> bool {
         && !shows_presses(p)
         && !entry::may_show_dialog(p)
         && !exact_core_plan::any_command(p, |name, _| {
-            matches!(name, "requestFullscreen" | "exitFullscreen")
+            matches!(
+                name,
+                "requestFullscreen" | "exitFullscreen" | "removeAllRanges"
+            )
         })
         && {
             let inline = exact_core_plan::run_images(p);

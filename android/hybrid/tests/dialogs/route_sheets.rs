@@ -332,6 +332,35 @@ fn a_page_asks_its_sheet_for_a_height() {
     );
 }
 
+/// A bit for each stop in the order of the route's line. Zero is all of them.
+#[test]
+fn a_page_limits_the_stops_of_its_open_sheet() {
+    let limited = COVER.replace(
+        "navigationSelectedDetent=stop",
+        r#"navigationSelectedDetent=stop navigationDetent=(writes == 0 ? "50% large" : (writes == 1 ? "50%" : "large"))"#,
+    );
+    let mut app = open_covered(&limited);
+    app.press("home-filters");
+    let opened = (app.top().root, app.top().generation);
+    app.press("filters-range");
+    for offered in [0, 0b10, 0b01] {
+        assert_eq!(app.top().offered, offered);
+        assert_eq!(app.top().detents, "large 50%");
+        assert_eq!(app.top().asked, [2, 0], "the request keeps its place");
+        app.press("turn");
+    }
+    assert!(app.leave(false));
+    assert_eq!((app.top().root, app.top().generation), opened);
+
+    let links = |source: &str| {
+        exact_core_plan::native_tables::limits_sheet_stops(&contract::compile(source).unwrap())
+    };
+    assert_eq!((links(&limited), links(COVER)), (true, false));
+    let mut plain = covered();
+    plain.press("home-filters");
+    assert_eq!(plain.top().offered, 0);
+}
+
 #[test]
 fn a_page_that_handles_back_is_asked_before_its_sheet_closes() {
     let mut app = App::boot();

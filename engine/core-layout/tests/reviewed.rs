@@ -5,13 +5,16 @@
 use exact_core::{
     layout_seam::{
         Constraints, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        MeasureFont, Measurement, Rect, TextSource,
+        MeasureFont, Measurement, Rect, TextSource, BASELINE_NOT_KNOWN,
     },
     style_ir::*,
     CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
 };
 use exact_core_layout::{driver_all_without_inline, with_typography};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[path = "reviewed/grid_templates.rs"]
 mod grid_templates;
@@ -316,6 +319,20 @@ impl GridMeasure for Host {
     }
 }
 
+/// [`Host`], and how often it was asked.
+struct Counted(Rc<Cell<u32>>);
+impl GridMeasure for Counted {
+    fn measure(
+        &self,
+        text: &str,
+        font: MeasureFont<'_>,
+        width: i32,
+    ) -> Result<Measurement, CoreFault> {
+        self.0.set(self.0.get() + 1);
+        Host.measure(text, font, width)
+    }
+}
+
 /// A driver double that keeps every frame the driver emits.
 struct Recorder {
     inner: Box<dyn LayoutDriver>,
@@ -376,6 +393,9 @@ impl LayoutDriver for Recorder {
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault> {
         self.inner.set_kind(id, kind)
     }
+    fn text_baseline(&self, id: SlotId) -> Option<i32> {
+        self.inner.text_baseline(id)
+    }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         self.inner.constrain_root(id, space)
     }
@@ -396,43 +416,64 @@ impl LayoutDriver for Recorder {
     }
 }
 
-/// A text box 5 high holds both baselines at 5. The first line still moves from 12 to
-/// 8 when the text changes, and the driver publishes the box again with it.
+/// A text box 5 high whose text changes keeps its size, and nobody reads its baseline. The driver
+/// publishes that it does not know it. Asked for it, the driver has the first line of the text at
+/// that time, 12 and then 8, from one question for each text.
 #[test]
-fn a_first_line_that_moves_inside_a_held_baseline_is_published() {
+fn a_first_line_that_moves_inside_a_box_of_given_height_is_known_when_asked() {
     let frames = Rc::new(RefCell::new(Vec::new()));
-    let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Host)));
+    let asked = Rc::new(Cell::new(0));
+    let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Counted(asked.clone()))));
     s.set_layout_driver(Some(Box::new(Recorder {
         inner: driver_all_without_inline(),
         frames: frames.clone(),
     })));
     let space = Constraints::new(200 * 64, 200 * 64);
     let short = site(&[(StylePropId::HEIGHT, px(5))]);
-    let id = s
+    let (root, id) = s
         .turn(|t| {
             let root =
                 t.layout_node("", None, LayoutKind::Container, space, StyleSite::default())?;
-            t.layout_node("a", Some(root), LayoutKind::Text, NONE, short)
+            let text = t.layout_node("a", Some(root), LayoutKind::Text, NONE, short)?;
+            Ok((root, text))
         })
         .unwrap();
     let last = |frames: &Rc<RefCell<Vec<LayoutDelta>>>| {
         let frames = frames.borrow();
         frames.iter().rfind(|d| d.id == id).copied()
     };
+    let line = |s: &CoreSession| s.layout_driver().unwrap().text_baseline(id);
+    let not_known = (BASELINE_NOT_KNOWN, BASELINE_NOT_KNOWN);
     let first = last(&frames).expect("the text box is published");
-    assert_eq!((first.baseline, first.first_line), (5 * 64, 12 * 64));
-    frames.borrow_mut().clear();
+    assert_eq!((first.baseline, first.first_line), not_known);
+    for (text, at) in [("a", 12), ("b", 8), ("a", 12)] {
+        s.turn(|t| t.set_text(id, text)).unwrap();
+        assert_eq!(last(&frames).unwrap(), first, "{text}");
+        let before = asked.get();
+        assert_eq!([line(&s), line(&s)], [Some(at * 64); 2], "{text}");
+        assert!(asked.get() <= before + 1, "{text}");
+    }
+
+    // A row that aligns its items by their baselines has the first line published.
+    s.turn(|t| {
+        let flex = StyleOperand::Value(StyleValue::Display(Display::Flex));
+        t.set_style_value(root, StylePropId::DISPLAY, Some(flex))?;
+        let baseline = StyleOperand::Value(StyleValue::Align(Align::Baseline));
+        t.set_style_value(root, StylePropId::ALIGN, Some(baseline))
+    })
+    .unwrap();
+    let read = last(&frames).unwrap();
+    assert_eq!((read.baseline, read.first_line), (5 * 64, 12 * 64));
     s.turn(|t| t.set_text(id, "b")).unwrap();
-    let second = last(&frames).expect("the text box is published again");
-    assert_eq!((second.baseline, second.first_line), (5 * 64, 8 * 64));
-    assert_eq!(second.rect, first.rect);
+    assert_eq!(last(&frames).unwrap().first_line, 8 * 64);
+    assert_eq!(line(&s), Some(8 * 64));
 }
 
-/// With typography on, the session publishes that first line: the kept session's
-/// output is the fresh one's.
+/// With typography on, the kept session publishes of that text what a fresh one does, and both
+/// answer the same first line when asked.
 #[cfg(exact_typography)]
 #[test]
-fn the_session_publishes_a_moved_first_line() {
+fn a_kept_session_and_a_fresh_one_agree_on_a_moved_first_line() {
     let build = |text: &str| {
         let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Host)));
         s.set_layout_factory(Some(driver_all_without_inline));
@@ -456,6 +497,8 @@ fn the_session_publishes_a_moved_first_line() {
         format!("{layout:?}")
     };
     assert_eq!(output(&kept, id), output(&fresh, fresh_id));
+    let line = |s: &CoreSession, id| s.layout_driver().unwrap().text_baseline(id);
+    assert_eq!([line(&kept, id), line(&fresh, fresh_id)], [Some(8 * 64); 2]);
 }
 
 fn refused(verdict: Result<SlotId, CoreVerdict>) -> Option<&'static str> {

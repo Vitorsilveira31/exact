@@ -110,6 +110,7 @@ class WorldView: UIView, WorldGamepadHost {
   private var feedback: HapticFeedback?
   private var lastDrawableSize: CGSize = .zero
   private var lastScale: CGFloat = 0
+  private var stopTrackingSize: (() -> Void)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -160,6 +161,8 @@ class WorldView: UIView, WorldGamepadHost {
     let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
     let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
     let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
+    // A drawable already in flight can outlive the bounds it was drawn for.
+    contentMode = .scaleAspectFit
     let wake = Unmanaged.passRetained(WorldWake(self)).toOpaque()
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)
@@ -348,9 +351,31 @@ class WorldView: UIView, WorldGamepadHost {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    updateDrawable()
+    pushSafeArea()
+  }
+
+  private func updateDrawable() {
+    var size = bounds.size
+    // UIKit commits the destination bounds before the first frame of a turn.
+    if #available(iOS 18.0, *), window != nil, handle != nil,
+      layer.animation(forKey: "bounds.size") != nil || layer.animation(forKey: "bounds") != nil,
+      let visible = layer.presentation()?.bounds.size, visible.width > 0, visible.height > 0
+    {
+      size = visible
+      if stopTrackingSize == nil {
+        let link = UIUpdateLink(view: self) { [weak self] _, _ in self?.updateDrawable() }
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
+        stopTrackingSize = { link.isEnabled = false }
+      }
+    } else {
+      stopTrackingSize?()
+      stopTrackingSize = nil
+    }
     let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
-    let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
-    let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
+    let widthPx = max(UInt32((size.width * scale).rounded()), 1)
+    let heightPx = max(UInt32((size.height * scale).rounded()), 1)
     let nextSize = CGSize(width: CGFloat(widthPx), height: CGFloat(heightPx))
     if nextSize != lastDrawableSize || scale != lastScale {
       lastDrawableSize = nextSize
@@ -360,7 +385,6 @@ class WorldView: UIView, WorldGamepadHost {
         exact_world_resize(handle, widthPx, heightPx, Float(scale))
       }
     }
-    pushSafeArea()
   }
 
   override func safeAreaInsetsDidChange() {
@@ -453,6 +477,8 @@ class WorldView: UIView, WorldGamepadHost {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    stopTrackingSize?()
+    stopTrackingSize = nil
     feedback?.moved(to: window)
     gamepadFocus = nil
     gamepadVisibility.removeAll()

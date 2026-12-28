@@ -183,8 +183,7 @@ fn encode_pass(
     let mut pipeline: Option<(u32, &ComputeState)> = None;
     let mut pipeline_dirty = true;
     let mut dirty_groups = 0u8;
-    let mut last_group = None;
-    let mut groups: [Option<&[(u32, Bound)]>; 8] = [None; 8];
+    let mut groups = [GroupSlot::default(); 8];
     let mut lengths = [0u64; BUFFER_LIMIT as usize];
     let mut sizes_valid = false;
 
@@ -201,18 +200,13 @@ fn encode_pass(
                 pipeline_dirty = true;
                 sizes_valid = false;
             }
-            Command::SetComputeBindGroup(i, h) => {
-                if last_group.replace((*i, h.index)) == Some((*i, h.index)) {
-                    continue;
-                }
-                count.bind_group_lookups(1);
-                let group = &**r.group(h.index);
-                let slot = *i as usize;
-                let changed =
-                    groups[slot].is_none_or(|old| !std::ptr::eq(old.as_ptr(), group.as_ptr()));
-                if changed {
-                    groups[slot] = Some(group);
-                    dirty_groups |= 1u8 << slot;
+            Command::SetComputeBindGroup(i, h) | Command::SetComputeBindGroupOffsets(i, h, _) => {
+                let offsets = match c {
+                    Command::SetComputeBindGroupOffsets(_, _, offsets) => offsets.as_slice(),
+                    _ => &[],
+                };
+                if groups[*i as usize].set(r, h.index, offsets, count) {
+                    dirty_groups |= 1u8 << *i;
                 }
             }
             Command::DispatchWorkgroups(..) | Command::DispatchWorkgroupsIndirect(..) => {
@@ -224,8 +218,8 @@ fn encode_pass(
                         if !pipeline_dirty && (dirty_groups & (1u8 << b.group)) == 0 {
                             continue;
                         }
-                        let entries = groups[b.group as usize].expect("validated compute group");
-                        let bound = render::find_binding(entries, b.binding);
+                        let group = &groups[b.group as usize];
+                        let bound = render::find_binding(group.entries, b.binding);
                         let slot = b
                             .buffer
                             .or(b.texture)
@@ -237,7 +231,7 @@ fn encode_pass(
                             lengths[slot as usize] = *size;
                             sizes_changed = true;
                         }
-                        ffi::compute_bind(enc, slot, bound);
+                        ffi::compute_bind(enc, slot, bound, group.offsets);
                         count.resource_binds(1);
                     }
                     if let Some(slot) = s.sizes_buffer_slot

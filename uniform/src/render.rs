@@ -11,6 +11,7 @@ use std::{
     cmp::Reverse,
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub const PAGE_WGSL: &str = include_str!("page.wgsl");
@@ -282,6 +283,8 @@ pub struct Renderer {
     key: ShaderKey,
     format: Format,
     first_handle: u32,
+    /// The first handle of the pipelines that it draws with and of what they need.
+    kit: u32,
     /// The instance buffer's handle and how many quads it holds. A larger list takes a new
     /// buffer, because a destroyed handle cannot be used again.
     buffer: Option<(u32, u32)>,
@@ -294,6 +297,8 @@ pub struct Renderer {
     /// How many times [`Self::forget`] was called.
     forgets: u64,
     next_texture: u32,
+    /// The number of what [`Self::show`] was given last, which no other renderer's has.
+    pub(crate) drawing: u64,
     pub(crate) groups: Vec<Group>,
     /// The groups that the page draws in, and those with rounded clips that cut them, in the
     /// order of the uniform buffer.
@@ -368,12 +373,20 @@ const EMPTY: Frame = Frame {
     bytes: vec![],
 };
 
+/// Draws that are over so many of [`Page::apart`], and in the scroller that is pulled or not.
+pub(crate) struct Shown {
+    pub over: usize,
+    pub held: bool,
+    pub draws: Draws,
+}
+
+static DRAWINGS: AtomicU64 = AtomicU64::new(1);
 /// The most bytes of a frame that are kept for the next.
 const SPARE: usize = 8 << 20;
 /// About as many bytes as a frame writes after its pictures.
 const REST: usize = 1 << 16;
 
-fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
+pub(crate) fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
     let offset = frame.bytes.len() as u32;
     frame.bytes.extend_from_slice(bytes);
     ByteRange {
@@ -407,12 +420,29 @@ fn clipping(groups: &[Group], mut group: usize, edges: [f32; 4]) -> usize {
 }
 
 /// Ends a texture with its view and bind group.
-fn destroy(frame: &mut Frame, index: u32) {
+pub(crate) fn destroy(frame: &mut Frame, index: u32) {
     frame.commands.extend([
         Command::Destroy(Kind::BindGroup, Handle::new(index, 1)),
         Command::Destroy(Kind::TextureView, Handle::new(index, 1)),
         Command::Destroy(Kind::Texture, Handle::new(index, 1)),
     ]);
+}
+
+/// A target that what is drawn, which is premultiplied, goes over.
+pub(crate) fn over(format: Format) -> ColorTarget {
+    let over = BlendComponent {
+        src: BlendFactor::One,
+        dst: BlendFactor::OneMinusSrcAlpha,
+        operation: BlendOp::Add,
+    };
+    ColorTarget {
+        format,
+        blend: Some(BlendState {
+            color: over.clone(),
+            alpha: over,
+        }),
+        write_mask: 15,
+    }
 }
 
 /// The box around both.
@@ -631,6 +661,7 @@ impl Renderer {
             key,
             format,
             first_handle,
+            kit: first_handle,
             buffer: None,
             ready: false,
             atlas: Atlas::new(SIDES[0]),
@@ -638,6 +669,7 @@ impl Renderer {
             pictures: QuickMap::default(),
             forgets: 0,
             next_texture: first_handle,
+            drawing: 0,
             groups: vec![],
             slots: vec![],
             rounds: vec![],
@@ -654,9 +686,31 @@ impl Renderer {
         }
     }
 
+    /// Has it draw with what [`Self::make`] made, not with its own.
+    pub fn with(mut self, kit: u32) -> Self {
+        self.kit = kit;
+        self
+    }
+
+    /// The chunks that show on a screen, where, and whether the renderer has the picture of each.
+    pub(crate) fn shown(
+        &self,
+        screen: [f32; 2],
+        placed: &[Placed],
+    ) -> Vec<(usize, [f32; 4], bool)> {
+        let shown = self.chunks.iter().enumerate().filter_map(|(at, chunk)| {
+            let has = chunk
+                .picture()
+                .is_none_or(|key| self.pictures.contains_key(&key));
+            Some((at, chunk.shown(screen, placed)?, has))
+        });
+        shown.collect()
+    }
+
     /// Draws `page` from the next frame on. Fails, and then draws no page, when it has too many
     /// groups or its glyphs and vectors are more than the largest atlas holds.
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
+        self.drawing = DRAWINGS.fetch_add(1, Ordering::Relaxed);
         self.chunks.clear();
         self.covers.clear();
         self.marks.clear();
@@ -709,12 +763,15 @@ impl Renderer {
     /// host answers each with [`Renderer::give`], from any thread it likes; until then a frame
     /// is drawn without it.
     pub fn wanted(&self, size: Size, scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<RasterKey> {
-        let placed = placed(&self.groups, scrolled);
         let screen = [size.width as f32, size.height as f32];
+        self.wanted_in(screen, &placed(&self.groups, scrolled))
+    }
+
+    pub(crate) fn wanted_in(&self, screen: [f32; 2], placed: &[Placed]) -> Vec<RasterKey> {
         let mut near: Vec<(f32, RasterKey)> = self
             .chunks
             .iter()
-            .filter_map(|chunk| Some((chunk.away(screen, &placed), chunk.picture()?)))
+            .filter_map(|chunk| Some((chunk.away(screen, placed), chunk.picture()?)))
             .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -759,8 +816,7 @@ impl Renderer {
     ) -> Frame {
         let screen = [size.width as f32, size.height as f32];
         let placed = placed(&self.groups, scrolled);
-        let near = self.chunks.iter().filter(|chunk| chunk.picture().is_some());
-        let near = near.filter(|chunk| chunk.away(screen, &placed) <= KEPT);
+        let near = self.near(screen, &placed);
         let near = near.filter_map(Chunk::picture).collect();
         let mut frame = self.begin();
         self.forget(&mut frame, &near, 0);
@@ -782,11 +838,28 @@ impl Renderer {
         }
     }
 
+    /// The chunks of pictures that are kept where they are now.
+    pub(crate) fn near(&self, screen: [f32; 2], placed: &[Placed]) -> impl Iterator<Item = &Chunk> {
+        let pictures = self.chunks.iter().filter(|chunk| chunk.picture().is_some());
+        pictures.filter(move |chunk| chunk.away(screen, placed) <= KEPT)
+    }
+
+    /// An empty frame in the memory of the last one that was submitted.
+    pub(crate) fn memory(&mut self) -> Frame {
+        std::mem::replace(&mut self.spare, EMPTY)
+    }
+
     /// A frame that makes what the renderer keeps and does not have yet.
     pub(crate) fn begin(&mut self) -> Frame {
-        let mut frame = std::mem::replace(&mut self.spare, EMPTY);
+        let mut frame = self.memory();
+        self.prepare(&mut frame);
+        frame
+    }
+
+    /// Adds what makes that to a frame.
+    pub(crate) fn prepare(&mut self, frame: &mut Frame) {
         if !self.ready {
-            self.create(&mut frame);
+            self.create(frame);
             self.ready = true;
         }
         if self.fades.is_empty() {
@@ -794,11 +867,11 @@ impl Renderer {
             self.outgrown.extend(unused);
         }
         for index in std::mem::take(&mut self.outgrown) {
-            destroy(&mut frame, index);
+            destroy(frame, index);
         }
-        let texture = self.texture(&mut frame);
+        let texture = self.texture(frame);
         for (place, mask) in std::mem::take(&mut self.masks) {
-            let bytes = append(&mut frame, &mask.coverage);
+            let bytes = append(frame, &mask.coverage);
             let region = Rect {
                 x: place.at[0],
                 y: place.at[1],
@@ -810,15 +883,14 @@ impl Renderer {
             frame.commands.push(write);
         }
         if let Some(data) = self.instances.take().filter(|data| !data.is_empty()) {
-            let buffer = self.buffer(&mut frame, data.len() as u32 / STRIDE);
-            let bytes = append(&mut frame, &data);
+            let buffer = self.buffer(frame, data.len() as u32 / STRIDE);
+            let bytes = append(frame, &data);
             frame.commands.push(Command::WriteBuffer {
                 buffer,
                 offset: 0,
                 bytes,
             });
         }
-        frame
     }
 
     /// What a pass draws of `instances` on a target of this size, over `behind`, premultiplied.
@@ -835,10 +907,10 @@ impl Renderer {
             let [red, green, blue] = cover.colour;
             (cover.end, [red, green, blue, 255])
         });
-        let (draws, sheets) = self.visible(screen, placed, first..instances.end);
+        let (draws, sheets) = self.visible(screen, placed, first..instances.end, &(0..0), None);
         Pass {
             clear,
-            draws,
+            draws: draws.into_iter().flat_map(|shown| shown.draws).collect(),
             sheets,
         }
     }
@@ -857,12 +929,16 @@ impl Renderer {
         }: Pass,
     ) {
         self.place(frame, screen, placed);
+        self.draw_sheets(frame, screen, sheets);
+        self.draw_into(frame, target, clear, None, draws);
+    }
+
+    pub(crate) fn draw_sheets(&mut self, frame: &mut Frame, screen: [f32; 2], sheets: Vec<Draws>) {
         self.make_sheets(frame, sheets.len(), screen.map(|side| side as u32));
         for (sheet, draws) in sheets.into_iter().enumerate().rev() {
             let view = Handle::new(self.sheets[sheet].0, 1);
             self.draw_into(frame, view, [0; 4], Some(screen), draws);
         }
-        self.draw_into(frame, target, clear, None, draws);
     }
 
     /// Makes at least so many sheets that hold a target of this size.
@@ -899,16 +975,19 @@ impl Renderer {
         part: Option<[f32; 2]>,
         draws: Draws,
     ) {
-        let atlas = self.texture.map_or(0, |(index, _)| index);
-        let draws: Vec<_> = draws
-            .into_iter()
-            .map(|(texels, part, range)| match texels {
-                Texels::Atlas => (atlas, part, range),
-                Texels::Picture(index) => (index, part, range),
-                Texels::Sheet(sheet) => (self.sheets[sheet].0, part, range),
-            })
-            .collect();
-        let mut reads: Vec<u32> = draws.iter().map(|(texture, ..)| *texture).collect();
+        let (mut commands, mut reads) = (vec![], vec![]);
+        if let (Some([width, height]), false) = (part, draws.is_empty()) {
+            let [zero, one, width, height] = [0., 1., width, height].map(Scalar::new);
+            commands.push(Command::SetViewport(Viewport {
+                x: zero,
+                y: zero,
+                width,
+                height,
+                min_depth: zero,
+                max_depth: one,
+            }));
+        }
+        self.add(draws, &mut commands, &mut reads);
         reads.sort_unstable();
         reads.dedup();
         frame.commands.push(Command::BeginRenderPass(PassDesc {
@@ -925,52 +1004,52 @@ impl Renderer {
                 .collect(),
             pass: 0,
         }));
-        if let (Some((buffer, _)), false) = (self.buffer, draws.is_empty()) {
-            if let Some([width, height]) = part {
-                let [zero, one, width, height] = [0., 1., width, height].map(Scalar::new);
-                frame.commands.push(Command::SetViewport(Viewport {
-                    x: zero,
-                    y: zero,
-                    width,
-                    height,
-                    min_depth: zero,
-                    max_depth: one,
-                }));
-            }
-            let (mut bound, mut with) = (None, None);
-            for (texture, part, Range { start, end }) in draws {
-                let (pipeline, vertices) = part.drawn();
-                if with.replace(pipeline) != Some(pipeline) {
-                    let pipeline = Handle::new(self.first_handle + pipeline, 1);
-                    frame.commands.push(Command::SetPipeline(pipeline));
-                }
-                if bound.replace(texture) != Some(texture) {
-                    let group = Handle::new(texture, 1);
-                    frame.commands.push(Command::SetBindGroup(0, group));
-                }
-                // Each range starts the buffer, because not every device draws from an
-                // instance other than the first.
-                let bytes = [start, end - start].map(|count| u64::from(count * STRIDE));
-                frame.commands.extend([
-                    Command::SetVertexBuffer(0, Handle::new(buffer, 1), bytes[0], bytes[1]),
-                    Command::Draw(
-                        Span {
-                            start: 0,
-                            end: vertices,
-                        },
-                        Span {
-                            start: 0,
-                            end: end - start,
-                        },
-                    ),
-                ]);
-            }
-        }
+        frame.commands.append(&mut commands);
         frame.commands.push(Command::EndRenderPass);
     }
 
+    /// Adds draws to a pass, and the textures that they read.
+    pub(crate) fn add(&self, draws: Draws, commands: &mut Vec<Command>, reads: &mut Vec<u32>) {
+        let Some((buffer, _)) = self.buffer else {
+            return;
+        };
+        let (mut bound, mut with) = (None, None);
+        for (texels, part, Range { start, end }) in draws {
+            let texture = match texels {
+                Texels::Atlas => self.texture.map_or(0, |(index, _)| index),
+                Texels::Picture(index) => index,
+                Texels::Sheet(sheet) => self.sheets[sheet].0,
+            };
+            reads.push(texture);
+            let (pipeline, vertices) = part.drawn();
+            if with.replace(pipeline) != Some(pipeline) {
+                let pipeline = Handle::new(self.kit + pipeline, 1);
+                commands.push(Command::SetPipeline(pipeline));
+            }
+            if bound.replace(texture) != Some(texture) {
+                commands.push(Command::SetBindGroup(0, Handle::new(texture, 1)));
+            }
+            // Each range starts the buffer, because not every device draws from an instance other
+            // than the first.
+            let [offset, bytes] = [start, end - start].map(|count| u64::from(count * STRIDE));
+            commands.extend([
+                Command::SetVertexBuffer(0, Handle::new(buffer, 1), offset, bytes),
+                Command::Draw(
+                    Span {
+                        start: 0,
+                        end: vertices,
+                    },
+                    Span {
+                        start: 0,
+                        end: end - start,
+                    },
+                ),
+            ]);
+        }
+    }
+
     /// Writes what differs from the uniform buffer's present bytes.
-    fn place(&mut self, frame: &mut Frame, screen: [f32; 2], placed: &[Placed]) {
+    pub(crate) fn place(&mut self, frame: &mut Frame, screen: [f32; 2], placed: &[Placed]) {
         let mut now = Vec::with_capacity(self.uniform.len());
         let mut write = |values: [f32; 4]| now.extend(values.iter().flat_map(|v| v.to_le_bytes()));
         write([screen[0], screen[1], 0., 0.]);
@@ -1013,7 +1092,12 @@ impl Renderer {
     }
 
     /// The uppermost box among `instances` that covers the screen.
-    fn cover(&self, screen: [f32; 2], placed: &[Placed], instances: &Range<u32>) -> Option<&Cover> {
+    pub(crate) fn cover(
+        &self,
+        screen: [f32; 2],
+        placed: &[Placed],
+        instances: &Range<u32>,
+    ) -> Option<&Cover> {
         self.covers.iter().rev().find(|cover| {
             if cover.end <= instances.start || cover.end > instances.end {
                 return false;
@@ -1032,14 +1116,21 @@ impl Renderer {
         })
     }
 
-    /// Those of `among` whose chunks reach the screen, as few ranges as they make: what is drawn
-    /// on it, and what is drawn before into each sheet.
-    fn visible(
+    /// Those of `among` whose chunks reach the screen, as few ranges as they make: what is drawn on
+    /// it, by how many of [`Page::apart`] it is over and whether it is in `held`, and what is drawn
+    /// before into each sheet. What only shows in `copied` is left out.
+    pub(crate) fn visible(
         &self,
         screen: [f32; 2],
         placed: &[Placed],
         among: Range<u32>,
-    ) -> (Draws, Vec<Draws>) {
+        held: &Range<u32>,
+        copied: Option<[i32; 4]>,
+    ) -> (Vec<Shown>, Vec<Draws>) {
+        let copied = copied.map_or([0.; 4], |copied| copied.map(|edge| edge as f32));
+        let hidden = |shown: &[f32; 4]| {
+            (0..2).all(|i| shown[i] >= copied[i] && shown[i + 2] <= copied[i + 2])
+        };
         // The sheet of each fade: the first after those of the fades around it where nothing else
         // is in its place.
         let mut sheet: Vec<Option<usize>> = vec![None; self.fades.len()];
@@ -1070,13 +1161,14 @@ impl Renderer {
             taken[at].push(shown);
             sheet[nth] = Some(at);
         }
-        let mut out = Making::default();
+        let mut out: Vec<((usize, bool), Making)> = vec![];
         let mut sheets: Vec<_> = taken.iter().map(|_| Making::default()).collect();
         for chunk in &self.chunks {
             let instances =
                 chunk.instances.start.max(among.start)..chunk.instances.end.min(among.end);
             let shown = chunk.shown(screen, placed);
-            let Some(shown) = shown.filter(|_| !instances.is_empty()) else {
+            let shown = shown.filter(|shown| !instances.is_empty() && !hidden(shown));
+            let Some(shown) = shown else {
                 continue;
             };
             let texels = match chunk.shows {
@@ -1088,7 +1180,13 @@ impl Renderer {
                 Shows::Fade(fade) => sheet[fade].map(Texels::Sheet),
             };
             let into = match chunk.fade {
-                None => Some(&mut out),
+                None => {
+                    let place = (chunk.over, held.contains(&instances.start));
+                    if out.last().is_none_or(|(last, _)| *last != place) {
+                        out.push((place, Making::default()));
+                    }
+                    out.last_mut().map(|(_, making)| making)
+                }
                 Some(fade) => sheet[fade].map(|sheet| &mut sheets[sheet]),
             };
             let (Some(texels), Some(into)) = (texels, into) else {
@@ -1114,7 +1212,12 @@ impl Renderer {
             }
         }
         let sheets = sheets.into_iter().map(Making::finish).collect();
-        (out.finish(), sheets)
+        let out = out.into_iter().map(|((over, held), making)| Shown {
+            over,
+            held,
+            draws: making.finish(),
+        });
+        (out.collect(), sheets)
     }
 
     /// Gives every mask of `items` a place in the atlas. An atlas that is full starts again,
@@ -1248,7 +1351,7 @@ impl Renderer {
             Command::CreateTextureView(view, Handle::new(index, 1)),
             Command::CreateBindGroup(
                 Handle::new(index, 1),
-                self.handle(),
+                Handle::new(self.kit, 1),
                 vec![
                     Binding {
                         binding: 0,
@@ -1288,22 +1391,25 @@ impl Renderer {
     }
 
     fn create(&self, frame: &mut Frame) {
-        let over = BlendComponent {
-            src: BlendFactor::One,
-            dst: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOp::Add,
-        };
+        frame.commands.push(Command::CreateBuffer(
+            self.handle(),
+            BufferDesc {
+                size: UNIFORM,
+                usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+            },
+        ));
+        if self.kit == self.first_handle {
+            Self::make(frame, self.key, self.format, self.kit);
+        }
+    }
+
+    /// Makes the pipelines, with the handles of each kind from `kit` up, that any renderer of this key and
+    /// format on the device can draw with.
+    pub fn make(frame: &mut Frame, key: ShaderKey, format: Format, kit: u32) {
         frame.commands.extend([
-            Command::CreateBuffer(
-                self.handle(),
-                BufferDesc {
-                    size: UNIFORM,
-                    usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-                },
-            ),
-            Command::CreateBakedShaderModule(self.handle(), self.key, Capabilities::default()),
+            Command::CreateBakedShaderModule(Handle::new(kit, 1), key, Capabilities::default()),
             Command::CreateBindGroupLayout(
-                self.handle(),
+                Handle::new(kit, 1),
                 vec![
                     BindingLayout {
                         binding: 0,
@@ -1317,25 +1423,18 @@ impl Renderer {
                     },
                 ],
             ),
-            Command::CreatePipelineLayout(self.handle(), vec![self.handle()]),
+            Command::CreatePipelineLayout(Handle::new(kit, 1), vec![Handle::new(kit, 1)]),
         ]);
         for (nth, entries) in (0..).zip(Part::ENTRIES) {
             let [vertex_entry, fragment_entry] =
                 entries.map(|entry| append(frame, entry.as_bytes()));
             let pipeline = PipelineDesc {
-                layout: self.handle(),
-                shader: self.handle(),
+                layout: Handle::new(kit, 1),
+                shader: Handle::new(kit, 1),
                 vertex_entry,
                 fragment_entry: Some(fragment_entry),
                 vertices: vec![vertex_layout()],
-                targets: vec![ColorTarget {
-                    format: self.format,
-                    blend: Some(BlendState {
-                        color: over.clone(),
-                        alpha: over.clone(),
-                    }),
-                    write_mask: 15,
-                }],
+                targets: vec![over(format)],
                 depth: None,
                 topology: Topology::TriangleStrip,
                 strip_index: None,
@@ -1344,7 +1443,7 @@ impl Renderer {
                 front: FrontFace::Ccw,
             };
             frame.commands.push(Command::CreateRenderPipeline(
-                Handle::new(self.first_handle + nth, 1),
+                Handle::new(kit + nth, 1),
                 pipeline,
             ));
         }

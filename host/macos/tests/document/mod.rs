@@ -22,6 +22,31 @@ fn run(executable: &Path, home: &Path, steps: &str, name: &str) -> (String, u64)
 }
 
 #[test]
+#[ignore = "opens three AppKit document windows"]
+fn seeded_package_commands_do_not_change_the_original() {
+    let source = workspace_root().join("host/macos/tests/document");
+    let out = workspace_root().join("target/macos-document/commands");
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("app");
+    copy_dir(&source, &app);
+    let path = app.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let document = &mut config["host"]["macos"]["document"];
+    *document =
+        serde_json::json!([document,{"name":"Book","type":"test.lesson.book","extension":"book"}]);
+    fs::write(path, config.to_string()).unwrap();
+    let executable = build_app(&app, &release_in(out)).unwrap().executable;
+    assert_eq!(
+        run(&executable, home.path(), "commands", "One.lesson").0,
+        "A"
+    );
+    assert_eq!(
+        fs::read_to_string(home.path().join("Two.book/title.txt")).unwrap(),
+        "Book"
+    );
+}
+
+#[test]
 #[ignore = "opens AppKit windows, types in them and saves packages"]
 fn seeded_swift_document_keeps_every_edit() {
     let source = workspace_root().join("host/macos/tests/document");

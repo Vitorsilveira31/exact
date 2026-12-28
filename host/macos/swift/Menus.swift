@@ -439,11 +439,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
       } else {
-        // While the library owns File, only its authored command owns ⌘S. A document saves itself.
+        // The library owns File shortcuts until the window takes a document.
         if title == "File", host?.window?.windowController == nil {
           for item in submenu.items
           where item.action == #selector(NSDocument.save(_:))
             || item.action == #selector(NSDocument.saveAs(_:))
+            || item.representedObject is NSDocument.Type
           {
             documentCommands.append((submenu, item))
             submenu.removeItem(item)

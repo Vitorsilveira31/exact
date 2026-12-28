@@ -199,11 +199,16 @@ impl Lowerer<'_> {
                     let tenths = |p: f32| (p * 10.0).round().clamp(1.0, u16::MAX as f32) as u16;
                     [tenths(low), tenths(high)]
                 });
+                // A host sets whole pixels, and a font engine keeps them within the file's range.
+                let optical = axes.opsz.map_or([0, 0], |[low, high]| {
+                    [low.floor() as u16, high.ceil() as u16]
+                });
                 faces.push(exact_plan::builder::Face {
                     source: face.source.as_str(),
                     weight,
                     stretch,
                     italic: face.italic,
+                    optical,
                 });
                 variable.push(axes.wght.is_some());
             }

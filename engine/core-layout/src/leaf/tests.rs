@@ -306,32 +306,28 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
     assert!(seen.borrow().len() > calls_after_mount);
     assert_eq!(seen.borrow().last().map(String::as_str), Some("200"));
 
-    // Restoring fixed width and updating to multiline invalidates and measures.
+    // Nor does any other text of this size: the box clips its lines, and nobody reads their
+    // baseline. Without the width the latest text is measured.
+    let fixed = StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()));
+    for latest in ["line1\nline2", "300", ""] {
+        session
+            .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, Some(fixed.clone())))
+            .unwrap();
+        let before = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, latest)).unwrap();
+        assert_eq!(seen.borrow().len(), before);
+        assert_eq!(
+            session.layout_output(text_id).unwrap().rect,
+            initial_out.rect
+        );
+        session
+            .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, None))
+            .unwrap();
+        assert_eq!(seen.borrow().last().map(String::as_str), Some(latest));
+    }
     session
-        .turn(|turn| {
-            turn.set_style_value(
-                text_id,
-                StylePropId::WIDTH,
-                Some(StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()))),
-            )
-        })
+        .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, Some(fixed)))
         .unwrap();
-    let before_multiline = seen.borrow().len();
-    session
-        .turn(|turn| turn.set_text(text_id, "line1\nline2"))
-        .unwrap();
-    assert!(seen.borrow().len() > before_multiline);
-    assert_eq!(
-        seen.borrow().last().map(String::as_str),
-        Some("line1\nline2")
-    );
-
-    // Updating back to single-line, then empty invalidates and measures.
-    session.turn(|turn| turn.set_text(text_id, "300")).unwrap();
-    let before_empty = seen.borrow().len();
-    session.turn(|turn| turn.set_text(text_id, "")).unwrap();
-    assert!(seen.borrow().len() > before_empty);
-    assert_eq!(seen.borrow().last().map(String::as_str), Some(""));
 
     // A definite width still depends on the text when its minimum is intrinsic.
     session

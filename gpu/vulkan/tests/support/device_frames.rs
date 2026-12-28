@@ -348,8 +348,17 @@ pub fn frames() -> Vec<Generated> {
         });
     }
     // Depth attachments at every sample count.
-    for samples in SAMPLES {
-        add(format!("depth {samples:?}"), false, &|b| {
+    for (format, samples) in SAMPLES
+        .map(|s| (Format::Depth32Float, s))
+        .into_iter()
+        .chain([(Format::Depth16Unorm, SampleCount::One)])
+    {
+        let name = if format == Format::Depth16Unorm {
+            "depth16"
+        } else {
+            "depth"
+        };
+        add(format!("{name} {samples:?}"), false, &|b| {
             let multi = samples != SampleCount::One;
             let usage = if multi {
                 TextureUsage::RENDER_ATTACHMENT
@@ -357,21 +366,14 @@ pub fn frames() -> Vec<Generated> {
                 ATTACHMENT
             };
             b.texture(1, Format::Rgba8Unorm, samples, usage, SIZE, 0);
-            b.texture(
-                2,
-                Format::Depth32Float,
-                samples,
-                TextureUsage::RENDER_ATTACHMENT,
-                SIZE,
-                0,
-            );
+            b.texture(2, format, samples, TextureUsage::RENDER_ATTACHMENT, SIZE, 0);
             if multi {
                 b.texture(3, Format::Rgba8Unorm, SampleCount::One, ATTACHMENT, SIZE, 0);
             }
             b.shader(COLOR);
             b.layout(vec![]);
             let depth = DepthState {
-                format: Format::Depth32Float,
+                format,
                 write: true,
                 compare: Compare::GreaterEqual,
                 stencil: StencilState::default(),
@@ -425,7 +427,10 @@ pub fn frames() -> Vec<Generated> {
         vertex(b, VertexFormat::Float32x4, "direct", 2, 0)
     });
     // Sampling every sampleable format through each filter.
-    for format in COLOR_FORMATS.into_iter().chain([Format::Depth32Float]) {
+    for format in COLOR_FORMATS
+        .into_iter()
+        .chain([Format::Depth32Float, Format::Depth16Unorm])
+    {
         for filter in [Filter::Nearest, Filter::Linear] {
             add(format!("sample {format:?} {filter:?}"), false, &|b| {
                 sample(b, format, filter, None)
@@ -740,16 +745,22 @@ fn vertex(b: &mut B, format: VertexFormat, how: &str, offset: u64, base_vertex: 
 
 /// A texture of `format` sampled through a sampler filtering with `filter`.
 fn sample(b: &mut B, format: Format, filter: Filter, compare: Option<Compare>) {
-    let depth = format == Format::Depth32Float;
+    let depth = format.is_depth();
     b.texture(1, Format::Rgba8Unorm, SampleCount::One, ATTACHMENT, SIZE, 0);
     if depth {
-        let usage =
-            TextureUsage(TextureUsage::TEXTURE_BINDING.0 | TextureUsage::RENDER_ATTACHMENT.0);
-        b.texture(2, format, SampleCount::One, usage, SIZE, 0);
+        let copy = format == Format::Depth16Unorm;
+        let source = if copy { 3 } else { 2 };
+        let usage = TextureUsage::RENDER_ATTACHMENT
+            | if copy {
+                TextureUsage::COPY_SRC
+            } else {
+                TextureUsage::TEXTURE_BINDING
+            };
+        b.texture(source, format, SampleCount::One, usage, SIZE, 0);
         b.c(Command::BeginRenderPass(PassDesc {
             colors: vec![],
             depth: Some(DepthAttachment {
-                view: b.h(2),
+                view: b.h(source),
                 load: DepthLoad::Clear(Scalar::new(0.75)),
                 store: Store::Store,
             }),
@@ -757,6 +768,29 @@ fn sample(b: &mut B, format: Format, filter: Filter, compare: Option<Compare>) {
             pass: 0,
         }));
         b.c(Command::EndRenderPass);
+        if copy {
+            b.read(source);
+            b.texture(
+                2,
+                format,
+                SampleCount::One,
+                TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
+                SIZE,
+                0,
+            );
+            b.c(Command::CopyTexture {
+                source: b.h(source),
+                region: Rect {
+                    x: 0,
+                    y: 0,
+                    width: SIZE.0,
+                    height: SIZE.1,
+                },
+                target: b.h(2),
+                x: 0,
+                y: 0,
+            });
+        }
     } else {
         let usage = TextureUsage(TextureUsage::TEXTURE_BINDING.0 | TextureUsage::COPY_DST.0);
         b.texture(2, format, SampleCount::One, usage, SIZE, 0);

@@ -12,6 +12,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Session-owned Android Tier-2 shaping bridge called by `exact-text-android` over JNI
@@ -44,11 +45,12 @@ class Tier2Shaper(
         paint.textSize = sizePx
         val isBold = weight >= 600 || faceKey.contains(":bold")
         val isItalic = faceKey.contains(":italic")
+        val size = (sizePx / scale).roundToInt()
         val customTypeface = when {
-            faceKey.startsWith("stack:") -> fontRegistry?.resolveStackKeyTypeface(faceKey, weight, isItalic)
+            faceKey.startsWith("stack:") -> fontRegistry?.resolveStackKeyTypeface(faceKey, weight, isItalic, size)
             faceKey.startsWith("family:") -> {
                 val rawName = faceKey.removePrefix("family:").substringBefore(':')
-                fontRegistry?.resolveTypefaceByName(rawName, weight, isItalic)
+                fontRegistry?.resolveTypefaceByName(rawName, weight, isItalic, size)
             }
             else -> null
         }

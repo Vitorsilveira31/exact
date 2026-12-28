@@ -528,10 +528,13 @@ impl CoreEngine {
         rows.any(|row| self.plan.str(row.name) == name)
     }
 
-    /// The first baseline that layout measured, from the top of this box.
+    /// The first baseline from the top of this box. A text's host is asked where layout did not.
     pub fn measured_baseline(&self, node: u32) -> Option<f32> {
         let (session, id) = self.mounted_node(node)?;
-        Some(session.core().layout_output(id)?.points()[4])
+        let core = session.core();
+        let line = core.layout_driver().and_then(|d| d.text_baseline(id));
+        let line = line.map(|line| line as f32 / 64.);
+        line.or_else(|| Some(core.layout_output(id)?.points()[4]).filter(|line| *line >= 0.))
     }
 
     /// Preserve the live viewport and unrelated host facts across authored changes.

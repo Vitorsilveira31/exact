@@ -7,6 +7,13 @@ use alloc::{format, string::String, vec::Vec};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
+#[derive(Default)]
+pub struct ColumnState {
+    pub authored: (u32, u32),
+    #[cfg(exact_mac_meter)]
+    pub range: Option<[f32; 3]>,
+}
+
 #[derive(Clone, Copy)]
 pub struct ColumnLink {
     /// The store and each kind's value rule.
@@ -20,7 +27,7 @@ pub struct ColumnLink {
     /// The accessibility state bits a node's columns author, by the scene's table of
     /// states, and a range's value in millionths of its range: what a host is given of
     /// them in the node's authored row.
-    pub state: fn(&exact_core::scene_delta::Properties) -> (u32, u32),
+    pub state: fn(&exact_core::scene_delta::Properties) -> ColumnState,
     /// Admission's part: a carried property is not missing, and a shape the carried
     /// properties select that the core does not mount is.
     pub admit: fn(&Plan, &mut Admission),
@@ -375,9 +382,9 @@ fn flags(
     }
 }
 
-fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
+fn state(properties: &exact_core::scene_delta::Properties) -> ColumnState {
     let Some(set) = properties.carried() else {
-        return (0, 0);
+        return ColumnState::default();
     };
     let held = |&&(prop, _, word): &&(u16, u32, &str)| match set.get(prop) {
         Some(Value::Bool(on)) => (*on && word.is_empty()) || (!*on && word == "false"),
@@ -397,19 +404,29 @@ fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
     };
     let [now, min, max] = catalog::RANGE;
     let Some(now) = number(now) else {
-        return (bits, 0);
+        return ColumnState {
+            authored: (bits, 0),
+            ..Default::default()
+        };
     };
     let min = number(min).flatten().unwrap_or(0.);
     let max = number(max).flatten().unwrap_or(100.);
-    let fraction = if max - min > 0. {
-        (now.unwrap_or(min).clamp(min, max) - min) / (max - min)
-    } else {
-        0.
-    };
-    (
-        bits | catalog::VALUED,
-        crate::vocab::f64_round(f64::from(fraction * 1e6)) as u32,
-    )
+    if max <= min {
+        return ColumnState {
+            authored: (bits | catalog::VALUED, 0),
+            ..Default::default()
+        };
+    }
+    let value = now.unwrap_or(min).clamp(min, max);
+    let fraction = (value - min) / (max - min);
+    ColumnState {
+        authored: (
+            bits | catalog::VALUED,
+            crate::vocab::f64_round(f64::from(fraction * 1e6)) as u32,
+        ),
+        #[cfg(exact_mac_meter)]
+        range: Some([min, max, value]),
+    }
 }
 
 /// The column kind for a property, including selected screen requests.

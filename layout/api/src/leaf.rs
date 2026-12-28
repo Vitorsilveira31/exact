@@ -7,7 +7,10 @@ use alloc::rc::Rc;
 
 mod memo;
 mod simple;
+mod unread;
 pub use memo::measure_leaf_over;
+pub use unread::is_unread;
+pub(crate) use unread::{reads_baseline, GivenHeights, Role, Unread};
 mod metrics;
 use memo::*;
 pub use metrics::*;
@@ -116,8 +119,12 @@ impl SimpleTree {
         if measured_at != self.epoch(node) {
             return Err(LeafSuperseded);
         }
+        let is_noted = self.is_noted(node);
         let old_final = current.and_then(|c| c.as_ref().map(|s| s.natural_block_is_final()));
         self.install_leaf(node, source, was, old_final);
+        if is_noted {
+            self.end_outdated_note(node);
+        }
         self.touch(node);
         Ok(())
     }
@@ -134,7 +141,7 @@ impl SimpleTree {
         }
         let old_final = current.and_then(|c| c.as_ref().map(|s| s.natural_block_is_final()));
         let local = self.install_leaf(node, source, was, old_final);
-        self.touch_local(node);
+        self.touch_new_source(node);
         local
     }
 
@@ -294,7 +301,8 @@ fn read_memoized_miss(
     memos: &mut Pages<LeafMemo>,
 ) -> Result<LeafMetrics, LayoutRefusal> {
     let m = read(source, ctx, known)?;
-    if let Some(source) = source.filter(|_| m.cacheable(known[0])) {
+    let is_answer = m.cacheable(known[0]) && m.baseline != Some(Baselines::UNREAD);
+    if let Some(source) = source.filter(|_| is_answer) {
         if !(m.overflows() && shows_overflow(source, ctx.tree, ctx.node)) {
             let inv =
                 known[0].and_then(|_| invariant_from(source, ctx.tree, ctx.node, m.widest_line));
@@ -339,10 +347,14 @@ pub fn measure_leaf_cached(
     leaf_memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     if let [Some(width), Some(height)] = known {
-        if tree.style(node).leaf_sizing.is_replaced() {
+        let style = tree.style(node);
+        if style.leaf_sizing.is_replaced() {
             // A memo keeps no answer with a ratio. At a given size only the baseline is unknown.
             let answer = src.measure(known).ok().filter(|m| m.valid(known))?;
             return Some((width, width, height, answer.baseline));
+        }
+        if is_unread(tree, node, style) {
+            return Some((width, width, height, Some(Baselines::UNREAD)));
         }
     }
     let epoch = tree.epoch(node);
@@ -378,8 +390,10 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
     let natural = src.measure([None; 2]).ok()?;
     let size = natural.size;
     let Some(ratio) = natural.ratio else {
-        // An image that has not loaded is empty, and neither of its sizes gives the other.
-        let is_empty = size == [ZERO; 2] && natural.baseline.is_none();
+        // An image that has not loaded is empty, and neither of its sizes gives the other. With an
+        // automatic width it fills its container once its style gets a ratio, which no answer kept
+        // here would show.
+        let is_empty = size == [ZERO; 2] && natural.baseline.is_none() && !s.size[0].is_auto();
         return is_empty.then(|| known.map(Option::unwrap_or_default));
     };
     let parts = ratio_components(ratio, size);
@@ -615,6 +629,9 @@ fn read(
     let style = ctx.tree.style(ctx.node);
     if let LeafSizing::Block { em } = style.leaf_sizing {
         return read_em_block(em, ctx, known);
+    }
+    if let Some(size) = unread::given_size(ctx, style, known) {
+        return Ok(size);
     }
     // CSS Containment 2 §3.1 removes the object's natural ratio as well as
     // its dimensions. The host is still asked, at the size this leaves, for
@@ -1268,7 +1285,13 @@ fn leaf_fragment(
         WritingMode::VerticalRl | WritingMode::SidewaysRl => right + border.right,
         WritingMode::VerticalLr | WritingMode::SidewaysLr => left + border.left,
     };
-    let baseline = measured.baseline.map(|b| b + block_start);
+    // An answer to another question about the box can have a baseline and lines past it.
+    let line = if is_unread(ctx.tree, ctx.node, style) {
+        Some(Baselines::UNREAD)
+    } else {
+        measured.baseline
+    };
+    let baseline = line.map(|b| b + block_start);
     let [width, height] = if style.writing.mode.is_vertical() {
         [size[1], size[0]]
     } else {
@@ -1283,6 +1306,7 @@ fn leaf_fragment(
         .flatten();
     let source = || ctx.tree.leaf_source(ctx.node).flatten();
     let shows_text = measured.overflows()
+        && line != Some(Baselines::UNREAD)
         && style.writing.mode == WritingMode::HorizontalTb
         && source().is_some_and(|source| shows_overflow(&**source, ctx.tree, ctx.node));
     FrameAnswer::Layout(ctx.arena.insert(Fragment {

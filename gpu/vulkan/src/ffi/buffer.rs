@@ -4,6 +4,7 @@ pub(crate) struct Buffer {
     pub(super) handle: Owned<vk::Buffer>,
     pub(super) memory: Memory,
     pub size: u64,
+    pub pages: Option<Box<super::resources::Sparse<crate::sparse_buffer::Pages>>>,
 }
 
 impl Buffer {

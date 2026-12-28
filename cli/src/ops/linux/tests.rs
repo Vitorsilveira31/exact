@@ -190,6 +190,22 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
     }
 }
 
+/// An installed presenter can be older than the CLI, with the same protocol.
+#[test]
+fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
+    let verified = |header: &str| {
+        let plan = contract::compile(&format!(
+            "source count() -> number:\n  url \"http://127.0.0.1:1/count\"\n{header}component App:\n  resource n = count() as shape number\n  view:\n    text n.toString()\n"
+        ))
+        .unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified(
+        "  header \"X-Exact-Loopback-Client\" \"mail-reader\"\n"
+    ));
+}
+
 #[test]
 fn seeded_dev_closes_a_window_that_saves_before_it_opens_the_next() {
     use crate::ops::stage::Product as _;

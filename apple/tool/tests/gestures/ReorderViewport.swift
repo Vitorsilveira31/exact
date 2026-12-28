@@ -48,14 +48,25 @@ final class GripTouch: UITouch {
   host.cancelled = true
 }
 
+struct ExactSceneReorder { let flags, role: UInt32 }
+enum SceneTable { case reorder }
+struct TileSnapshot {
+  func row(_ id: UInt32, _: SceneTable) -> ExactSceneReorder? {
+    ExactSceneReorder(flags: id == 10 ? 4 : 0, role: id == 11 ? 1 : 0)
+  }
+}
+
 final class SessionView: UIView {
+  let snapshot: TileSnapshot? = TileSnapshot()
   var views: [UInt32: UIView] = [:]
   let modals = ModalChain()
   func reorderView(_ layer: CALayer?) -> UIView { modals.reorderView(layer) ?? self }
   func reorderPaintLayer(_ id: UInt32) -> CALayer? { nil }
 }
 
-func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
+func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets {
+  id == 9 ? UIEdgeInsets(top: 20, left: 0, bottom: 30, right: 0) : .zero
+}
 
 @main struct Probe {
   @MainActor static func checkPresentation() {
@@ -161,7 +172,37 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
     checkRow()
   }
 
+  @MainActor static func checkGrid() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
+    let page = UIScrollView(frame: host.bounds)
+    page.contentSize = CGSize(width: 390, height: 1200)
+    host.addSubview(page)
+    let list = UIScrollView(frame: CGRect(x: 20, y: 320, width: 316, height: 208))
+    page.addSubview(list)
+    let tile = UIView(frame: CGRect(x: 108, y: 0, width: 100, height: 100))
+    list.addSubview(tile)
+    page.tag = 9
+    host.views = [9: page, 10: list, 11: tile]
+    page.contentOffset.y = 110
+    var g = [Double](repeating: 0, count: 9)
+    precondition(host.measureReorder(10, &g) && g[4] == 110 && g[5] == 560)
+    precondition(measureTile(host, 11, &g) == true && g[0] == 128 && g[1] == 210)
+    page.contentOffset = .zero
+    page.contentSize = host.bounds.size
+    precondition(host.measureReorder(10, &g) && g[5] == 0)
+    let slot = CGPoint(x: 128 - g[7], y: 320 - g[1] + g[8] + g[4])
+    page.frame.size.height = 420
+    precondition(host.measureReorder(10, &g) && g[5] == 220)
+    precondition(slot.x + g[7] == 128 && slot.y + g[1] - g[8] - g[4] == 320, "slot shifted")
+    page.contentInset = UIEdgeInsets(top: 20, left: 0, bottom: 30, right: 0)
+    precondition(host.measureReorder(10, &g) && g[1] == 40 && g[3] == 320, "lost page credit")
+    precondition(tileAction(host, 10, 0)?.0 == "Move earlier")
+    precondition(tileAction(host, 10, 1)?.0 == "Move later")
+    precondition(tileAction(host, 1, 1) == nil)
+  }
+
   @MainActor static func main() {
+    checkGrid()
     checkPresentation()
     let root = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))
     let parent = UIScrollView(frame: CGRect(x: 10, y: 30, width: 360, height: 500))

@@ -1,16 +1,21 @@
 //! What a view shows as tiles: the page, a dialog or a box that moves. One GPU queue draws them all.
-use crate::view::log;
+use crate::{
+    screen::{Screen, Shown},
+    view::log,
+};
 use exact_gpu_device::*;
-use exact_gpu_vulkan::{LayerMemory, VulkanAdapter, VulkanDevice};
+use exact_gpu_vulkan::{LayerMemory, VulkanDevice, read_saved_pipeline_cache};
 use exact_painted::Read;
 use exact_uniform::{
-    Layer, Place, Plan, QuickMap, QuickSet, RasterKey, Renderer, Scheme, Shape, Shows, Tiles,
-    uncover,
+    Copier, Layer, Place, Plan, QuickMap, QuickSet, RasterKey, Renderer, Scheme, Shape, Shows,
+    Tiles, Whole, uncover,
 };
 use std::{
     collections::VecDeque,
     ffi::c_int,
+    fs::{self, File},
     mem,
+    path::PathBuf,
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
 };
 
@@ -19,8 +24,21 @@ use std::{
 const FIRST: u32 = 16;
 const RANGE: u32 = 1 << 20;
 const TILES: u32 = 1 << 30;
-/// How many frames are kept for their memory.
+/// Those of the pipelines that all of them draw with.
+const KIT: u32 = 1;
+/// Those of the copier, in place of a surface past all that a view can have.
+const COPIES: u32 = TILES - RANGE;
+/// How many frames are kept for their memory, and at most how many bytes they have in all. One that
+/// writes large pictures has more.
 const FRAMES: usize = 3;
+const KEPT: usize = 1 << 20;
+/// How many buffers a window that shows whole frames has at most. The window system can have a frame
+/// for two refreshes of a fast screen before it shows it: one buffer is on the screen, two are to come,
+/// and the GPU draws the fourth.
+const BUFFERS: usize = 4;
+/// The use of those, as the next frame copies from one.
+const COPIED: TextureUsage =
+    TextureUsage(TextureUsage::RENDER_ATTACHMENT.0 | TextureUsage::TEXTURE_BINDING.0);
 /// How many textures a surface keeps to draw other tiles into, as many as a fast scroll needs.
 const IDLE: usize = 4;
 /// After how many refreshes the window system has shown a frame, and no longer reads its textures. A
@@ -33,12 +51,79 @@ unsafe extern "C" {
     safe fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
 }
 
-/// What the thread that has the GPU is asked for: a frame of this number, and the size of each texture
-/// that it creates in memory that the host shows.
-struct Work {
-    number: u64,
-    frame: Frame,
-    new: Vec<(u32, [u32; 2])>,
+/// What the thread that has the GPU is asked for.
+enum Work {
+    Draw {
+        number: u64,
+        frame: Frame,
+        /// The size of each texture that the frame creates in memory that the host shows.
+        new: Vec<(u32, [u32; 2])>,
+        /// For a frame that the window shows.
+        shows: Option<Showing>,
+    },
+    /// The window that whole frames show in from now on.
+    Window(Option<Screen>),
+    /// Keep the shaders that were compiled for the next launch.
+    Save,
+    /// Buffers of the window that neither it nor a frame shows any longer.
+    Free(Vec<u32>),
+    /// The window shows no whole frame until the next one.
+    End,
+}
+
+/// The shaders that this device has compiled, in the driver's form (LLP 1187 D3).
+struct Cache {
+    file: PathBuf,
+    bytes: Vec<u8>,
+    /// How many pipelines there were when they were last looked at.
+    created: u64,
+}
+
+impl Cache {
+    fn read(file: PathBuf) -> Self {
+        let bytes = File::open(&file).ok();
+        let bytes = bytes.and_then(|file| read_saved_pipeline_cache(&file).ok());
+        Self {
+            file,
+            bytes: bytes.unwrap_or_default(),
+            created: 0,
+        }
+    }
+
+    /// Writes them if there are others than the file has. A launch without the file compiles them again.
+    fn save(&mut self, device: &VulkanDevice) {
+        let created = device.pipeline_cache().created;
+        if mem::replace(&mut self.created, created) == created {
+            return;
+        }
+        let Ok(bytes) = device.save_pipeline_cache() else {
+            return;
+        };
+        if bytes != self.bytes {
+            // Whoever reads the file finds all of it.
+            let part = self.file.with_extension("part");
+            let written = fs::write(&part, &bytes).and_then(|()| fs::rename(&part, &self.file));
+            match written {
+                Ok(()) => self.bytes = bytes,
+                Err(why) => log(&format!("The compiled shaders are not kept: {why}")),
+            }
+        }
+    }
+}
+
+/// The buffer of the window that a frame draws, the frame that it had before, and from when the window
+/// shows it.
+struct Showing {
+    texture: u32,
+    after: Option<u64>,
+    due: i64,
+}
+
+/// The window's buffers: their size, and the texture of each with the last frame that it showed, the
+/// oldest first.
+struct Ring {
+    sides: [u32; 2],
+    buffers: VecDeque<(u32, u64)>,
 }
 
 /// What that thread tells.
@@ -60,30 +145,61 @@ pub struct Gpu {
     /// Frames that were given, for their memory.
     frames: Vec<Frame>,
     shader: ShaderKey,
+    copier: Copier,
     surfaces: u32,
     next: u32,
     /// The memory of each texture that the GPU has drawn into.
     pub drawn: QuickMap<u32, LayerMemory>,
+    /// Which frames the window that shows whole frames has shown, and how many it was given.
+    window: Option<(Shown, u64)>,
+    ring: Option<Ring>,
     /// The textures that are gone since the host last asked what is shown.
     gone: Vec<i32>,
 }
 
+/// Waits until the GPU has done every frame, and says so.
+fn finish(device: &mut VulkanDevice, flying: &mut Vec<Told>, tell: &Sender<Told>) {
+    device.finish();
+    flying.drain(..).for_each(|done| {
+        let _ = tell.send(done);
+    });
+}
+
 /// Gives the device each frame that is asked for, and tells when the GPU has done it, until the view
 /// that asks is gone.
-fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>) {
+fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>, kept: &mut Cache) {
     let mut submissions = Submissions::default();
     // Frames that the GPU has not done, with what they draw into.
     let mut flying = vec![];
+    let mut screen: Option<Screen> = None;
+    let mut buffers: QuickMap<u32, LayerMemory> = QuickMap::default();
     loop {
         let work = match flying.is_empty() {
             true => works.recv().map_err(|_| TryRecvError::Disconnected),
             false => works.try_recv(),
         };
         match work {
-            Ok(Work { number, frame, new }) => {
+            Ok(Work::Window(window)) => (screen, buffers) = (window, QuickMap::default()),
+            Ok(Work::Save) => kept.save(device),
+            Ok(Work::Free(gone)) => buffers.retain(|at, _| !gone.contains(at)),
+            Ok(Work::End) => {
+                if let Some(screen) = &mut screen {
+                    screen.end();
+                }
+            }
+            Ok(Work::Draw {
+                number,
+                frame,
+                new,
+                shows,
+            }) => {
+                let after = shows.as_ref().and_then(|it| it.after);
+                if let (Some(after), Some(screen)) = (after, &screen) {
+                    screen.wait(after);
+                }
                 let mut drawn = vec![];
                 for (at, size) in new {
-                    match device.layer_memory(size) {
+                    match device.layer_memory(size, shows.is_some()) {
                         Ok(memory) => {
                             device.draw_into(Handle::new(at, 1), &memory);
                             drawn.push((at, memory));
@@ -92,17 +208,21 @@ fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>) 
                     }
                 }
                 submissions.submit(device, &frame);
+                if shows.is_some() {
+                    buffers.extend(drawn.drain(..));
+                }
                 flying.push(Told::Done(number, drawn));
+                if let (Some(shows), Some(screen)) = (shows, &mut screen) {
+                    finish(device, &mut flying, tell);
+                    if let Some(memory) = buffers.get(&shows.texture) {
+                        screen.show(memory, shows.due);
+                    }
+                }
                 if frame.bytes.capacity() > 0 {
                     let _ = tell.send(Told::Given(frame));
                 }
             }
-            Err(TryRecvError::Empty) => {
-                device.finish();
-                mem::take(&mut flying).into_iter().for_each(|done| {
-                    let _ = tell.send(done);
-                });
-            }
+            Err(TryRecvError::Empty) => finish(device, &mut flying, tell),
             Err(TryRecvError::Disconnected) => return,
         }
         for reply in device.poll() {
@@ -152,8 +272,21 @@ pub struct Surface {
 }
 
 impl Gpu {
-    pub fn open() -> Result<Self, String> {
-        let shader = exact_gpu_manifest::decode_vulkan_manifest(MANIFEST)?.remove(0);
+    /// Opens the device with the shaders that an earlier launch compiled and kept in `cache`, a file that
+    /// only this app can write.
+    pub fn open(cache: PathBuf) -> Result<Self, String> {
+        let shaders = exact_gpu_manifest::decode_vulkan_manifest(MANIFEST)?;
+        let key = |entry: &str| {
+            let has = |at: &usize| {
+                let mut entries = shaders[*at].reflection.entries.iter();
+                entries.any(|it| it.name == entry)
+            };
+            (0..shaders.len())
+                .find(has)
+                .map(|at| shaders[at].reflection.key)
+        };
+        let page = key("fs_main").ok_or("the build has no shader for a page")?;
+        let copy = key("fs_moved").ok_or("the build has no shader for a copy")?;
         let ((work, works), (tell, told)) = (channel(), channel());
         let (opened, opening) = channel();
         let thread = std::thread::Builder::new().name("uniform GPU".into());
@@ -162,45 +295,193 @@ impl Gpu {
             // this one.
             setpriority(0, 0, -8);
             // A frame that the window system draws late is seen, and a tile ahead of a scroll is not.
-            let mut device = VulkanAdapter::select(Capabilities::default(), None)
-                .and_then(|adapter| adapter.yielding().open())
-                .and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
+            let mut kept = Cache::read(cache);
+            // SAFETY: The host names a file in the app's own directory for compiled code, and only
+            // `Cache::save` writes it.
+            let device = unsafe {
+                VulkanDevice::with_trusted_pipeline_cache(Capabilities::default(), &kept.bytes)
+            };
+            let mut device =
+                device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
             let _ = opened.send(device.as_ref().err().cloned());
             if let Ok(device) = &mut device {
-                draw(device, &works, &tell);
+                draw(device, &works, &tell, &mut kept);
             }
         });
         started.map_err(|why| why.to_string())?;
         if let Some(why) = opening.recv().map_err(|why| why.to_string())? {
             return Err(why);
         }
-        Ok(Self {
+        let mut gpu = Self {
             work,
             told,
             given: 0,
             done: 0,
             frames: vec![],
-            shader: shader.reflection.key,
+            shader: page,
+            copier: Copier::new(copy, Format::Rgba8Unorm, COPIES),
             surfaces: 0,
             next: TILES,
             drawn: QuickMap::default(),
+            window: None,
+            ring: None,
             gone: vec![],
-        })
+        };
+        // Compiled now, as the first frame of the page is to come.
+        let mut frame = ends([].into_iter());
+        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT);
+        gpu.copier.create(&mut frame);
+        gpu.give(frame, vec![]);
+        Ok(gpu)
     }
 
     /// Gives the thread a frame, and gives its number.
     fn give(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>) -> u64 {
+        self.send(frame, new, None);
+        self.given
+    }
+
+    fn send(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>, shows: Option<Showing>) {
         self.given += 1;
         let number = self.given;
         // The thread runs as long as this holds the other ends of its channels.
-        let _ = self.work.send(Work { number, frame, new });
-        number
+        let _ = self.work.send(Work::Draw {
+            number,
+            frame,
+            new,
+            shows,
+        });
+    }
+
+    /// Takes the window that whole frames show in, or none when that is gone.
+    pub fn window(&mut self, screen: Option<Screen>) {
+        self.end_ring();
+        self.window = screen.as_ref().map(|screen| (screen.shown(), 0));
+        let _ = self.work.send(Work::Window(screen));
+    }
+
+    pub fn has_window(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// Whether the thread has two frames that it has not done, so that one more would only wait.
+    pub fn is_behind(&mut self) -> bool {
+        self.done() + 2 < self.given
+    }
+
+    /// Lets a surface draw in the memory of a frame that was given, if there is one.
+    pub fn reuse(&mut self, surface: &mut Surface) {
+        self.done();
+        if let Some(frame) = self.frames.pop() {
+            surface.tiles.reuse(frame);
+        }
+    }
+
+    /// Draws a frame in the window's next buffer and shows it from `due` on, as [`Screen::show`] does. The
+    /// window system has a frame that is due at once, for 0, when this returns.
+    pub fn show(&mut self, whole: Whole, size: Size, due: i64) {
+        let sides = [size.width, size.height];
+        if self.ring.as_ref().is_none_or(|ring| ring.sides != sides) {
+            self.end_ring();
+            self.ring = Some(Ring {
+                sides,
+                buffers: VecDeque::new(),
+            });
+        }
+        let (Some(ring), Some((shown, number))) = (&mut self.ring, &mut self.window) else {
+            return;
+        };
+        let full = ring.buffers.len() == BUFFERS;
+        let free = |(_, frame): &mut (u32, u64)| full || shown.is_past(*frame);
+        let used = ring.buffers.pop_front_if(free);
+        let mut new = vec![];
+        let texture = used.map_or_else(
+            || {
+                new.push((self.next, sides));
+                self.next += 1;
+                self.next - 1
+            },
+            |(texture, _)| texture,
+        );
+        *number += 1;
+        ring.buffers.push_back((texture, *number));
+        let mut frame = whole.finish(Handle::new(texture, 1), &mut self.copier);
+        frame.commands.splice(0..0, made(&new, COPIED));
+        for (at, _) in &new {
+            self.copier.bind(&mut frame, *at);
+        }
+        let after = used.map(|(_, frame)| frame);
+        self.send(
+            frame,
+            new,
+            Some(Showing {
+                texture,
+                after,
+                due,
+            }),
+        );
+        if due == 0 {
+            self.finish();
+        }
+    }
+
+    /// Has the thread keep the shaders that it compiled since the last time, and lets go of what only the
+    /// next frames could use.
+    pub fn calm(&mut self) {
+        self.frames.clear();
+        let mut frame = ends([].into_iter());
+        self.copier.let_go(&mut frame);
+        if !frame.commands.is_empty() {
+            self.give(frame, vec![]);
+        }
+        let _ = self.work.send(Work::Save);
+    }
+
+    /// The texture that has the last whole frame, if that is of this size.
+    pub fn last(&self, size: Size) -> Option<u32> {
+        let sides = [size.width, size.height];
+        let ring = self.ring.as_ref().filter(|ring| ring.sides == sides)?;
+        ring.buffers.back().map(|(texture, _)| *texture)
+    }
+
+    /// Lets go of the window's buffers but for the one that it shows, until the next whole frame.
+    pub fn rest_ring(&mut self) {
+        let Some(ring) = &mut self.ring else { return };
+        let others = ring.buffers.len().saturating_sub(1);
+        let gone = ring.buffers.drain(..others);
+        let gone = gone.map(|(texture, _)| texture).collect();
+        self.free_ring(gone);
+    }
+
+    /// Lets go of the window's buffers and shows nothing in it, until the next whole frame.
+    pub fn end_ring(&mut self) {
+        if let Some(ring) = self.ring.take() {
+            let textures = ring.buffers.into_iter().map(|(texture, _)| texture);
+            self.free_ring(textures.collect());
+            let _ = self.work.send(Work::End);
+        }
+    }
+
+    fn free_ring(&mut self, gone: Vec<u32>) {
+        if !gone.is_empty() {
+            let mut frame = ends(gone.iter().copied());
+            let groups = gone.iter().map(|at| Handle::new(*at, 1));
+            let groups = groups.map(|at| Command::Destroy(Kind::BindGroup, at));
+            frame.commands.splice(0..0, groups);
+            self.give(frame, vec![]);
+            let _ = self.work.send(Work::Free(gone));
+        }
     }
 
     fn hear(&mut self, told: Told) {
         match told {
-            Told::Given(frame) if self.frames.len() < FRAMES => self.frames.push(frame),
-            Told::Given(_) => {}
+            Told::Given(frame) => {
+                let kept = self.frames.iter().chain([&frame]);
+                let bytes: usize = kept.map(|frame| frame.bytes.capacity()).sum();
+                if self.frames.len() < FRAMES && bytes <= KEPT {
+                    self.frames.push(frame);
+                }
+            }
             Told::Done(number, memory) => {
                 self.done = number;
                 self.drawn.extend(memory);
@@ -230,7 +511,7 @@ impl Gpu {
         let first = FIRST + self.surfaces * RANGE;
         self.surfaces += 1;
         Surface {
-            tiles: Tiles::new(Renderer::new(self.shader, Format::Rgba8Unorm, first)),
+            tiles: Tiles::new(Renderer::new(self.shader, Format::Rgba8Unorm, first).with(KIT)),
             changed: true,
             read: None,
             lowered: None,
@@ -251,6 +532,15 @@ impl Gpu {
         self.free(&views);
     }
 
+    /// Lets go of the tiles of a surface that whole frames show.
+    pub fn drop_tiles(&mut self, surface: &mut Surface) {
+        self.rest(surface);
+        surface.done(self.done());
+        let tiles = surface.tiles.drop_tiles();
+        self.free(&tiles);
+        surface.layers.clear();
+    }
+
     /// Lets go of the tiles of a surface that nothing shows any longer.
     pub fn clear(&mut self, surface: &mut Surface) {
         self.rest(surface);
@@ -262,19 +552,11 @@ impl Gpu {
         if views.is_empty() {
             return;
         }
-        let ends = views.iter().flat_map(|view| {
+        for view in views {
             self.drawn.remove(&view.index);
             self.gone.push(view.index as i32);
-            [
-                Command::Destroy(Kind::TextureView, Handle::new(view.index, 1)),
-                Command::Destroy(Kind::Texture, Handle::new(view.index, 1)),
-            ]
-        });
-        let ends = Frame {
-            commands: ends.collect(),
-            bytes: vec![],
-        };
-        self.give(ends, vec![]);
+        }
+        self.give(ends(views.iter().map(|view| view.index)), vec![]);
     }
 
     /// The textures that are gone since the last call. One that is not among them can be shown again.
@@ -288,6 +570,13 @@ impl Gpu {
 }
 
 impl Surface {
+    /// The GPU has done the frames up to this number.
+    fn done(&mut self, frame: u64) {
+        while let Some((plan, _)) = self.flying.pop_front_if(|(_, by)| *by <= frame) {
+            self.tiles.done(plan);
+        }
+    }
+
     /// Plans and draws one refresh. Gives the pictures that it waits for, and whether there is more to
     /// draw though nothing else changes.
     pub fn draw(
@@ -319,10 +608,7 @@ impl Surface {
         ground: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> Plan {
-        let done = gpu.done();
-        while let Some((plan, _)) = self.flying.pop_front_if(|(_, by)| *by <= done) {
-            self.tiles.done(plan);
-        }
+        self.done(gpu.done());
         if let Some(frame) = gpu.frames.pop() {
             self.tiles.reuse(frame);
         }
@@ -344,21 +630,9 @@ impl Surface {
                 Handle::new(*next - 1, 1)
             });
         if let Some((number, mut frame)) = plan.frame.take() {
-            let made = new.clone().into_iter().flat_map(|(at, [width, height])| {
-                let texture = Handle::new(at, 1);
-                let desc = TextureDesc {
-                    size: Size { width, height },
-                    format: Format::Rgba8Unorm,
-                    usage: TextureUsage::RENDER_ATTACHMENT,
-                    samples: SampleCount::One,
-                    layers: 0,
-                };
-                [
-                    Command::CreateTexture(texture, desc),
-                    Command::CreateTextureView(Handle::new(at, 1), texture),
-                ]
-            });
-            frame.commands.splice(0..0, made);
+            frame
+                .commands
+                .splice(0..0, made(&new, TextureUsage::RENDER_ATTACHMENT));
             self.flying.push_back((number, gpu.give(frame, new)));
         }
         let mut old = vec![];
@@ -427,6 +701,39 @@ impl Surface {
             }
         }
         out
+    }
+}
+
+/// Makes textures of these numbers and sizes.
+fn made(new: &[(u32, [u32; 2])], usage: TextureUsage) -> Vec<Command> {
+    let made = new.iter().flat_map(|&(at, [width, height])| {
+        let texture = Handle::new(at, 1);
+        let desc = TextureDesc {
+            size: Size { width, height },
+            format: Format::Rgba8Unorm,
+            usage,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        [
+            Command::CreateTexture(texture, desc),
+            Command::CreateTextureView(Handle::new(at, 1), texture),
+        ]
+    });
+    made.collect()
+}
+
+/// A frame that ends textures of these numbers.
+fn ends(numbers: impl Iterator<Item = u32>) -> Frame {
+    let commands = numbers.flat_map(|at| {
+        [
+            Command::Destroy(Kind::TextureView, Handle::new(at, 1)),
+            Command::Destroy(Kind::Texture, Handle::new(at, 1)),
+        ]
+    });
+    Frame {
+        commands: commands.collect(),
+        bytes: vec![],
     }
 }
 

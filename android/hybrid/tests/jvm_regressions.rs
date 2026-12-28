@@ -910,6 +910,7 @@ object PlainStubParityTest {
         "ShareStubKt.class",
         "SharedElementsStub.class",
         "SharedElementsStubKt.class",
+        "SheetStopsStubKt.class",
         "ShortcutsStubKt.class",
         "ShowFileStubKt.class",
         "ShowPickerStubKt.class",

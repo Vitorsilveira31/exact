@@ -9,7 +9,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     let open = |port: &Port| {
         let mut host: Host = Host::start_measured(
             plan.clone(),
-            start(Some(port), false, "/", &mpsc::channel().0),
+            start(Some(port), Some(false), "/", &mpsc::channel().0),
             (),
             (),
             (540, 480),
@@ -28,7 +28,6 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         reported: 0,
         id: 1,
         url: "/".into(),
-        page: true,
         workspace: None,
         #[cfg(feature = "facts")]
         installed: None,
@@ -57,7 +56,6 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         reported: 0,
         id: 2,
         url: url.to_owned(),
-        page: true,
         workspace: None,
         #[cfg(feature = "facts")]
         installed: None,
@@ -130,10 +128,10 @@ fn a_window_shows_the_version_of_the_installed_app() {
         api::delivery::decode_for(&bytes, api::Provider::TimedCommands).unwrap()
     };
     let updates = unbounded().0;
-    let port = Port::new(&app, &plan, (2, "/note".into()), Ticket::default(), updates);
+    let port = Port::new(&app, (2, "/note".into()), Ticket::default(), updates);
     let mut host: crate::Host = crate::Host::start_measured(
         plan,
-        start(Some(&port), false, "/", &mpsc::channel().0),
+        start(Some(&port), Some(false), "/", &mpsc::channel().0),
         (),
         (),
         (540, 480),
@@ -192,7 +190,6 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
             reported: 0,
             id: 2,
             url: "/note".into(),
-            page: false,
             workspace: None,
             #[cfg(feature = "facts")]
             installed: None,
@@ -200,7 +197,7 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
         };
         let mut host: crate::Host = crate::Host::start_measured(
             plan,
-            start(Some(&port), true, "/", &mpsc::channel().0),
+            start(Some(&port), None, "/", &mpsc::channel().0),
             (),
             (),
             (540, 480),
@@ -300,13 +297,12 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
             reported: 0,
             id,
             url: url.into(),
-            page: false,
             workspace: None,
             #[cfg(feature = "facts")]
             installed: None,
             updates: updates.clone(),
         };
-        let (id, url, attach) = start(Some(&port), false, "/", &input);
+        let (id, url, attach) = start(Some(&port), None, "/", &input);
         let store = store.clone();
         let mut host: crate::Host = crate::Host::start_measured(
             plan.clone(),
@@ -433,4 +429,64 @@ fn seeded_each_presenter_opens_the_app_with_its_own_saved_state() {
         let saved = std::fs::read_to_string(file).unwrap_or_default();
         assert_eq!(saved, count.to_string(), "{space} {presenter}");
     }
+}
+
+const FOCUS: &str = r#"type Page = { hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text (page.hasFocus ? "Active" : "Inactive")
+"#;
+
+/// A window that opens behind another one never hears that it is active.
+#[cfg(feature = "origin")]
+#[test]
+fn a_window_alone_opens_without_the_focus() {
+    use super::super::origin::tests::{channels, page, target};
+    let plan = contract::compile(FOCUS).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let images = api::describe(root.path(), &plan, false).unwrap().images;
+    let (channels, mut pages) = channels(LaunchUrl::default(), true);
+    let input = channels.input.clone();
+    let work =
+        worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
+    let font = super::super::screen::tests::facts::font();
+    let worker = thread::spawn(move || work(font, channels));
+    input.send(Action::Size(540, 480)).unwrap();
+    assert!(target(&page(&mut pages), "Inactive").is_some());
+    input.send(Action::End).unwrap();
+    worker.join().unwrap().unwrap();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_window_alone_follows_its_focus() {
+    use super::super::layers::tests::{in_window, labelled, Hand};
+    use std::time::Duration;
+
+    async fn shows(text: &str) -> Hand {
+        for _ in 0..250 {
+            let windows = Window::list_toplevels().into_iter();
+            let mut windows = windows.filter_map(|w| w.downcast::<Window>().ok());
+            if let Some(window) = windows.find(|w| labelled(w.upcast_ref(), text).is_some()) {
+                return Hand(window);
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("no window says {text}");
+    }
+    let hand = async {
+        let app = Hand::opened("Active").await;
+        let other = new_window(&format!("Other-{}", std::process::id()));
+        other.set_child(Some(&gtk4::Label::new(Some("Other"))));
+        other.present();
+        let other = shows("Other").await;
+        for (window, text) in [(&other, "Inactive"), (&app, "Active")] {
+            window.run(&["windowfocus", "--sync", "%1"]).await;
+            shows(text).await;
+        }
+        app.0.close();
+    };
+    let name = "windows::tests::a_window_alone_follows_its_focus";
+    in_window(name, contract::compile(FOCUS).unwrap(), hand);
 }

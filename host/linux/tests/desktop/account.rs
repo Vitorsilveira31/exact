@@ -269,6 +269,10 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
     let dir = project.path();
     std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
     let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let source = source.replace(
+        "  action done:",
+        "  action sized(w: number, h: number):\n    opened = `${h}`\n  action done:",
+    );
     let compile = |from: &str, to: &str| {
         let file = dir.join("app.contract");
         let edited = source.replace(from, to);
@@ -293,8 +297,13 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
         let unmarked = encode(&app, &plain).unwrap();
         assert!(origin::decode(&unmarked).is_err());
     }
-    for event in ["focusin", "focusout", "intersect"] {
-        let listener = format!("column gap=8 {event}=done:");
+    for event in [
+        "focusin=done",
+        "focusout=done",
+        "intersect=done",
+        "resize=sized",
+    ] {
+        let listener = format!("column gap=8 {event}:");
         let (app, plan) =
             origin::describe(dir, compile("column gap=8:", &listener), false).unwrap();
         assert!(origin::field_actions(&plan));

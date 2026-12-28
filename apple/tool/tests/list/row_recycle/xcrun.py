@@ -67,6 +67,9 @@ if mode == "kana":
     slide = "    policy.finish(in: session, shift: shift)"
     discard = '    if CommandLine.arguments.contains("discard-origin") { return }\n' + slide
     edit("TransformHost.swift", [(slide, discard)])
+    placement = "if framing { rememberPlacement(self, id, target.layer) }"
+    skip = 'if framing, !CommandLine.arguments.contains("discard-placement") { rememberPlacement(self, id, target.layer) }'
+    edit("ApplierMount.swift", [(placement, skip)])
     capture = "    let rowMoves = captureRowMoves(self, revision, whole: whole)"
     refuse = "\n    if kanaRefuses(self) { throw NSError(domain: \"refused by the probe\", code: 1) }"
     edit("ApplierApply.swift", [(capture, capture + refuse)])

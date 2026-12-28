@@ -17,12 +17,18 @@ extension SessionView {
   private func checkHeightPivot(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
     let id: UInt32 = 89
     let box = UIView()
+    let below = UIView()
+    addSubview(below)
+    defer { below.removeFromSuperview() }
     let layer = box.layer
+    below.layer.speed = 0
     layer.speed = 0
     layer.timeOffset = 10
+    views[id + 1] = below
     views[id] = box
     addSubview(box)
     defer {
+      views.removeValue(forKey: id + 1)
       retireTransform(id)
       views.removeValue(forKey: id)
       snapshot.transform = nil
@@ -35,9 +41,15 @@ extension SessionView {
     row.height_timing.duration = 0.4
     (row.scale, row.scale_y) = (1.5, 1.5)
     func size(_ width: CGFloat, _ height: CGFloat) {
+      below.layer.timeOffset = layer.timeOffset
+      rememberPlacement(self, id, self.layer)
+      rememberPlacement(self, id + 1, self.layer)
+      below.frame = CGRect(x: 0, y: height + 8, width: width, height: 20)
+      presenter.sync(id + 1, on: self)
       box.bounds.size = CGSize(width: width, height: height)
       box.center = CGPoint(x: width / 2, y: height / 2)
-      (row.tx, row.ty) = (Float(width) / 4, Float(height) / 4)
+      (row.tx, row.ty) = (Float(width) * (row.scale - 1) / 2, 0)
+      row.ty_pct = (row.scale_y - 1) * 50
       snapshot.transform = row
       presenter.sync(id, on: self)
       presenter.finish(in: self)
@@ -45,10 +57,13 @@ extension SessionView {
     }
     func sample(_ elapsed: Double, _ height: CGFloat, _ label: String) {
       layer.timeOffset += elapsed
+      below.layer.timeOffset = layer.timeOffset
       CATransaction.flush()
       let live = layer.presentation() ?? layer
       let (shown, move) = (live.bounds.height, live.transform.m42)
-      let top = live.position.y + move - shown * 0.75
+      let top = live.position.y + move - shown * CGFloat(row.scale_y) / 2
+      let gap = (below.layer.presentation() ?? below.layer).frame.minY - shown
+      check(abs(gap - 8) < 0.5, "\(label) gap is \(gap)")
       check(
         abs(shown - height) < 0.5 && abs(top) < 0.5,
         "\(label) a box \(height) high shows \(shown) and its corner at \(top)")
@@ -65,6 +80,11 @@ extension SessionView {
     sample(0, 120, "turning back")
     sample(0.1, 100, "half way back")
     sample(0.11, 80, "back")
+    (row.scale, row.scale_y) = (2, 2)
+    size(200, 160)
+    sample(0, 80, "instant scale")
+    sample(0.2, 120, "scaled halfway")
+    sample(0.21, 160, "scaled at rest")
   }
 
   private func checkVoice(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {

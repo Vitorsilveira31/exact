@@ -39,10 +39,10 @@ impl OffsetPlan {
             let current = match &entry.resource {
                 BindingResource::Buffer(h, ..) => h.generation == layout.generation,
                 BindingResource::Sampler(h) => h.generation == layout.generation,
-                BindingResource::Texture(h) => h.generation == layout.generation,
-                BindingResource::TextureHeap(views) => {
-                    views.iter().all(|h| h.generation == layout.generation)
-                }
+                resource => resource
+                    .sampled_views()
+                    .iter()
+                    .all(|h| h.generation == layout.generation),
             };
             if !current {
                 return Err(format!(

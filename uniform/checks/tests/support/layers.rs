@@ -29,7 +29,7 @@ pub struct Layers {
 impl Layers {
     /// Layers for a white screen of `size` pixels, `scale` of them to a point.
     pub fn open(size: [u32; 2], scale: u32) -> Self {
-        let (device, key) = open();
+        let (device, [key, _]) = open();
         let gpu = MTLCreateSystemDefaultDevice().unwrap();
         let queue = gpu.newCommandQueue().unwrap();
         let [width, height] = size.map(|side| side as usize);

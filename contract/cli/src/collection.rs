@@ -11,7 +11,7 @@ pub use exact_core_plan::lists::uses_tile_reorder as has_mounted_reorder;
 
 /// The hosts that move a tile in both directions.
 pub(crate) fn drags_tiles(target: &str) -> bool {
-    matches!(target, "android" | "web")
+    matches!(target, "ios" | "android" | "web")
 }
 
 pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerError {
@@ -24,7 +24,7 @@ pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerErr
         id: "lower-reorder-collection",
         span,
         message: format!(
-            "`{target}` cannot drag tiles with `reorderdrop`. {remedy}, or target Android or web."
+            "`{target}` cannot drag tiles with `reorderdrop`. {remedy}, or target iOS, Android or web."
         ),
     }
 }

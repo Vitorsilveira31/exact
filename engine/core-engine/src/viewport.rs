@@ -1280,6 +1280,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     sides: &mut Sides,
     host: &exact_core::scene_names::HostRow,
     clips: bool,
+    keyframes: bool,
     scroll_events: u32,
     extended: Option<exact_core::layout_seam::Extended>,
     item: &exact_scene::Node,
@@ -1289,11 +1290,14 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     use exact_core::scene_delta::columns::Value;
     let (node, row) = (host.node, &host.row);
     let (width, height) = (item.width, item.height);
+    // A host can still be drawing the last child after it leaves the scene.
+    // A plan without keyframes never has such a copy.
     if item.flags & SCROLL_OWNERS == 0 {
         // An overflow clip can have no scrollport. Its padding edge is
         // the inner edge of each painted border, even without travel.
         // Text paints its own ink. Module children live in the platform view tree.
         if !host.children.is_empty()
+            || keyframes
             || item.kind == Kind::Text as u32
             || (cfg!(exact_native) && item.kind == Kind::NativeView as u32)
         {

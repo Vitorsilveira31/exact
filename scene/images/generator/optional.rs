@@ -80,6 +80,9 @@ pub(super) fn keeps(row: &Value) -> bool {
     if row["name"] == "SliderLimits" {
         return named("slider_limits");
     }
+    if row["name"] == "ListRotor" {
+        return named("list_rotors");
+    }
     if row["name"] == "KeyboardContext" {
         return named("keyboard_context");
     }
@@ -96,6 +99,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "inset_clip",
         "shared_labels",
         "box_edges",
+        "mac_meter",
         "image_fade",
     ]
     .iter()
@@ -133,5 +137,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "text_line_ink");
     #[cfg(all(target_os = "android", not(exact_image_fade)))]
     omit(&mut selected, &["tables"], "image_fade");
+    #[cfg(target_os = "android")]
+    omit(&mut selected, &["tables"], "mac_meter");
     runtime.reader_table(selected)
 }

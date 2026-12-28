@@ -62,6 +62,8 @@ mod render;
 mod resources;
 mod slots;
 mod sparse;
+mod sparse_buffer;
+pub use sparse_buffer::BufferPageUpdate;
 mod thread_join;
 mod timestamps;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
@@ -156,6 +158,7 @@ pub type PacedVulkanDevice = GraphicsQueue<presentation_mode::Paced>;
 pub struct GraphicsQueue<M: Mode> {
     cx: Rc<ffi::Context>,
     command_pools: M::PoolCache,
+    replay_state: ReplayState,
     table: ResourceTable,
     mode: M,
     surfaces: BTreeMap<u32, present::Surface>,
@@ -266,6 +269,7 @@ impl<M: Mode> GraphicsQueue<M> {
             command_pools: Default::default(),
             cx,
             formats,
+            replay_state: ReplayState::default(),
             table: ResourceTable::new(1, requested).with_adapter(adapter),
             mode,
             surfaces: BTreeMap::new(),
@@ -398,7 +402,11 @@ impl<M: Mode> GraphicsQueue<M> {
                 return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
             }
             preflight::check_shader_capabilities(&artifact, self.capabilities())?;
-            preflight::check_shader_features(&artifact, &self.cx)?;
+            preflight::check_shader_images(
+                &artifact,
+                self.cx.extended_storage,
+                self.cx.sampled_indexing,
+            )?;
             let key = artifact.reflection.key;
             let previous = checked
                 .get(&key)
@@ -489,19 +497,27 @@ impl<M: Mode> GraphicsQueue<M> {
         };
         let entries = staged.values().map(vertex);
         self.launch.registered(&self.cx, entries, self.cache.loaded);
+        if !staged.is_empty() {
+            self.replay_state.invalidate();
+        }
         self.shaders.extend(staged);
         Ok(())
     }
 
-    /// Memory for a picture of this size that the window system shows.
+    /// Memory for a picture of this size that the window system shows, `alone` or in what an app's
+    /// canvas draws.
     #[cfg(target_os = "android")]
-    pub fn layer_memory(&self, pixels: [u32; 2]) -> std::result::Result<LayerMemory, String> {
-        self.cx.layer_memory(pixels)
+    pub fn layer_memory(
+        &self,
+        pixels: [u32; 2],
+        alone: bool,
+    ) -> std::result::Result<LayerMemory, String> {
+        self.cx.layer_memory(pixels, alone)
     }
 
     /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
-    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment. Each frame
-    /// that draws into it clears it first, once nothing of the window system reads it.
+    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment that shaders may
+    /// read. Each frame that draws into it clears it first, once nothing of the window system reads it.
     #[cfg(target_os = "android")]
     pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
         self.layer_memory.insert(texture.index, memory.clone());
@@ -525,7 +541,7 @@ impl<M: Mode> GraphicsQueue<M> {
         }
     }
 
-    /// Whether a native four-view texture heap can use nonuniform indexing.
+    /// Whether a native texture heap can use nonuniform indexing.
     pub fn supports_texture_heap(&self) -> bool {
         self.cx.sampled_indexing
     }
@@ -544,6 +560,22 @@ impl<M: Mode> GraphicsQueue<M> {
     /// Select compatible compute kernels before shader registration.
     pub fn atomic_capabilities(&self) -> crate::AtomicCapabilities {
         self.cx.visibility.into()
+    }
+
+    /// Whether compute can use atomic operations on R32Uint storage textures.
+    pub fn supports_image_atomic32(&self) -> bool {
+        self.formats
+            .optimal(vk::Format::R32_UINT)
+            .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+    }
+
+    /// Query sparse geometry for the format and usages used at creation.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> Result<Size, AtlasFallback> {
+        self.cx.atlas_tile_size(format, usage)
     }
 
     /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
@@ -626,17 +658,45 @@ impl<M: Mode> GraphicsQueue<M> {
         let frame = frame.into();
         self.heed();
         self.check(&frame)?;
-        CommandTemplate::checked(self, frame, move |device, id, frame| {
-            if let Err(refusal) = device.run(
-                id,
-                frame,
-                Some(device.table.unchanged()),
-                #[cfg(feature = "borrowed-presentation")]
-                None,
-            ) {
-                device.reply(id, ReplyBody::Refused(refusal));
+        CommandTemplate::checked(self, frame, |device, id, frame| {
+            device.submit_prepared(id, frame, device.table.unchanged());
+        })
+    }
+
+    /// Retain validation while leaving the queue free for other submissions.
+    /// Replay on this queue and poll it for commits or refusals.
+    pub fn prepare_detached<'a>(
+        &mut self,
+        frame: impl Into<std::borrow::Cow<'a, Frame>>,
+    ) -> Result<PreparedCommands<'a, Self>, Refusal> {
+        let frame = frame.into();
+        self.heed();
+        self.check(&frame)?;
+        let mut stamp = self.replay_state.stamp(self.generation());
+        PreparedCommands::checked(frame, move |device: &mut Self, id, frame| {
+            device.heed();
+            // Atlas changes invalidate the stamp before another replay can write.
+            let mut changes = device.table.unchanged();
+            match stamp.check(&device.replay_state, device.generation(), || {
+                changes = device.check(frame)?;
+                Ok(())
+            }) {
+                Ok(()) => device.submit_prepared(id, frame, changes),
+                Err(refusal) => device.reply(id, ReplyBody::Refused(refusal)),
             }
         })
+    }
+
+    fn submit_prepared(&mut self, id: SubmissionId, frame: &Frame, changes: ResourceChanges) {
+        if let Err(refusal) = self.run(
+            id,
+            frame,
+            Some(changes),
+            #[cfg(feature = "borrowed-presentation")]
+            None,
+        ) {
+            self.reply(id, ReplyBody::Refused(refusal));
+        }
     }
     fn check(&self, frame: &Frame) -> Result<ResourceChanges, Refusal> {
         self.surface_live().map_err(|reason| Refusal {
@@ -779,7 +839,10 @@ impl<M: Mode> GraphicsQueue<M> {
                 false,
             )
         };
-        if !matches!(work, encode::Work::Atlas { .. }) {
+        if !matches!(
+            work,
+            encode::Work::Atlas { .. } | encode::Work::BufferPages { .. }
+        ) {
             self.settle();
         }
         lap!(self.cx, Completion);
@@ -793,7 +856,8 @@ impl<M: Mode> GraphicsQueue<M> {
             };
         }
         let (serial, sparse_wait) = match work {
-            encode::Work::Atlas { serial, wait, .. } => (serial, wait),
+            encode::Work::Atlas { serial, wait, .. }
+            | encode::Work::BufferPages { serial, wait, .. } => (serial, wait),
             _ => (self.reserve_submission().map_err(unavailable)?, None),
         };
         let mut batch = if self.surfaces.is_empty() && shown {
@@ -1040,6 +1104,7 @@ impl<M: Mode> GraphicsQueue<M> {
         for c in &frame.commands {
             match c {
                 Command::Destroy(kind, h) => {
+                    self.replay_state.invalidate();
                     let object = self
                         .objects
                         .remove(&(*kind as u32, h.index))
@@ -1157,6 +1222,9 @@ mod tests;
 #[path = "../tests/support/trace.rs"]
 mod trace;
 
+#[cfg(all(test, feature = "corpus"))]
+#[path = "../tests/support/bindings.rs"]
+mod bindings;
 #[cfg(all(test, feature = "corpus"))]
 #[path = "../tests/support/corpus.rs"]
 mod corpus;

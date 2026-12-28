@@ -474,6 +474,7 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
 type Row = {{ id: int, exactCheckedIntegers: boolean }}
 type Deadline = {{ due: number?, day: string }}
 type WordPage = {{ rows: Row[], payload: bytes }}
+type UndoArgs = {{ changed: boolean, remaining: number }}
 type exactCheckedIntegers = {{ encoder: int, fields: int, checked: int }}
 module:
   requires media.camera
@@ -494,6 +495,10 @@ module:
     prop class: string
     event import(value: string)
     command default(inout: string) once
+    command undo(count: number) -> UndoArgs once
+    command inspect(inout: bytes) -> bytes once
+    command index() -> int once
+    command selection() -> string? once
 "
             ),
         )
@@ -701,12 +706,13 @@ typealias SceneNativeEvent = ExactNativeAction
     manager.applied(true)
     let old = mount.instance!
     let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "default", args: ["inout": "focus"])
-    precondition(focus())
+    let unit = Data("null".utf8)
+    precondition(try! focus() == unit)
     show("one", 1)
     precondition(old === mount.instance)
     show("one", 2)
     manager.applied(true)
-    precondition(old !== mount.instance && !focus())
+    precondition(old !== mount.instance && (try! focus()) == nil)
     old.events.message("late")
     show("two", 2)
     manager.applied(true)
@@ -719,6 +725,7 @@ typealias SceneNativeEvent = ExactNativeAction
     precondition(event["exact:event"] as? String == "import" && event["args"] as? [String] == ["focus"])
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
+    try verifyCommandReplies()
     await verifyRequestRetirement()
     refusePresentations()
     await verifyScreenWait()
@@ -735,7 +742,8 @@ typealias SceneNativeEvent = ExactNativeAction
       AppModuleHost.owned(by: owner).applied(true)
     }
     func target(_ owner: NSView, _ id: String) -> () -> Bool {
-      AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
+      let apply = AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
+      return { try! apply() == unit }
     }
     bind(a, first, "box", 1)
     bind(b, second, "box", 2)

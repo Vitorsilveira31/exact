@@ -103,10 +103,41 @@ extension ExactMacAppDelegate {
     logs(" Dal:open")
     click("away")
     logs(" Dal:closed")
+    let closed = swipe("ltr").contentView.scrollPosition.x
+    drag("ltr", -170)
+    logs(" ltr:open")
+    let page = swipe("page")
+    page.contentView.scroll(to: NSPoint(x: 0, y: 40))
+    logs(" ltr:closed")
+    page.contentView.scroll(to: .zero)
+    wait()
+    guard swipe("ltr").contentView.scrollPosition.x == closed else {
+      fatalError("the page left the actions visible")
+    }
+
+    // Independent scrollers can report their final positions in either order.
+    func writes(_ more: String) {
+      let words = more.split(separator: " ").sorted()
+      until("the reports" + more) {
+        let value = log()
+        return value.hasPrefix(expected)
+          && value.dropFirst(expected.count).split(separator: " ").sorted() == words
+      }
+      expected = log()
+    }
     drag("Moved", -120)
-    logs(" Moved:open Moved:closed")
+    logs(" Moved:open")
+    writes(" Moved:closed direct:40 smooth:40")
     drag("Resized", -120)
-    logs(" Resized:open Resized:closed")
+    logs(" end! Resized:open")
+    wheel("Resized", .began, 20)
+    wait()
+    writes(" Resized:closed direct:0 smooth:0")
+    click("expose")
+    logs(" Moved:open")
+    page.contentView.scroll(to: NSPoint(x: 0, y: 40))
+    logs(" Moved:closed")
+    page.contentView.scroll(to: .zero)
 
     // AppKit scrolls the row of a list itself, from the window server's events.
     func slide(_ name: String, from start: CGFloat, to end: CGFloat) {

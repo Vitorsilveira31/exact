@@ -18,7 +18,7 @@ use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
         LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
-        BUTTON_SUBTITLES, SIZING_TITLES,
+        BASELINE_NOT_KNOWN, BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -1408,6 +1408,11 @@ impl LayoutDriver for CoreLayoutDriver {
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, id: SlotId) -> bool {
         self.text_is_cut(id)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn text_baseline(&self, id: SlotId) -> Option<i32> {
+        self.first_line_in_box(id)
     }
 
     fn set_env_revision(&mut self, rev: u64) {

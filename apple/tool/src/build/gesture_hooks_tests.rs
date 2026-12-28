@@ -230,6 +230,14 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
         (r#"view heightDragFor="sheet""#, true, false),
         (r#"view reorderFor="cards""#, true, true),
         (
+            r#"list id="cards" display="flex" flex-wrap="wrap" reorderdrop=moved:
+      for card in cards key=card:
+        column width=100 height=100:
+          button "Move" reorderFor="cards" touch-action="none" aria-label=card"#,
+            true,
+            true,
+        ),
+        (
             r#"list id="cards" virtualized=true height=200 reorderdrop=moved:
       for card in cards key=card:
         text card"#,
@@ -281,6 +289,10 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             assert_eq!(linked("NoReorder.swift"), gesture && !grips);
             let group = grips && (reloadable || view.contains("bind="));
             assert_eq!(linked("ReorderSelection.swift"), group);
+            assert_eq!(
+                linked("ReorderTiles.swift"),
+                grips && (reloadable || view.contains("flex-wrap"))
+            );
         }
     }
 }

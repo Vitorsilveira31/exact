@@ -627,6 +627,7 @@ fn main() {
         "sdui",
         "text_language",
         "inset_clip",
+        "mac_meter",
         "shared_labels",
         "box_edges",
         "scroll_clip",
@@ -780,6 +781,7 @@ fn main() {
             "text_size_limit",
             "text_line_ink",
             "image_fade",
+            "mac_meter",
         ] {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);

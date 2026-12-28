@@ -866,6 +866,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
     }
 
+    /// Report the current size of an element to its `resize` action.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_resize(&mut self, node: u32) -> Result<(), String> {
+        let Some(content) = self.content_box(node) else {
+            return Ok(());
+        };
+        let args = crate::content_box::arguments(content);
+        self.companion_dispatch(node, EventKind::Resize, None, &args)
+    }
+
     /// Send a mouse event to the element that the host chose.
     #[cfg(feature = "pointer-events")]
     pub fn terminal_pointer(
@@ -1056,6 +1066,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.is_some_and(|s| {
             let closes = s.drain_command_overloads(|name, n| name == "close" && n == 0);
             !closes.is_empty()
+        })
+    }
+
+    /// Whether an action called `removeAllRanges()` since this was last asked.
+    pub fn take_selection_clear(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|s| {
+            let clears = s.drain_matching_commands(|name| name == "removeAllRanges");
+            !clears.is_empty()
         })
     }
 
@@ -1253,6 +1272,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointerup => meta.pointer.up = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointercancel => meta.pointer.cancel = true,
+                            #[cfg(feature = "contact-input")]
+                            EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,

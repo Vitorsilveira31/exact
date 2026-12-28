@@ -344,18 +344,17 @@ impl Gpu {
         format: Format,
         usage: TextureUsage,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        self.make_texture_sampled::<false>(w, size, format, usage, SampleCount::One, 1)
+        self.make_texture_sampled(w, size, format, usage, SampleCount::One)
     }
 
     #[inline(never)]
-    fn make_texture_sampled<const MIPS: bool>(
+    fn make_texture_sampled(
         &mut self,
         w: &mut Writer,
         size: [u32; 2],
         format: Format,
         usage: TextureUsage,
         samples: SampleCount,
-        levels: u32,
     ) -> (Handle<Texture>, Handle<TextureView>) {
         let desc = TextureDesc {
             size: extent(size),
@@ -364,7 +363,7 @@ impl Gpu {
             samples,
             layers: 0,
         };
-        self.texture_with_view::<MIPS>(w, desc, levels)
+        self.texture_with_view::<false>(w, desc, 1)
     }
 
     #[inline(always)]
@@ -374,13 +373,23 @@ impl Gpu {
         desc: TextureDesc,
         levels: u32,
     ) -> (Handle<Texture>, Handle<TextureView>) {
+        let texture = self.create_texture::<MIPS>(w, desc, levels);
+        (texture, self.full_view(w, texture))
+    }
+
+    fn create_texture<const MIPS: bool>(
+        &mut self,
+        w: &mut Writer,
+        desc: TextureDesc,
+        levels: u32,
+    ) -> Handle<Texture> {
         let texture = self.handle();
         w.push(if !MIPS || levels == 1 {
             Command::CreateTexture(texture, desc)
         } else {
             Command::CreateMipTexture(texture, desc, levels)
         });
-        (texture, self.full_view(w, texture))
+        texture
     }
 
     #[inline(never)]
@@ -400,14 +409,14 @@ impl Gpu {
         if MIPS && !Image::fits(w.bytes.len(), image.rgba.len()) {
             crate::refusal::mip_texture(image.binding, width, height, levels as usize);
         }
-        let (texture, view) = self.make_texture_sampled::<MIPS>(
-            w,
-            image.size,
-            Format::Rgba8Unorm,
-            TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
-            SampleCount::One,
-            levels,
-        );
+        let desc = TextureDesc {
+            size: extent(image.size),
+            format: Format::Rgba8Unorm,
+            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let texture = self.create_texture::<MIPS>(w, desc, levels);
         let mut bytes = w.arena(&image.rgba);
         w.written += image.rgba.len() as u64;
         for mip in 0..levels {
@@ -431,7 +440,8 @@ impl Gpu {
                 [width, height] = crate::producer::next_mip([width, height]);
             }
         }
-        (texture, view)
+        // Upload every mip before a view can expose the image to a pass.
+        (texture, self.full_view(w, texture))
     }
 
     /// The first slot of the pose buffer's second range.

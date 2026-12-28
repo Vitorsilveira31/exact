@@ -351,7 +351,8 @@ impl CoreLayoutDriver {
                 let first = self.nodes.find(&key).and_then(|meta| {
                     let leaf = self.job.tree().measured_leaf(meta.key?)?;
                     let first = leaf.first_line();
-                    (meta.first_baseline != first).then_some(first)
+                    let is_known = meta.baseline.raw() != BASELINE_NOT_KNOWN;
+                    (is_known && meta.first_baseline != first).then_some(first)
                 });
                 if let Some(first) = first {
                     self.save_meta(slot);
@@ -466,7 +467,7 @@ impl CoreLayoutDriver {
                         width: meta.size.width.raw(),
                         height: meta.size.height.raw(),
                     },
-                    baseline: meta.baseline.raw().clamp(0, meta.size.height.raw()),
+                    baseline: meta.baseline.raw(),
                     first_line,
                     #[cfg(exact_text_fit)]
                     shrunk,

@@ -71,22 +71,76 @@ pub fn record_passes<T: Sync>(
     })
 }
 
-/// Immutable work on retained resources. The exclusive borrow prevents
-/// replacement of any validated binding or device generation between replays.
-pub struct CommandTemplate<'a, D> {
-    device: &'a mut D,
+/// Validation state for one native executor. New handles cannot replace live
+/// or retired indices. Only destruction and changes to registration invalidate
+/// retained bindings within a generation.
+#[derive(Default)]
+pub struct ReplayState {
+    owner: std::sync::Arc<()>,
+    revision: u64,
+}
+
+pub struct ReplayStamp {
+    owner: std::sync::Arc<()>,
+    generation: u32,
+    revision: u64,
+}
+
+impl ReplayState {
+    pub fn invalidate(&mut self) {
+        if let Some(next) = self.revision.checked_add(1) {
+            self.revision = next;
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    pub fn stamp(&self, generation: u32) -> ReplayStamp {
+        ReplayStamp {
+            owner: self.owner.clone(),
+            generation,
+            revision: self.revision,
+        }
+    }
+}
+
+impl ReplayStamp {
+    /// A foreign device can have identical handle numbers and generation.
+    /// Keeping the allocation alive also prevents address reuse after drop.
+    pub fn check(
+        &mut self,
+        state: &ReplayState,
+        generation: u32,
+        validate: impl FnOnce() -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        if self.generation != generation || !std::sync::Arc::ptr_eq(&self.owner, &state.owner) {
+            return Err(Refusal {
+                command_index: 0,
+                reason: "prepared commands belong to another device or generation; fix: prepare again on this device".into(),
+            });
+        }
+        if self.revision != state.revision {
+            validate()?;
+            self.revision = state.revision;
+        }
+        Ok(())
+    }
+}
+
+/// A recording that can outlive the borrow of its executor. Poll the executor
+/// for each submission's replies, including refusals after invalidation.
+pub struct PreparedCommands<'a, D> {
     frame: Cow<'a, Frame>,
     submit: Box<ReplayFn<D>>,
 }
-type ReplayFn<D> = dyn Fn(&mut D, SubmissionId, &Frame);
+type ReplayFn<D> = dyn FnMut(&mut D, SubmissionId, &Frame);
 
-impl<'a, D: Device> CommandTemplate<'a, D> {
-    /// Executor hook. Call after backend validation. The callback must still
-    /// check device loss and use the normal submission and retirement paths.
+impl<'a, D: Device> PreparedCommands<'a, D> {
+    /// Executor hook. The callback must verify the device and its validation
+    /// state before submitting through the normal retirement path.
     pub fn checked(
-        device: &'a mut D,
         frame: impl Into<Cow<'a, Frame>>,
-        submit: impl Fn(&mut D, SubmissionId, &Frame) + 'static,
+        submit: impl FnMut(&mut D, SubmissionId, &Frame) + 'static,
     ) -> Result<Self, Refusal> {
         let frame = frame.into();
         for (i, c) in frame.commands.iter().enumerate() {
@@ -100,13 +154,39 @@ impl<'a, D: Device> CommandTemplate<'a, D> {
             }
         }
         Ok(Self {
-            device,
             frame,
             submit: Box::new(submit),
         })
     }
+    pub fn replay(&mut self, device: &mut D, id: SubmissionId) {
+        (self.submit)(device, id, &self.frame);
+    }
+    pub fn into_frame(self) -> Frame {
+        self.frame.into_owned()
+    }
+}
+
+/// Immutable work on retained resources with an exclusive device borrow.
+pub struct CommandTemplate<'a, D> {
+    device: &'a mut D,
+    prepared: PreparedCommands<'a, D>,
+}
+
+impl<'a, D: Device> CommandTemplate<'a, D> {
+    /// Executor hook. Call after backend validation. The callback must still
+    /// check device loss and use the normal submission and retirement paths.
+    pub fn checked(
+        device: &'a mut D,
+        frame: impl Into<Cow<'a, Frame>>,
+        submit: impl Fn(&mut D, SubmissionId, &Frame) + 'static,
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            device,
+            prepared: PreparedCommands::checked(frame, submit)?,
+        })
+    }
     pub fn replay(&mut self, id: SubmissionId) {
-        (self.submit)(self.device, id, &self.frame);
+        self.prepared.replay(self.device, id);
     }
     pub fn poll(&mut self) -> Vec<Reply> {
         self.device.poll()
@@ -114,6 +194,6 @@ impl<'a, D: Device> CommandTemplate<'a, D> {
     /// Returns the original owned frame or clones a borrowed one. To reuse a
     /// borrowed recording without copying, drop the template and bind it again.
     pub fn into_frame(self) -> Frame {
-        self.frame.into_owned()
+        self.prepared.into_frame()
     }
 }

@@ -192,6 +192,43 @@ fn starts_no_program(id: &str, grants: &[GrantSpec], target: Target) -> Option<S
     ))
 }
 
+fn command_refusal(views: &[ViewDecl], target: Target) -> Option<String> {
+    if !matches!(target, Target::Ios | Target::Macos | Target::Tvos) {
+        return None;
+    }
+    for view in views {
+        for command in view.commands.iter().filter(|c| c.answers()) {
+            let name = command.name.as_str();
+            if target == Target::Tvos {
+                return Some(format!(
+                    "`{}.{name}` cannot answer its caller on tvos. Declare the command without `->` and send the value in an event.",
+                    view.name
+                ));
+            }
+            // Swift distinguishes argument labels, but an unqualified Props.self
+            // in the decoder can also name a method with parameters.
+            let conflicts = match name {
+                "Props" => true,
+                _ if !command.args.is_empty() => false,
+                "destroy" | "view" => true,
+                "keyView" => target == Target::Macos,
+                "contentScrollView" | "containerAutoresizingMask" => target == Target::Ios,
+                _ => view.events.iter().any(|event| {
+                    event.payload == TypeRef::Unit && codegen::swift_event(&event.name) == name
+                }),
+            };
+            if conflicts {
+                return Some(format!(
+                    "`{}.{name}` conflicts with a Swift view member on {}. Rename the command.",
+                    view.name,
+                    target.as_str()
+                ));
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn add_sources(
     root: &Path,
     targets: &[Target],
@@ -199,10 +236,6 @@ pub(super) fn add_sources(
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let provider = &mut schema.providers[0];
-    let answering = schema.views.iter().find_map(|view| {
-        let command = view.commands.iter().find(|command| command.answers())?;
-        Some((&view.name, &command.name))
-    });
     for target in Target::ALL {
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
@@ -241,11 +274,8 @@ pub(super) fn add_sources(
         {
             refusal = Some(reason);
             vec![]
-        } else if let Some((view, command)) = answering.filter(|_| target.is_apple()) {
-            refusal = Some(format!(
-                "`{view}.{command}` cannot answer its caller on {}. The web, Android and Linux return its value. For this host, declare the command without `->` and send the value in an event.",
-                target.as_str()
-            ));
+        } else if let Some(reason) = command_refusal(&schema.views, target) {
+            refusal = Some(reason);
             vec![]
         } else if targets.contains(&target) {
             match apple::check_provider_requirements(&schema.slices[0].grants, target)

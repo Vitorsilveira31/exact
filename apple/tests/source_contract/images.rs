@@ -58,11 +58,16 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
     assert!(sched.contains("flight.attachTaskIfLive("));
 
     // D2: quiet-band-safe scroll reprioritization, ImageDecodeScheduler.updatePriority, and bounded backoff.
-    let scroll_rebalance = reports
+    let scrolling = reports
+        .split_once("func scrollViewDidScroll(")
+        .and_then(|(_, body)| body.split_once("\n  }"))
+        .expect("Reports.swift must handle scroll movement")
+        .0;
+    let scroll_rebalance = scrolling
         .find("rebalanceImagePriorities(self)")
         .expect("Reports.swift must rebalance image priorities during scroll");
-    let enqueue_scroll = reports
-        .find("enqueueScroll(scroll,")
+    let enqueue_scroll = scrolling
+        .find("enqueueScroll(")
         .expect("Reports.swift must call enqueueScroll");
     assert!(
         scroll_rebalance < enqueue_scroll,

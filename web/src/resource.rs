@@ -300,6 +300,7 @@ impl<'a> NodeContext<'a> {
         let mut always_shown = false;
         let mut sizing = String::new();
         let mut sheet_visit = None;
+        let mut sheet_limit = String::new();
         let sheets = split::declared_sheets(plan) && plan.facts.cold_region.is_none();
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
@@ -587,6 +588,9 @@ impl<'a> NodeContext<'a> {
                     if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                         return Ok(());
                     }
+                    if prop == PropId::NavigationDetent && split::limits_stops(plan, node_site) {
+                        sheet_limit = format!(",{}", keep(census, value.clone())?);
+                    }
                     if let Some(field) = head {
                         let value = crate::head::expression(plan, census, prop, value)?;
                         let value = keep(census, value)?;
@@ -598,9 +602,7 @@ impl<'a> NodeContext<'a> {
                         let value = keep(census, value)?;
                         let declared = sheets
                             && !split::top_only(plan)
-                            && (!split::owns_modal_presentation(plan, node_site)
-                                || props::direct(plan, node_site, PropId::NavigationPresentation)
-                                    == Some("modal"));
+                            && split::presents_declared(plan, node_site);
                         let entry = (declared || split && !plan.route_splits.is_empty())
                             .then(|| split::visit_entry(plan, scope, node.arm))
                             .flatten();
@@ -655,6 +657,9 @@ impl<'a> NodeContext<'a> {
                         editor.push_str(&format!(",{field}:{}", keep(census, value)?));
                     } else if prop == PropId::Decorations {
                         editor.push_str(&format!(",decorations:{}", keep(census, value)?));
+                    } else if prop == PropId::NavigationDetent
+                        && !split::owns_stops(plan, node_site)
+                    {
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -1179,7 +1184,7 @@ impl<'a> NodeContext<'a> {
             };
             let row = part.wrap(plan, id, row);
             let row = match sheet_visit {
-                Some(visit) => format!("routeSheet({visit},{row})"),
+                Some(visit) => format!("routeSheet({visit},{row}{sheet_limit})"),
                 None => row,
             };
             if let Some((shapes, site)) = shape {

@@ -1,6 +1,7 @@
 @MainActor func installMacDocumentCommands() {
   let item = macMenuSection("File", title: macMenuTitle("File"))
   NSApp.mainMenu?.insertItem(item, at: 1)
+  installPackageCommands()
   item.submenu?.addItem(
     withTitle: macMenuTitle("Save"), action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
   item.submenu?.addItem(

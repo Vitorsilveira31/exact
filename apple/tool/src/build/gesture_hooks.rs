@@ -6,6 +6,7 @@ use crate::build::{core_product::Selected, prebuilt::Recipe};
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
 typedef void (*ExactGestureCommitEmit)(void *, uint64_t, uint32_t, const uint8_t *, size_t);\n\
+typedef void (*ExactReorderShiftEmit)(void *, uint64_t, double, double);\n\
 typedef void (*ExactReorderOffsetEmit)(void *, uint64_t, double);\n\
 typedef void (*ExactReorderTargetEmit)(void *, uint64_t, const uint8_t *, size_t);\n\
 typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
@@ -37,7 +38,7 @@ void exact_gesture_reorder_reject_hold(void *, double);\n\
 void exact_gesture_reorder_cancel(void *, double);\n\
 bool exact_gesture_reorder_autoscroll(void *, uint64_t *, uint32_t *, double *);\n\
 bool exact_gesture_reorder_lifted(void *, double, uint64_t *, double *);\n\
-bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderOffsetEmit);\n\
+bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderShiftEmit);\n\
 void exact_gesture_reorder_companions(void *, void *, ExactReorderOffsetEmit);\n\
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";

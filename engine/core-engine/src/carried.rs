@@ -533,9 +533,16 @@ pub(super) fn transform_row(
         }
     }
     #[cfg(not(exact_android_canvas))]
-    if let Some([x, y]) = pivot.map(|pivot| pivot.at) {
-        tx += x * (1. - scale);
-        ty += y * (1. - scale_y);
+    if let Some(pivot) = pivot {
+        tx += pivot.at[0] * (1. - scale);
+        if policy.transitions & 9 == 8 {
+            // The new scale applies immediately, even to the first frame of a height transition.
+            // Keep the part that depends on the displayed height separate from the fixed offset.
+            ty += pivot.length[1] * (1. - scale_y);
+            ty_pct += pivot.percent[1] * (1. - scale_y);
+        } else {
+            ty += pivot.at[1] * (1. - scale_y);
+        }
         // Recomputing the pivot on resize is not a translate transition. The pivot follows the
         // clock of the scale or of the height.
         policy.transitions &= !4;
@@ -1120,10 +1127,27 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+/// The text of a meter: the text it already has, else a nonempty `aria-valuetext`.
+#[cfg(any(test, exact_mac_meter))]
+pub(super) fn meter_text(
+    text: Option<String>,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    if text.is_some() {
+        return Ok(text);
+    }
+    set.and_then(|set| column_text(set, PropId::AccessibilityValueText))
+        .filter(|words| !words.with_str(str::is_empty))
+        .map(|words| words.try_string())
+        .transpose()
+}
+
 #[cfg(test)]
 mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
+#[cfg(test)]
+mod meter_tests;
 
 /// The title of an element. AppKit also takes the description, which follows it after a NUL.
 #[cfg(any(

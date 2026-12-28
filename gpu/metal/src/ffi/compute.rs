@@ -66,20 +66,27 @@ pub(crate) fn compute_bind(
     enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
     slot: u8,
     b: &Bound,
+    offsets: &[u32],
 ) {
     let s = slot as usize;
     // SAFETY: verified compute stage map bounds each typed slot; binding creation retains each resource.
     unsafe {
         match b {
-            Bound::Buffer(buf, off, _) => enc.setBuffer_offset_atIndex(Some(buf), *off, s),
+            Bound::Buffer(buf, off, _) => {
+                enc.setBuffer_offset_atIndex(Some(buf), off.resolve(offsets), s)
+            }
             Bound::Heap(heap) => {
                 let Heap { textures, ids } = &**heap;
                 // Tier 2 argument buffers contain one MTLResourceID per
-                // Naga argument wrapper. The group retains all four views.
+                // Naga argument wrapper. The group retains all views.
                 for tex in textures {
                     enc.useResource_usage(ProtocolObject::from_ref(&**tex), MTLResourceUsage::Read);
                 }
-                enc.setBytes_length_atIndex(NonNull::from(&ids[0]).cast(), size_of_val(ids), s);
+                enc.setBytes_length_atIndex(
+                    NonNull::from(&ids[0]).cast(),
+                    size_of_val(ids.as_ref()),
+                    s,
+                );
             }
             Bound::Texture(tex) => enc.setTexture_atIndex(Some(tex), s),
             Bound::Sampler(samp) => enc.setSamplerState_atIndex(Some(samp), s),

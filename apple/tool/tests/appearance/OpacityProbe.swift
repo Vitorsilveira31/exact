@@ -76,13 +76,18 @@ struct OpacityProbe {
     check(fill.superlayer === host.layer, "unfaded row lost its independent background")
     // Offscreen rendering samples model values. Apply the held additive offsets at that instant.
     let preview = ReorderPreview()
-    preview.updateRows(host, [], [1: 44])
+    preview.updateRows(host, [], [1: CGPoint(x: 20, y: 44)])
     for layer in preview.displaced {
       let hold = layer.animation(forKey: "exact.reorder") as! CABasicAnimation
-      layer.position.y += hold.toValue as! CGFloat
+      let delta = hold.toValue as! CGPoint
+      layer.position.x += delta.x
+      layer.position.y += delta.y
     }
-    check(red(10, 64) == 0 && red(10, 108) == 255, "44-point reorder moved the fill twice")
+    check(
+      red(30, 64) == 0 && red(30, 108) == 255 && red(10, 64) == 255,
+      "reorder must shift the fill once on each axis")
     for layer in preview.displaced {
+      layer.position.x -= 20
       layer.position.y -= 44
     }
     preview.updateRows(host, [], [:])
@@ -341,6 +346,10 @@ struct OpacityProbe {
     move(60, whole: true)
     check(layer.position == center && layer.transform.m41 == 60, "layout lost the model")
     move(30)
+    host.retireTransform(1, keepingDisplay: true)
+    check(layer.transform.m41 == 30, "departure reset the visible transform")
+    check(
+      TransformHost.attached(to: host)?.release(1) == false, "departure kept the transform active")
     host.resetRecycledTransformView(1, box)
     check(box.frame == frame, "reuse kept the offset")
     move(30)

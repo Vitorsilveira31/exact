@@ -185,6 +185,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_shared_elements)',
   'cfg(exact_route_sheets)',
   'cfg(exact_full_size_sheets)',
+  'cfg(exact_sheet_stops)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
   'cfg(exact_option_groups)',

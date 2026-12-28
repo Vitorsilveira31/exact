@@ -859,6 +859,7 @@ internal fun SceneState.drawHighlight(canvas: ExactCanvasView, target: Canvas, n
 /** Whether [node] shows a part of the selection. */
 internal fun SceneState.highlights(canvas: ExactCanvasView, node: SceneNode) = selection?.let { it.on(canvas) && it.shows(node) } == true
 
+internal val SceneState.isSelecting get() = selection != null || held != null
 internal val SceneState.selectionScrolls get() = selection?.scrolls == true
 
 internal fun SceneState.drawHandles(canvas: ExactCanvasView, target: Canvas) {

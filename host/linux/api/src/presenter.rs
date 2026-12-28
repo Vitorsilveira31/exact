@@ -20,13 +20,22 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust modules or queries, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `app.ts` or `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
+}
+
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust modules or queries, live activities, signed updates, server regions or a game. The clipboard package counts as a Rust module, except in an app with a collection. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+
+/// Whether an action hears what is selected in a paragraph, or clears it.
+pub(super) fn text_selection(plan: &Plan) -> bool {
+    let mut handlers = plan.handlers.iter();
+    handlers.any(|h| h.event == exact_plan::EventKind::Selectionchange)
+        || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
 
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
@@ -155,6 +164,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if exact_core_plan::pointer_events(plan) {
         protocol.push_str("-pointers");
     }
+    if text_selection(plan) {
+        protocol.push_str("-selection");
+    }
     if shows_picker(plan) {
         protocol.push_str("-picker");
     }
@@ -162,6 +174,23 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
         protocol.push_str("-clock");
     }
     protocol
+}
+
+/// Whether the presenter that an app builds for its modules or the clipboard links the window's
+/// commands and facts. One with app.ts, a collection or reminders has rules of its own.
+pub fn module_commands(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    if let Some(Payload::Providers(data)) = &app.payload {
+        let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
+        return data.collection.is_none()
+            && data.module.is_none()
+            && !super::providers::reminders(plan)
+            && !commands(plan).open_window
+            && (interactions(plan, false).collection_commands
+                || sources.any(|name| matches!(name, "exactPage" | "exactViewport")));
+    }
+    let _ = (app, plan);
+    false
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
@@ -435,7 +464,7 @@ impl Provider {
         }
     }
 
-    /// Whether this presenter links the pointer events.
+    /// Whether this presenter links the pointer events and the selection of paragraphs.
     pub(super) fn sends_pointers(self) -> bool {
         match self.base() {
             Self::Commands => true,

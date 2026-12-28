@@ -277,8 +277,16 @@ final class Observe: XCTestCase {
       XCTAssertEqual(
         XCTWaiter.wait(for: [wait], timeout: 6), .completed, "\(message): \(log.label)", line: line)
     }
+    func rowFrame(_ row: String) -> CGRect {
+      let labels = [
+        "ltr": "Word ltr", "rtl": "Word rtl", "Moved": "Closed by its offset",
+        "Resized": "Closed by its actions",
+      ]
+      if let label = labels[row] { return app.staticTexts[label].frame }
+      return app.descendants(matching: .any)[row].firstMatch.frame
+    }
     func drag(_ row: String, _ x: CGFloat, _ y: CGFloat = 0) {
-      let frame = app.descendants(matching: .any)[row].firstMatch.frame
+      let frame = rowFrame(row)
       let middle = min(max(frame.midX, 130), app.frame.width - 130)
       let from = app.coordinate(withNormalizedOffset: .zero)
         .withOffset(CGVector(dx: middle - x / 2, dy: frame.midY))
@@ -300,7 +308,11 @@ final class Observe: XCTestCase {
     settle("a drag back closes the row", [("Oats", "closed")])
     drag("Eggs", -110)
     settle("the first row opens again", [("Eggs", "open")])
-    app.buttons["Eggs-delete"].tap()
+    func tapAction(_ row: String, x: CGFloat) {
+      let frame = rowFrame(row)
+      app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: frame.midY)).tap()
+    }
+    tapAction("Eggs", x: app.frame.width - 40)
     settle("a deleted row says that it closed", [("Eggs", "closed")])
     drag("Plums", -300)
     let gone = NSPredicate(format: "exists == false")
@@ -318,17 +330,40 @@ final class Observe: XCTestCase {
     }
     drag("ltr", 150)
     settle("the leading action shows", [("ltr", "open")])
-    app.buttons["pin-ltr"].tap()
+    tapAction("ltr", x: 30)
     settle("a choice closes the row", [("ltr!", ""), ("ltr", "closed")])
 
     drag("Dal", 110)
     settle("a right-to-left row shows Delete at its left", [("Dal", "open")])
     app.staticTexts["Away"].tap()
     settle("its start is at the right", [("Dal", "closed")])
+    drag("Oats", -110)
+    settle("the card opens", [("Oats", "open")])
+    drag("rtl", 0, -70)
+    settle("the page closes the card", [("Oats", "closed")])
+    drag("rtl", 0, 70)
+    drag("ltr", -150)
+    settle("open before page scroll", [("ltr", "open")])
+    drag("rtl", 0, -70)
+    settle("the page closes the row", [("ltr", "closed")])
+    drag("rtl", 0, 70)
     drag("Moved", -110)
-    settle("the app closes a row by its offset", [("Moved", "open"), ("Moved", "closed")])
+    settle(
+      "the app closes a row by its offset",
+      [
+        ("Moved", "open"), ("Moved", "closed"), ("direct", "40"), ("smooth", "40"),
+      ])
     drag("Resized", -110)
-    settle("a row closes as its actions change", [("Resized", "open"), ("Resized", "closed")])
+    settle(
+      "only the swipe ends a scroll",
+      [
+        ("Resized", "open"), ("end!", ""), ("Resized", "closed"), ("direct", "0"), ("smooth", "0"),
+      ])
+    app.buttons["expose"].tap()
+    settle("the app opens a row", [("Moved", "open")])
+    drag("rtl", 0, -70)
+    settle("the page closes the written row", [("Moved", "closed")])
+    drag("rtl", 0, 70)
     drag("Rye", -110)
     settle("a row of a plain list opens", [("Rye", "open")])
     app.buttons["Rye-delete"].tap()

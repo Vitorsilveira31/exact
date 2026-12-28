@@ -115,6 +115,8 @@ pub use host_commands::{
     scroll_delta, EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition,
     ShareRequest, TextRange, TextReplacement, NO_DOCUMENT_SCROLLER,
 };
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+mod content_box;
 #[cfg(exact_live_reads)]
 mod feeds;
 mod input;

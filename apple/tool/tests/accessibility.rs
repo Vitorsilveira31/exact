@@ -474,6 +474,33 @@ fn native_editors_keep_their_descriptions() -> Result<()> {
     device.delete()
 }
 
+#[test]
+#[ignore = "searches UIKit's custom rotor on a simulator"]
+fn rotor_follows_current_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor")?,
+        serde_json::json!([
+            {"next":"B","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches from a pushed page and a presented sheet on a simulator"]
+fn rotor_follows_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-pages")?,
+        serde_json::json!([
+            {"name":"Page","next":true,"previous":true},
+            {"name":"Sheet","next":true,"previous":true},
+        ])
+    );
+    Ok(())
+}
+
 /// Runs the checks of one fixture in its app, and gives what they recorded.
 fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let product = build::build_app_core_from(
@@ -483,7 +510,11 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
             reference: false,
         },
         app,
-        &root().join(format!("apple/tool/tests/accessibility/{app}.contract")),
+        &root().join(if app == "a-rotor" {
+            "apps/apple-list/a-rotor.contract".to_owned()
+        } else {
+            format!("apple/tool/tests/accessibility/{app}.contract")
+        }),
     )?;
     let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
     let report = device.install(&product).and_then(|()| {

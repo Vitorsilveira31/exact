@@ -879,7 +879,7 @@ fn an_installed_microphone_checks_on_android_and_the_web() {
 }
 
 #[test]
-fn installed_documents_edit_a_file_and_a_folder_on_android_alone() {
+fn installed_documents_edit_text_on_apple_and_android_and_folders_on_android() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
@@ -895,15 +895,26 @@ fn installed_documents_edit_a_file_and_a_folder_on_android_alone() {
     };
     let (passed, said) = run(&["module", "install", "documents"]);
     assert!(passed, "{said}");
-    write(
-        "app.contract",
-        include_str!("../../../modules/schema/src/local/install/documents/editor.contract"),
-    );
-    let (passed, said) = run(&["check", "android"]);
-    assert!(!passed && said.contains("storage.documents"), "{said}");
+    let text = include_str!("../../../modules/schema/src/local/install/documents/text.contract");
+    write("app.contract", text);
+    for host in ["android", "ios", "macos"] {
+        let (passed, said) = run(&["check", host]);
+        assert!(
+            !passed && said.contains("storage.documents"),
+            "{host}: {said}"
+        );
+    }
     write(
         "app.json",
         r#"{"app":{"id":"example.editor","name":"Editor"},"packages":["local/documents"],"grants":["storage.documents"]}"#,
+    );
+    for host in ["android", "ios", "macos"] {
+        let (passed, said) = run(&["check", host]);
+        assert!(passed, "{host}: {said}");
+    }
+    write(
+        "app.contract",
+        include_str!("../../../modules/schema/src/local/install/documents/editor.contract"),
     );
     let (passed, said) = run(&["check", "android"]);
     assert!(passed, "{said}");
@@ -912,6 +923,12 @@ fn installed_documents_edit_a_file_and_a_folder_on_android_alone() {
         let named = said.contains("contract-module-target-unsupported")
             && said.contains("local/documents")
             && said.contains(&format!("`{host}`"));
+        if matches!(host, "ios" | "macos") {
+            assert!(
+                said.contains("addDocument") && said.contains("openDocuments"),
+                "{said}"
+            );
+        }
         assert!(!passed && named, "{host}: {said}");
     }
 

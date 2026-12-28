@@ -38,7 +38,7 @@ final class AppDelegate: UIResponder { var hearsReminders = false }
   func destroy() {}
 }
 @MainActor class ExactNativeInstance {
-  func command(_: String, args: [String: Any]) throws -> Any? { nil }
+  func commandReply(_: String, args: [String: Any]) throws -> Data { Data() }
 }
 final class Recorder: ExactModule { var launches = 0 }
 @MainActor func recorder(_ host: AppModuleHost?) -> Recorder? {

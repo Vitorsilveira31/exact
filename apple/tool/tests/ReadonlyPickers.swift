@@ -58,7 +58,6 @@ final class Observe: XCTestCase {
     clock.tap()
     XCTAssertTrue(wheel.waitForExistence(timeout: 5), app.debugDescription)
     wheel.adjust(toPickerWheelValue: "11")
-    app.navigationBars["Clock"].buttons["Done"].tap()
     holds("2026-03-12 11:00")
 
     // The app locks both inputs one second after the time becomes 11:00.

@@ -570,3 +570,61 @@ fn a_refused_request_excuses_no_call_that_waited_for_another() {
         assert!(failure.contains("a fault of the app"), "{failure}");
     }
 }
+
+#[test]
+fn local_dates_follow_each_tests_zone_in_functions_and_actors() {
+    let build = crate::cli::AppBuilder {
+        typescript: |input| {
+            let source = std::fs::read_to_string(input.app.join("app.ts")).unwrap();
+            exact_js_ibex_compile::compile_module("app.ts", &source)
+                .map(|module| {
+                    module
+                        .with_grants(exact_js_api::StatelessGrants::CLOCK)
+                        .bytes
+                })
+                .map_err(|e| e.to_string())
+        },
+        ..HTTP
+    };
+    let rows = reported_with(
+        build,
+        &[
+            (
+                "app.json",
+                r#"{"app":{"id":"dev.exact.date","name":"Date"},
+  "dataActor":{"scope":"session-reset","sources":["actor"]}}"#,
+            ),
+            (
+                "app.ts",
+                r#"const winter = new Date(2025, 0, 1).getUTCHours();
+export function probe() {
+  const summer = new Date(1754762011000);
+  return [winter, summer.getHours(), summer.getTimezoneOffset()].join(",");
+}
+export function actor() { return probe(); }"#,
+            ),
+            (
+                "app.contract",
+                r#"component App:
+  resource a = probe() as shape string
+  resource b = actor() as shape string
+  view:
+    text `${a} ${b}` testId="dates"
+"#,
+            ),
+            (
+                "app.test.contract",
+                r#"test "default":
+  expect text "dates" == "0,17,0 0,17,0"
+test "Pacific":
+  time-zone "America/Los_Angeles"
+  expect text "dates" == "8,10,420 8,10,420"
+  reload
+  expect text "dates" == "8,10,420 8,10,420"
+"#,
+            ),
+        ],
+    );
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
+}

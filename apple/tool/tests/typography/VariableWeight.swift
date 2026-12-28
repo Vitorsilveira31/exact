@@ -13,6 +13,7 @@ struct VariableWeight {
     let regular = CTFontCreateWithFontDescriptor(desc, 17, nil)
     let family = CTFontCopyFamilyName(regular) as String
     let tag = NSNumber(value: UInt32(0x7767_6874))
+    let optical = NSNumber(value: UInt32(0x6f70_737a))
 
     func width(_ font: CTFont) -> Double {
       let text = NSAttributedString(string: "Weight", attributes: [.font: font])
@@ -30,6 +31,7 @@ struct VariableWeight {
           let axes = CTFontCopyVariation(font) as? [NSNumber: NSNumber]
           precondition(
             (axes?[tag]?.uint32Value ?? 400) == expected, "stack \(stack), weight \(weight)")
+          precondition(axes?[optical] == 17, "stack \(stack), weight \(weight)")
           if expected == 400 {
             precondition(abs(width(font) - width(regular)) < 1.0 / 64)
           }

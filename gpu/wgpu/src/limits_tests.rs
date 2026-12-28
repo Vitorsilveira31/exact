@@ -140,14 +140,20 @@ fn a_storage_format_outside_core_webgpu_is_refused_by_name() {
                 kind,
                 visibility: Stages::Compute,
             };
-            let frame = Frame {
-                commands: vec![Command::CreateBindGroupLayout(
-                    Handle::new(0, 1),
-                    vec![entry],
-                )],
-                bytes: vec![],
-            };
-            device.check_limits(&frame, &device.raw.limits())
+            let handle = Handle::new(0, 1);
+            let [fixed, dynamic] = [
+                Command::CreateBindGroupLayout(handle, vec![entry.clone()]),
+                Command::CreateDynamicBindGroupLayout(handle, vec![entry], vec![]),
+            ]
+            .map(|command| {
+                let frame = Frame {
+                    commands: vec![command],
+                    bytes: vec![],
+                };
+                device.check_limits(&frame, &device.raw.limits())
+            });
+            assert_eq!(fixed, dynamic);
+            fixed
         };
         use BindingKind::*;
         assert_eq!(check(Format::Rgba16Float), Ok(()));

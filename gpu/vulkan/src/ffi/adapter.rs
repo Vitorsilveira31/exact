@@ -1,9 +1,11 @@
 use super::*;
 use crate::profile::{Features, Path, Profile};
-use exact_gpu_device::{Capabilities, Capability};
+use exact_gpu_device::{
+    AtlasDesc, AtlasFallback, Capabilities, Capability, Format, Size, TextureDesc, TextureUsage,
+};
 
 impl VulkanAdapter {
-    /// Whether a native four-view texture heap can use nonuniform indexing.
+    /// Whether a native texture heap can use nonuniform indexing.
     pub fn supports_texture_heap(&self) -> bool {
         self.adapter.sampled_indexing
     }
@@ -27,6 +29,27 @@ impl VulkanAdapter {
         self.adapter.visibility.into()
     }
 
+    /// Whether compute can use atomic operations on R32Uint storage textures.
+    /// Sparse residency depends on the format and usages as well.
+    pub fn supports_image_atomic32(&self) -> bool {
+        self.adapter.image_atomic32
+    }
+
+    /// Query geometry for the selected format and usage before device creation.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> std::result::Result<Size, AtlasFallback> {
+        atlas_geometry(
+            &self.instance,
+            self.adapter.physical,
+            self.adapter.sparse_images,
+            format,
+            usage,
+        )
+    }
+
     /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
     /// The extent, page budget, opaque mip tail or metadata can still require
     /// dense storage. The result of create_depth_atlas is authoritative.
@@ -42,6 +65,64 @@ impl VulkanAdapter {
     pub fn supported_capabilities(&self) -> Capabilities {
         self.adapter.profile.supported_capabilities()
     }
+}
+
+impl Context {
+    pub(crate) fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> std::result::Result<Size, AtlasFallback> {
+        atlas_geometry(
+            &self.instance,
+            self.physical,
+            self.sparse_images,
+            format,
+            usage,
+        )
+    }
+}
+
+fn atlas_geometry(
+    instance: &Instance,
+    physical: vk::PhysicalDevice,
+    enabled: bool,
+    format: Format,
+    usage: TextureUsage,
+) -> std::result::Result<Size, AtlasFallback> {
+    if !AtlasDesc::supports(format, usage) {
+        return Err(AtlasFallback::UnsupportedFormat);
+    }
+    if !enabled {
+        return Err(AtlasFallback::UnsupportedDevice);
+    }
+    let desc = TextureDesc {
+        format,
+        usage,
+        ..exact_gpu_device::atlas_texture(Size {
+            width: 1,
+            height: 1,
+        })
+    };
+    // SAFETY: The physical device belongs to this instance. The query uses
+    // the same image type, sample count, tiling and usage as creation.
+    let formats = unsafe {
+        instance
+            .raw
+            .get_physical_device_sparse_image_format_properties(
+                physical,
+                crate::convert::format(format),
+                vk::ImageType::TYPE_2D,
+                vk::SampleCountFlags::TYPE_1,
+                crate::convert::texture_usage(&desc, instance.platform.is_some()),
+                vk::ImageTiling::OPTIMAL,
+            )
+    };
+    if formats.is_empty() {
+        return Err(AtlasFallback::UnsupportedFormat);
+    }
+    let aspect = crate::sparse::aspect(format);
+    crate::sparse::tile_size(&formats, aspect).ok_or(AtlasFallback::UnsupportedLayout)
 }
 
 pub(super) struct Adapter {
@@ -60,6 +141,9 @@ pub(super) struct Adapter {
     pub rate_2x2: bool,
     pub visibility: crate::VisibilityReduction,
     pub sampled_indexing: bool,
+    pub image_atomic32: bool,
+    pub sparse_images: bool,
+    pub sparse_buffer: bool,
     pub sparse_depth: Option<exact_gpu_device::Size>,
     pub extended_storage: bool,
     pub max_buffer_size: u64,
@@ -211,7 +295,8 @@ impl Adapter {
             }
             #[cfg(test)]
             crate::profile_tests::restrict(&mut profile);
-            if !timeline {
+            // PowerVR's driver keeps a thread for timeline semaphores, which works in every frame.
+            if !timeline || cfg!(target_os = "android") {
                 profile.completion = Path::Legacy;
             }
 
@@ -284,6 +369,17 @@ impl Adapter {
                 image,
                 format,
             );
+            let queue = queue_families[family as usize].queue_flags;
+            let sparse_images =
+                crate::sparse::supported(&features.core, &properties.sparse_properties, queue);
+            let sparse_buffer = features.core.sparse_binding != 0
+                && features.core.sparse_residency_buffer != 0
+                && properties.sparse_properties.residency_non_resident_strict != 0
+                && queue.contains(vk::QueueFlags::SPARSE_BINDING);
+            let depth = exact_gpu_device::depth_atlas_texture(Size {
+                width: 1,
+                height: 1,
+            });
             Ok(Self {
                 physical,
                 family,
@@ -293,30 +389,20 @@ impl Adapter {
                 rate_2x2: rate.pipeline_fragment_shading_rate != 0
                     && rate::supports_2x2(instance, physical),
                 visibility,
-                sparse_depth: if crate::sparse::supported(
-                    &features.core,
-                    &properties.sparse_properties,
-                    queue_families[family as usize].queue_flags,
-                ) {
-                    // The extent does not enter the format query. Use the same
-                    // copy, sampling and attachment flags as atlas creation.
-                    let desc = exact_gpu_device::depth_atlas_texture(exact_gpu_device::Size {
-                        width: 1,
-                        height: 1,
-                    });
-                    crate::sparse::tile_size(
-                        &driver.get_physical_device_sparse_image_format_properties(
-                            physical,
-                            crate::convert::format(desc.format),
-                            vk::ImageType::TYPE_2D,
-                            vk::SampleCountFlags::TYPE_1,
-                            crate::convert::texture_usage(&desc, false),
-                            vk::ImageTiling::OPTIMAL,
-                        ),
-                    )
-                } else {
-                    None
-                },
+                image_atomic32: driver
+                    .get_physical_device_format_properties(physical, vk::Format::R32_UINT)
+                    .optimal_tiling_features
+                    .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC),
+                sparse_images,
+                sparse_buffer,
+                sparse_depth: atlas_geometry(
+                    instance,
+                    physical,
+                    sparse_images,
+                    depth.format,
+                    depth.usage,
+                )
+                .ok(),
                 extended_storage: features.core.shader_storage_image_extended_formats != 0,
                 sampled_indexing: indexing.shader_sampled_image_array_non_uniform_indexing != 0
                     && features.core.shader_sampled_image_array_dynamic_indexing != 0,
@@ -425,8 +511,9 @@ impl Adapter {
             }
         }
         let features = vk::PhysicalDeviceFeatures::default()
-            .sparse_binding(self.sparse_depth.is_some())
-            .sparse_residency_image2_d(self.sparse_depth.is_some())
+            .sparse_binding(self.sparse_images || self.sparse_buffer)
+            .sparse_residency_image2_d(self.sparse_images)
+            .sparse_residency_buffer(self.sparse_buffer)
             .shader_int64(self.visibility.supports_buffer_atomic64())
             .robust_buffer_access(true)
             .shader_sampled_image_array_dynamic_indexing(self.sampled_indexing)

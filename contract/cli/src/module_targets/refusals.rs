@@ -29,6 +29,12 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::list_rotors,
+        site: |sites| sites.list_rotors,
+        message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
+    },
+    AppleOnly {
         hosts: (&["macos"], "a macOS"),
         used: |plan| plan.nodes.iter().any(|node| {
             exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")

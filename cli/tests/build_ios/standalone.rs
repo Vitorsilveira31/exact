@@ -344,6 +344,43 @@ fn a_module_launch_links_with_the_sdk_unless_it_needs_background_tasks() {
 }
 
 #[test]
+fn a_short_health_purpose_warns_in_the_check_and_the_build() {
+    let probe =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures/sleep-probe");
+    let field = "apple.permissions.NSHealthShareUsageDescription";
+    for (purpose, warns) in [("Shows sleep.", true), ("Shows how long you slept.", false)] {
+        let app = TempDir::new().unwrap();
+        fs::create_dir_all(app.path().join("modules/sleep/ios")).unwrap();
+        for file in [
+            "app.contract",
+            "app.ts",
+            "modules/sleep/module.contract",
+            "modules/sleep/ios/Sleep.swift",
+        ] {
+            fs::copy(probe.join(file), app.path().join(file)).unwrap();
+        }
+        let manifest = fs::read(probe.join("app.json")).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        manifest["apple"]["permissions"]["NSHealthShareUsageDescription"] = purpose.into();
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        for command in ["check ios", "build ios --plan --sdk simulator"] {
+            let out = mobile(app.path(), command, false);
+            assert_eq!(out["exit_code"], 0, "{command}: {out}");
+            let findings = out["findings"].as_array().unwrap();
+            let warned: Vec<_> = findings.iter().filter(|f| f["actual"] == field).collect();
+            assert_eq!(warned.len(), usize::from(warns), "{command}: {out}");
+            for warning in warned {
+                assert_eq!(warning["id"], "check.warning");
+                assert!(warning["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("full sentence"));
+            }
+        }
+    }
+}
+
+#[test]
 fn sleep_probe_confirms_a_silent_access_request() {
     let probe =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures/sleep-probe");

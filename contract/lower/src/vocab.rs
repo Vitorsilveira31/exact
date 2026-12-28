@@ -69,6 +69,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-action" => Some(
             "Designate one visible button with a press action. Use `magic-tap` on iOS or `escape` on iOS and macOS.",
         ),
+        "-exact-rotor" => Some(
+            "On iOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
+        ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
         ),

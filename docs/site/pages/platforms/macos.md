@@ -1419,7 +1419,7 @@ final class ExportModule: ExactModule {
 
 A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document. A lesson that has no name yet comes back if the app stops.
 
-Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
+Declare the document type in `app.json`. `type` is a reverse-DNS name that your app owns.
 
 ```json app.json
 {
@@ -1434,7 +1434,10 @@ Name one document type in `app.json`. `type` is a reverse-DNS name that your app
 ```
 
 ```text modules/lesson/module.contract
+type Reload = { revision: string, text: string }
+
 module:
+  stream restored: Reload latest-value
   async open() -> string
   async edit(text: string) -> string
   async addAudio() -> string
@@ -1455,6 +1458,11 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
 
   private var lesson = Lesson()
   private var document: NSDocument?
+  private var changes: AsyncStream<Reload>.Continuation?
+
+  func restored(context: CallContext) -> AsyncStream<Reload> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { changes = $0 }
+  }
 
   func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
     document = try self.context.openDocument(self)
@@ -1486,6 +1494,7 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
       saved.audio[file.lastPathComponent] = file
     }
     lesson = saved
+    changes?.yield(Reload(revision: UUID().uuidString, text: lesson.text))
   }
 
   func snapshot() throws -> Lesson { lesson }
@@ -1503,10 +1512,15 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
 ```
 
 ```contract app.contract
-use open, edit, addAudio from "local/lesson"
+use open, edit, addAudio, Reload, restored from "local/lesson"
 
 component App:
   state body = ""
+  resource reload = restored() as shape Reload
+  task reflect key=reload.revision:
+    change(restore)
+  action restore:
+    body = reload.text
   mutation opened as shape string then show
   mutation edited as shape string
   mutation added as shape string
@@ -1551,7 +1565,13 @@ AppKit also autosaves a document that was never saved, media included, to a draf
 - If `read` throws, `openDocument` throws too. That draft stays for the next launch, and another call goes on without it.
 - A module that is only an `ExactDocumentWriter` keeps no draft.
 
-An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
+With a reader, **File → New** starts a fresh window on the same route with the module’s initial values. **Duplicate** opens the current edits and a separate copy of the media as an unsaved draft. Both commands expect the new window to call `openDocument` on mount. They leave recovered drafts for later. If the writer has the wrong type or the reader throws, the window keeps the request and any copied files until you retry or close it.
+
+**Revert to Saved** asks before calling `read(from:)` with the package on disk. Saves wait while the confirmation sheet is open. AppKit autosaves in place. After an autosave, Revert is disabled until the next edit and cannot restore an earlier manual save. Read into a temporary value so that an error leaves the edits intact. The example sends the new text to the page through `restored`. Each revision has a different ID so that reverting twice to the same text updates the field both times.
+
+For several package types, set `host.macos.document` to an array of those objects. Give each a distinct `type` and `extension`. Pass the matching writer and identifier together, for example `try self.context.openDocument(book, ofType: "org.example.book")`. The window uses that writer for every save. On mount, check `self.context.requestedDocumentType` to choose the same type as the window that requested New or Duplicate. Draft recovery takes the latest draft with that type’s extension.
+
+Opening a package from Finder is not supported.
 
 ## Known limits
 

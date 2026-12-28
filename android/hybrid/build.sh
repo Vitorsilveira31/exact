@@ -584,6 +584,7 @@ for option in \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
     "$has_full_size_sheets:--cfg exact_full_size_sheets" \
+    "$has_sheet_stops:--cfg exact_sheet_stops" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
@@ -895,6 +896,7 @@ else
     has_pan=1 has_focus_stops=1
     has_route_sheets=1
     has_full_size_sheets=1
+    has_sheet_stops=1
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle

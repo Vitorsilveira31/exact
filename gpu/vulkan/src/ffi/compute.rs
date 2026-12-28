@@ -38,6 +38,7 @@ impl Encoder {
         layout: vk::PipelineLayout,
         slot: u32,
         set: vk::DescriptorSet,
+        offsets: &[u32],
     ) {
         // SAFETY: Recording is outside any render pass and `layout` and `set` belong to this live device.
         unsafe {
@@ -47,7 +48,7 @@ impl Encoder {
                 layout,
                 slot,
                 &[set],
-                &[],
+                offsets,
             );
         }
     }

@@ -534,3 +534,26 @@ fn bc4_buffer_copy_and_patch_are_visible_to_compute() {
     }
     panic!("missing BC4 readback");
 }
+
+#[path = "fixtures/dynamic.rs"]
+mod dynamic;
+
+#[test]
+fn dynamic_offsets_select_and_reset_each_dispatch_and_draw() {
+    let Ok(mut dev) = pollster::block_on(WgpuDevice::new(Capabilities::default())) else {
+        eprintln!("NOT RUN: dynamic_offsets_select_and_reset_each_dispatch_and_draw: no adapter");
+        return;
+    };
+    dev.submit(SubmissionId(1), &dynamic::frame());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut replies = vec![];
+    while !replies
+        .iter()
+        .any(|r: &Reply| matches!(r.body, ReplyBody::Readback { .. }))
+    {
+        replies.extend(dev.poll());
+        assert!(std::time::Instant::now() < deadline, "{replies:?}");
+        std::thread::yield_now();
+    }
+    dynamic::verify(&replies);
+}

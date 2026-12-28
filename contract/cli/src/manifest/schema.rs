@@ -949,3 +949,28 @@ fn a_permission_in_the_wrong_shape_names_the_other_key() {
     let blank = serde_json::json!({ (name): " " });
     assert_eq!(errors(manifest(&blank, &named)).len(), 1);
 }
+
+#[cfg(test)]
+#[test]
+fn mac_package_errors_identify_the_invalid_entry() {
+    for (document, pointer) in [
+        (
+            serde_json::json!([{"name":"Lesson","type":"test.lesson","extension":".lesson"}]),
+            "/host/macos/document/0/extension",
+        ),
+        (serde_json::json!([]), "/host/macos/document"),
+    ] {
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "host": {"macos": {"document": document}}
+        });
+        let mut errors = Vec::new();
+        check(
+            &manifest,
+            &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].pointer, pointer);
+        assert_eq!(errors[0].code, "manifest-value");
+    }
+}

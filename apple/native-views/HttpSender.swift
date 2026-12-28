@@ -112,28 +112,32 @@ class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   }
 }
 
+func startIbexHTTP(
+  _ head: UnsafePointer<UInt8>?, _ headLen: Int, _ body: UnsafePointer<UInt8>?, _ bodyLen: Int,
+  _ out: UnsafeRawPointer?, _ event: HttpHop.Event?
+) -> UnsafeMutableRawPointer? {
+  let text = String(decoding: UnsafeBufferPointer(start: head, count: headLen), as: UTF8.self)
+  let data = Data(UnsafeBufferPointer(start: body, count: bodyLen))
+  let hop = HttpHop(out: out, event: event!)
+  let task = hop.start(head: text.components(separatedBy: "\n"), body: data)
+  return task.map { Unmanaged.passRetained($0).toOpaque() }
+}
+
+func controlIbexHTTP(_ task: UnsafeMutableRawPointer?, _ resume: Bool) {
+  guard let task else { return }
+  let handle = Unmanaged<URLSessionDataTask>.fromOpaque(task)
+  if resume {
+    handle.takeUnretainedValue().resume()
+  } else {
+    handle.takeRetainedValue().cancel()
+  }
+}
+
 // Both hosts transfer a newly started worker and retain it only on success.
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
   installIbexUpload(worker)
   installIbexDownload(worker)
-  let installed = exact_http_sender_install(
-    worker,
-    { head, headLen, body, bodyLen, out, event in
-      let text = String(decoding: UnsafeBufferPointer(start: head, count: headLen), as: UTF8.self)
-      let data = Data(UnsafeBufferPointer(start: body, count: bodyLen))
-      let hop = HttpHop(out: out, event: event!)
-      let task = hop.start(head: text.components(separatedBy: "\n"), body: data)
-      return task.map { Unmanaged.passRetained($0).toOpaque() }
-    },
-    { task, resume in
-      guard let task else { return }
-      let handle = Unmanaged<URLSessionDataTask>.fromOpaque(task)
-      if resume {
-        handle.takeUnretainedValue().resume()
-      } else {
-        handle.takeRetainedValue().cancel()
-      }
-    })
+  let installed = exact_http_sender_install(worker, startIbexHTTP, controlIbexHTTP)
   if installed { return worker }
   exact_mac_calls_close(worker)
   return nil

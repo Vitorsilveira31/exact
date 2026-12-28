@@ -281,6 +281,7 @@ struct ExactSceneTarget {
   let revision: UInt64, node: UInt32, generation: UInt32
 }
 enum SceneNativeEvent: UInt32 {
+  case toggle
   case hoverenter = 7
   case hoverleave = 8
   case refresh = 28

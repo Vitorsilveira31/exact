@@ -2,7 +2,7 @@
 mod sparse;
 
 use ash::vk;
-use exact_gpu_device::{AtlasTile, Size};
+use exact_gpu_device::{AtlasTile, Format, Size};
 use sparse::{Pages, supported};
 
 #[test]
@@ -40,8 +40,9 @@ fn sparse_depth_reuses_only_evicted_slots_and_rejects_opaque_bindings() {
         .format_properties(props)
         .image_mip_tail_first_lod(1);
     let metadata = depth.format_properties(props.aspect_mask(vk::ImageAspectFlags::METADATA));
-    let pages =
-        |budget, req: &[vk::SparseImageMemoryRequirements]| Pages::new(size, budget, 65536, req);
+    let pages = |budget, req: &[vk::SparseImageMemoryRequirements]| {
+        Pages::new(size, budget, 65536, Format::Depth32Float, 0, req)
+    };
     assert!(pages(2, &[]).is_none());
     assert!(pages(2, &[depth, metadata]).is_none());
     assert!(pages(2, &[metadata]).is_none());
@@ -49,6 +50,9 @@ fn sparse_depth_reuses_only_evicted_slots_and_rejects_opaque_bindings() {
     assert!(pages(3, &[depth]).is_none());
     let [a, b, c] = [0, 1, 2].map(|x| AtlasTile { x, y: 0 });
     let initial = pages(2, &[depth]).unwrap();
+    let d16 = Pages::new(size, 2, 65536, Format::Depth16Unorm, 0, &[depth]).unwrap();
+    let edge16 = d16.replace(d16.state.with_tiles(&[c]).unwrap());
+    assert_eq!(edge16.clear_except(&d16, 3).unwrap().bytes, 128 * 2);
     let first = initial.replace(initial.state.with_tiles(&[a, b]).unwrap());
     assert!(first.state.with_tiles(&[a, b, c]).is_err());
     let both = first.clear_except(&initial, 7).unwrap();
@@ -85,7 +89,10 @@ fn sparse_depth_reuses_only_evicted_slots_and_rejects_opaque_bindings() {
 }
 
 #[test]
-fn depth_tile_geometry_needs_one_nonempty_depth_aspect() {
+fn atlas_tile_geometry_needs_one_matching_aspect() {
+    let depth_size = |formats: &[vk::SparseImageFormatProperties]| {
+        sparse::tile_size(formats, vk::ImageAspectFlags::DEPTH)
+    };
     let tile = vk::Extent3D {
         width: 128,
         height: 64,
@@ -94,25 +101,25 @@ fn depth_tile_geometry_needs_one_nonempty_depth_aspect() {
     let depth = vk::SparseImageFormatProperties::default()
         .aspect_mask(vk::ImageAspectFlags::DEPTH)
         .image_granularity(tile);
+    let color = depth.aspect_mask(vk::ImageAspectFlags::COLOR);
+    assert_eq!(depth_size(&[color]), None);
+    assert_eq!(
+        sparse::tile_size(&[color], vk::ImageAspectFlags::COLOR),
+        depth_size(&[depth])
+    );
     let metadata = depth.aspect_mask(vk::ImageAspectFlags::METADATA);
     assert_eq!(
-        sparse::tile_size(&[depth]),
+        depth_size(&[depth]),
         Some(Size {
             width: 128,
             height: 64
         })
     );
-    assert_eq!(sparse::tile_size(&[]), None);
-    assert_eq!(sparse::tile_size(&[depth, metadata]), None);
-    assert_eq!(sparse::tile_size(&[metadata]), None);
-    assert_eq!(
-        sparse::tile_size(&[depth.image_granularity(tile.width(0))]),
-        None
-    );
-    assert_eq!(
-        sparse::tile_size(&[depth.image_granularity(tile.depth(2))]),
-        None
-    );
+    assert_eq!(depth_size(&[]), None);
+    assert_eq!(depth_size(&[depth, metadata]), None);
+    assert_eq!(depth_size(&[metadata]), None);
+    assert_eq!(depth_size(&[depth.image_granularity(tile.width(0))]), None);
+    assert_eq!(depth_size(&[depth.image_granularity(tile.depth(2))]), None);
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -194,6 +201,310 @@ fn bind_swap_and_evict_depth_pages() {
     let messages = device.close_with_validation_messages().unwrap();
     assert!(messages.is_empty(), "{}", messages.join("\n"));
     eprintln!("sparse depth swap completed");
+}
+
+#[test]
+fn color_tiles_retain_their_aspect_and_initial_word_after_eviction() {
+    let size = Size {
+        width: 256,
+        height: 128,
+    };
+    let props = vk::SparseImageFormatProperties::default()
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+        .image_granularity(vk::Extent3D {
+            width: 128,
+            height: 128,
+            depth: 1,
+        });
+    let req = vk::SparseImageMemoryRequirements::default()
+        .format_properties(props)
+        .image_mip_tail_first_lod(1);
+    let word = 1_f32.to_bits();
+    let initial = Pages::new(size, 1, 65536, Format::R32Uint, word, &[req]).unwrap();
+    let [a, b] = [0, 1].map(|x| AtlasTile { x, y: 0 });
+    let first = initial.replace(initial.state.with_tiles(&[a]).unwrap());
+    let second = first.replace(first.state.with_tiles(&[b]).unwrap());
+    let clear = second.clear_except(&first, 9).unwrap();
+    assert_eq!(clear.word, word);
+    assert_eq!(clear.regions, [second.state.region(b).unwrap()]);
+    let mapped = second.binds_except(&first);
+    assert_eq!(
+        mapped[0].subresource.aspect_mask,
+        vk::ImageAspectFlags::COLOR
+    );
+    assert_eq!(
+        mapped[0].memory_offset,
+        first.binds_except(&second)[0].memory_offset
+    );
+}
+
+#[test]
+fn dense_initialization_covers_the_last_row_without_uploading_the_whole_atlas() {
+    let size = Size {
+        width: 4096,
+        height: 65,
+    };
+    let clear = sparse::ImageClear::dense(7, size, 0x1234_5678);
+    assert_eq!(clear.word, 0x1234_5678);
+    assert_eq!(clear.bytes, 1 << 20);
+    assert_eq!(clear.regions.len(), 2);
+    assert_eq!(clear.regions[0].height, 64);
+    assert_eq!((clear.regions[1].y, clear.regions[1].height), (64, 1));
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn read(
+    d: &mut exact_gpu_vulkan::VulkanDevice,
+    h: exact_gpu_device::Handle<exact_gpu_device::Texture>,
+    id: u64,
+) -> Vec<u8> {
+    use exact_gpu_device::*;
+    use std::time::{Duration, Instant};
+    d.submit(
+        SubmissionId(id),
+        &Frame {
+            commands: vec![Command::ReadTexture {
+                texture: h,
+                into: 1,
+            }],
+            bytes: vec![],
+        },
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut committed = false;
+    let mut pixels = None;
+    loop {
+        for r in d.poll() {
+            assert_eq!(r.submission, SubmissionId(id));
+            match r.body {
+                ReplyBody::Committed => committed = true,
+                ReplyBody::Readback { bytes, .. } => pixels = Some(bytes),
+                other => panic!("unexpected reply {other:?}"),
+            }
+        }
+        if committed && let Some(bytes) = pixels {
+            return bytes;
+        }
+        assert!(Instant::now() < deadline, "atlas readback timed out");
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+#[ignore = "requires a Vulkan adapter with sparse depth"]
+fn recycled_depth_pages_start_at_zero_beside_retained_depth() {
+    use exact_gpu_device::*;
+    use exact_gpu_vulkan::VulkanDevice;
+    let mut d = if std::env::var_os("EXACT_VULKAN_VALIDATION").is_some() {
+        VulkanDevice::with_validation(Capabilities::default())
+    } else {
+        VulkanDevice::new(Capabilities::default())
+    }
+    .unwrap();
+    let one = |format| match format {
+        Format::Depth16Unorm => u16::MAX.to_le_bytes().to_vec(),
+        _ => 1_f32.to_le_bytes().to_vec(),
+    };
+    for (i, format) in (0..).zip([Format::Depth32Float, Format::Depth16Unorm]) {
+        let mut atlas = AtlasDesc::depth(Size {
+            width: 1,
+            height: 1,
+        });
+        atlas.texture.format = format;
+        let Ok(tile) = d.atlas_tile_size(format, atlas.texture.usage) else {
+            eprintln!("sparse {format:?} unavailable");
+            continue;
+        };
+        atlas.texture.size = Size {
+            width: tile.width * 3,
+            ..tile
+        };
+        let handle = Handle::new(i, 1);
+        let backing = d.create_texture_atlas(handle, atlas, 2).unwrap();
+        if backing != AtlasBacking::Sparse(tile) {
+            eprintln!("sparse {format:?} fallback: {backing:?}");
+            continue;
+        }
+        let [evicted, retained, recycled] = [0, 1, 2].map(|x| AtlasTile { x, y: 0 });
+        d.set_atlas_tiles(handle, &[evicted, retained]).unwrap();
+        let view = Handle::new(i, 1);
+        let fill = Frame {
+            commands: vec![
+                Command::CreateTextureView(view, handle),
+                Command::BeginRenderPass(PassDesc {
+                    colors: vec![],
+                    depth: Some(DepthAttachment {
+                        view,
+                        load: DepthLoad::Clear(Scalar::new(1.0)),
+                        store: Store::Store,
+                    }),
+                    reads: vec![],
+                    pass: 0,
+                }),
+                Command::EndRenderPass,
+            ],
+            bytes: vec![],
+        };
+        let id = 10 * u64::from(i);
+        d.submit(SubmissionId(id + 1), &fill);
+        assert!(d.poll().iter().any(|r| r.body == ReplyBody::Committed));
+        let texel = format.bytes_per_pixel() as usize;
+        let row = tile.width as usize * texel;
+        // One row of the atlas as its three tiles: whether each texel of a tile holds `want`.
+        let holds = |bytes: &[u8], x: usize, want: &[u8]| {
+            bytes[x * row..(x + 1) * row]
+                .chunks_exact(texel)
+                .all(|t| t == want)
+        };
+        let (one, zero) = (one(format), vec![0; texel]);
+        let bytes = read(&mut d, handle, id + 2);
+        assert!(holds(&bytes, 0, &one) && holds(&bytes, 1, &one));
+        // The budget is two pages, so the new tile takes the page the evicted one filled.
+        d.set_atlas_tiles(handle, &[retained, recycled]).unwrap();
+        let bytes = read(&mut d, handle, id + 3);
+        assert!(holds(&bytes, 0, &zero), "evicted tile reads as zero");
+        assert!(holds(&bytes, 1, &one), "retained tile keeps its depth");
+        assert!(holds(&bytes, 2, &zero), "recycled page starts at zero");
+        eprintln!("sparse {format:?} drawn, recycled and read");
+    }
+    let messages = d.close_with_validation_messages().unwrap();
+    assert!(messages.is_empty(), "{}", messages.join("\n"));
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+#[ignore = "requires a Vulkan adapter"]
+fn color_pages_initialize_preserve_and_revalidate_copies() {
+    use exact_gpu_device::*;
+    use exact_gpu_vulkan::VulkanDevice;
+
+    let mut d = if std::env::var_os("EXACT_VULKAN_VALIDATION").is_some() {
+        VulkanDevice::with_validation(Capabilities::default())
+    } else {
+        VulkanDevice::new(Capabilities::default())
+    }
+    .unwrap();
+    for (index, (format, init)) in [
+        (Format::Rgba8Unorm, 0x98765432),
+        (Format::R32Float, 1.0f32.to_bits()),
+        (Format::R32Uint, 0x87654321),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut atlas = AtlasDesc::color(Size {
+            width: 17,
+            height: 11,
+        });
+        atlas.texture.format = format;
+        atlas.init = AtlasInit::Word(init);
+        let [dense, sparse] = [0, 1].map(|i| Handle::new(2 * index as u32 + i, 1));
+        let id = 10 * index as u64 + 1;
+        assert_eq!(
+            d.create_texture_atlas(dense, atlas.clone(), 0).unwrap(),
+            AtlasBacking::Dense(AtlasFallback::Disabled)
+        );
+        assert_eq!(read(&mut d, dense, id), init.to_le_bytes().repeat(17 * 11));
+        let Ok(tile) = d.atlas_tile_size(format, atlas.texture.usage) else {
+            eprintln!("sparse {format:?} unavailable");
+            continue;
+        };
+        atlas.texture.size = Size {
+            width: tile.width * 3 + 1,
+            height: tile.height * 2,
+        };
+        let backing = d.create_texture_atlas(sparse, atlas, 2).unwrap();
+        if let AtlasBacking::Dense(reason) = backing {
+            eprintln!("sparse {format:?} fallback: {reason:?}");
+            continue;
+        }
+        assert_eq!(backing, AtlasBacking::Sparse(tile));
+        let [a, b, c] = [0, 1, 3].map(|x| AtlasTile { x, y: 0 });
+        d.set_atlas_tiles(sparse, &[a, b]).unwrap();
+        let pixel = Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        let upload = Frame {
+            commands: vec![Command::WriteTexture(
+                sparse,
+                pixel.clone(),
+                ByteRange {
+                    offset: 0,
+                    length: 4,
+                },
+                4,
+                0,
+            )],
+            bytes: 0.5f32.to_le_bytes().to_vec(),
+        };
+        let copy = Frame {
+            commands: vec![Command::CopyTexture {
+                source: sparse,
+                region: pixel,
+                target: dense,
+                x: 0,
+                y: 0,
+            }],
+            bytes: vec![],
+        };
+        let mut prepared = d.prepare_detached(&upload).unwrap();
+        prepared.replay(&mut d, SubmissionId(id + 1));
+        assert_eq!(d.poll()[0].body, ReplyBody::Committed);
+        d.submit(SubmissionId(id + 2), &copy);
+        assert_eq!(d.poll()[0].body, ReplyBody::Committed);
+        assert_eq!(&read(&mut d, dense, id + 3)[..4], 0.5f32.to_le_bytes());
+        let back = Frame {
+            commands: vec![Command::CopyTexture {
+                source: dense,
+                region: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+                target: sparse,
+                x: tile.width,
+                y: 0,
+            }],
+            bytes: vec![],
+        };
+        let mut restore = d.prepare_detached(&back).unwrap();
+        restore.replay(&mut d, SubmissionId(id + 4));
+        assert_eq!(d.poll()[0].body, ReplyBody::Committed);
+        d.enqueue_atlas_tiles(sparse, AtlasUpdate::Replace(&[b, c]))
+            .unwrap();
+        prepared.replay(&mut d, SubmissionId(id + 5));
+        assert!(
+            matches!(&d.poll()[0].body,ReplyBody::Refused(r) if r.reason.contains("atlas tiles"))
+        );
+        let bytes = read(&mut d, sparse, id + 6);
+        let at = |x: u32| &bytes[x as usize * 4..x as usize * 4 + 4];
+        assert_eq!(at(0), [0; 4], "evicted tile reads as zero");
+        assert_eq!(
+            at(tile.width),
+            0.5f32.to_le_bytes(),
+            "retained tile keeps copy"
+        );
+        assert_eq!(at(tile.width + 1), init.to_le_bytes());
+        assert_eq!(
+            at(3 * tile.width),
+            init.to_le_bytes(),
+            "new edge tile initialized"
+        );
+        d.set_atlas_tiles(sparse, &[a]).unwrap();
+        restore.replay(&mut d, SubmissionId(id + 7));
+        assert!(
+            matches!(&d.poll()[0].body,ReplyBody::Refused(r) if r.reason.contains("atlas tiles"))
+        );
+        assert_eq!(&read(&mut d, sparse, id + 8)[..4], init.to_le_bytes());
+        eprintln!("sparse {format:?} mapped, copied and remapped");
+    }
+    let messages = d.close_with_validation_messages().unwrap();
+    assert!(messages.is_empty(), "{}", messages.join("\n"));
 }
 
 /// Runs one frame and returns the depth it reads back.

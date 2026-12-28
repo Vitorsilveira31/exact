@@ -95,12 +95,17 @@ import UIKit
       }
       return false
     }
-    func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
+    func accessReachable(
+      _ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?, within root: UInt32? = nil
+    ) -> Bool {
       var at = Int64(id)
       while let node = UInt32(exactly: at) {
         guard covered?.contains(node) != true, accessExposed(node, in: scene),
-          !nativeDialogOwnsAccessibility(node), node == id || !scene.role(node).hidesChildren
+          node == id || !scene.role(node).hidesChildren
         else { return false }
+        // A presented sheet publishes its own children, even when its presenter is inert.
+        if node == root { return !accessPathHidden(node, in: scene, covered: covered) }
+        if nativeDialogOwnsAccessibility(node) { return false }
         at = scene.parent(node)
       }
       return true

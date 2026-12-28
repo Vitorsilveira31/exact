@@ -222,6 +222,7 @@ fn component_needs_normalization(c: &Component) -> bool {
         } => {
             attrs.iter().any(|a| {
                 a.name == STYLE_LIST_ATTR
+                    || a.name == "-exact-rotor"
                     || a.name == "bind"
                     || (tag == "input" && a.name == "multiple")
             }) || positional

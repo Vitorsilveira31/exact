@@ -44,6 +44,7 @@ pub(super) struct SessionArchive {
     pub shortcuts: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
@@ -129,6 +130,7 @@ impl SessionArchive {
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            list_rotors: exact_core_plan::list_rotors(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             access_disabled: crate::selection::access_disabled(plan),
@@ -238,6 +240,7 @@ impl SessionArchive {
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
+            (self.list_rotors, "-list-rotors", "exact_list_rotors"),
             (
                 self.accessibility_actions,
                 "-access-actions",

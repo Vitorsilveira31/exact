@@ -4,11 +4,28 @@ component App:
   state waiting = false
   state place = 0
   state wide = false
+  state destination = 0
+  state direct = 0
+  state smooth = 0
+  action movedDirect(left: number, top: number, e: ScrollEvent):
+    direct = left
+  action movedSmooth(left: number, top: number, e: ScrollEvent):
+    smooth = left
+  action expose:
+    place = 80
+  action ended:
+    log = `${log} end!`
+  action directEnd:
+    destination = direct
+    log = `${log} direct:${direct}`
+  action smoothEnd:
+    destination = smooth
+    log = `${log} smooth:${smooth}`
   action remove(item: string):
     items = items.filter(i => i != item)
   action changed(item: string, event: ToggleEvent):
     log = `${log} ${item}:${event.newState}`
-    if item == "Moved" || item == "Resized":
+    if (item == "Moved" && place != 80) || item == "Resized":
       waiting = event.newState == "open"
   action pick(word: string):
     log = `${log} ${word}!`
@@ -17,13 +34,21 @@ component App:
   action shut:
     waiting = false
     place = place == 0 ? 0.4 : 0
+    destination = wide ? 0 : 40
     wide = !wide
   task later when waiting:
     after(700, shut)
   view:
     column width="100%" height="100%":
-      text "Away" testId="away" height=48
+      row height=48:
+        text "Away" testId="away"
+        button press=expose testId="expose":
+          text "Expose"
       text log testId="log" height=80
+      scroll height=12 width=100 overflow-x="auto" overflow-y="hidden" scrollLeft=destination scroll=movedDirect scrollend=directEnd:
+        text "Direct" width=240 flex-shrink=0
+      scroll height=12 width=100 overflow-x="auto" overflow-y="hidden" scrollLeft=destination scroll-behavior="smooth" scroll=movedSmooth scrollend=smoothEnd:
+        text "Smooth" width=240 flex-shrink=0
       scroll flex=1 min-height=0 testId="page":
         column gap=8 height=900:
           list virtualized=true estimated-item-height=52 height=52 width="100%":
@@ -59,7 +84,7 @@ component App:
               text "Closed by its offset"
             button id="hide" press=pick("Moved") width="5rem" flex-shrink=0:
               text "Hide" text-align="center"
-          scroll swipeContent="resized" swipeLeading=SwipeActions(ids=["mark"]) swipeTrailing=SwipeActions(ids=["clear"]) toggle=changed("Resized"):
+          scroll swipeContent="resized" swipeLeading=SwipeActions(ids=["mark"]) swipeTrailing=SwipeActions(ids=["clear"]) toggle=changed("Resized") scrollend=ended:
             row id="resized" width="100%" height=52 flex-shrink=0 scroll-snap-align="start" testId="Resized":
               text "Closed by its actions"
             button id="mark" press=pick("Resized") width=(wide ? 120 : 80) flex-shrink=0:

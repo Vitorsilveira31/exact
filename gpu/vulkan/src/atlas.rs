@@ -9,48 +9,79 @@ impl<M: Mode> GraphicsQueue<M> {
         size: Size,
         budget: usize,
     ) -> Result<Option<Size>, String> {
+        self.create_texture_atlas(handle, AtlasDesc::depth(size), budget)
+            .map(AtlasBacking::tile_size)
+    }
+
+    /// Create a sampled RGBA8 atlas. A zero page budget requests dense storage.
+    pub fn create_atlas(
+        &mut self,
+        handle: Handle<Texture>,
+        size: Size,
+        budget: usize,
+    ) -> Result<Option<Size>, String> {
+        self.create_texture_atlas(handle, AtlasDesc::color(size), budget)
+            .map(AtlasBacking::tile_size)
+    }
+
+    /// Create a single-level atlas. New sparse pages and the entire dense
+    /// fallback receive the requested initial texel before their first use.
+    pub fn create_texture_atlas(
+        &mut self,
+        handle: Handle<Texture>,
+        atlas: AtlasDesc,
+        budget: usize,
+    ) -> Result<AtlasBacking, String> {
         self.heed();
+        atlas.validate()?;
         #[cfg(target_os = "android")]
         if self.layer_memory.contains_key(&handle.index) {
-            return Err("layer memory cannot back a depth atlas".into());
+            return Err("layer memory cannot back an atlas".into());
         }
-        let desc = depth_atlas_texture(size);
+        let desc = atlas.texture;
+        let word = atlas.init.word();
         let frame = Frame {
             commands: vec![Command::CreateTexture(handle, desc.clone())],
             bytes: vec![],
         };
         let changes = self.check(&frame).map_err(|e| e.reason)?;
-        let sparse = self
+        let candidate = self
             .cx
-            .sparse_depth_image(&desc, budget)
+            .sparse_atlas_image(&desc, budget, word)
             .map_err(|e| self.stopped(0, e).reason)?;
-        let texture = match sparse {
-            Some(image) => ImageTexture {
-                raw: TextureImage::Allocated(image),
-                desc,
-                levels: 1,
-            },
-            None => ImageTexture::new(&self.cx, &desc, 1, false, None)
-                .map_err(|e| self.stopped(0, e).reason)?,
+        let (texture, backing, work) = match candidate {
+            Ok((image, tile)) => (
+                ImageTexture {
+                    raw: TextureImage::Allocated(image),
+                    desc,
+                    levels: 1,
+                },
+                AtlasBacking::Sparse(tile),
+                encode::Work::Commands,
+            ),
+            Err(reason) => {
+                let texture = ImageTexture::new(&self.cx, &desc, 1, false, None)
+                    .map_err(|e| self.stopped(0, e).reason)?;
+                let work = if word == 0 {
+                    encode::Work::Commands
+                } else {
+                    encode::Work::InitializeAtlas(word)
+                };
+                (texture, AtlasBacking::Dense(reason), work)
+            }
         };
-        let tile = texture
-            .raw
-            .allocated()
-            .pages
-            .as_ref()
-            .map(|p| p.pages.borrow().state.tile_size());
         let mut staged = Objects::default();
         staged.insert(
             (Kind::Texture as u32, handle.index),
             Object::Texture(Rc::new(texture)),
         );
-        self.atlas_work(&frame, staged, encode::Work::Commands)?;
+        self.atlas_work(&frame, staged, work)?;
         self.wait_atlas()?;
         self.table.commit(changes);
-        Ok(tile)
+        Ok(backing)
     }
 
-    /// Replace the working set synchronously. Surviving tiles keep their depth.
+    /// Replace the working set synchronously. Surviving tiles keep their contents.
     pub fn set_atlas_tiles(
         &mut self,
         handle: Handle<Texture>,
@@ -59,7 +90,7 @@ impl<M: Mode> GraphicsQueue<M> {
         self.update_atlas_tiles(handle, AtlasUpdate::Replace(tiles))
     }
 
-    /// Update residency synchronously. New tiles start at zero.
+    /// Update residency synchronously. New tiles receive the atlas's initial texel.
     pub fn update_atlas_tiles(
         &mut self,
         handle: Handle<Texture>,
@@ -70,7 +101,7 @@ impl<M: Mode> GraphicsQueue<M> {
         self.wait_atlas()
     }
 
-    /// Queue residency changes and zero new tiles before subsequent graphics work.
+    /// Queue residency changes and initialize new tiles before subsequent graphics work.
     /// Poll until [Self::has_pending_work] clears to observe completion. A full
     /// queue waits for a free slot. This backend never returns `AtlasEnqueue::Busy`.
     /// Devices without timelines order binding with binary semaphores.
@@ -110,7 +141,7 @@ impl<M: Mode> GraphicsQueue<M> {
         let serial = self.reserve_submission()?;
         let result = self
             .cx
-            .bind_depth_pages(image, &old, &next, self.serial)
+            .bind_image_pages(image, &old, &next, self.serial)
             .map_err(|e| self.stopped(0, e.into()).reason)
             // Eviction-only updates need a serial too. Destroying the atlas
             // must retire its image, memory and semaphores behind the bind.
@@ -132,10 +163,11 @@ impl<M: Mode> GraphicsQueue<M> {
         }
         self.cx.sparse_bind_pending.set(false);
         *old = next;
+        self.replay_state.invalidate();
         Ok(AtlasEnqueue::Queued)
     }
 
-    fn atlas_work(
+    pub(super) fn atlas_work(
         &mut self,
         frame: &Frame,
         staged: Objects,
@@ -160,7 +192,7 @@ impl<M: Mode> GraphicsQueue<M> {
         Ok(())
     }
 
-    fn wait_atlas(&mut self) -> Result<(), String> {
+    pub(super) fn wait_atlas(&mut self) -> Result<(), String> {
         if !self.flight.is_empty()
             && let Err(e) = self.cx.wait(self.serial)
         {

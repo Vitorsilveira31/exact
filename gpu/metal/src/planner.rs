@@ -60,7 +60,9 @@ impl Access {
             use Command::*;
             match command {
                 SetComputePipeline(h) => pipeline = Some(r.compute_pipeline(h.index)),
-                SetComputeBindGroup(slot, h) => groups[*slot as usize] = Some(r.group(h.index)),
+                SetComputeBindGroup(slot, h) | SetComputeBindGroupOffsets(slot, h, _) => {
+                    groups[*slot as usize] = Some(r.group(h.index))
+                }
                 DispatchWorkgroups(..) | DispatchWorkgroupsIndirect(..) => {
                     if let DispatchWorkgroupsIndirect(h, _) = command {
                         self.reads.push(buffer(r.buffer(h.index)));
@@ -78,7 +80,7 @@ impl Access {
                         }
                     }
                 }
-                SetBindGroup(_, h) => {
+                SetBindGroup(_, h) | SetBindGroupOffsets(_, h, _) => {
                     for (_, bound) in &**r.group(h.index) {
                         if let Bound::Buffer(b, ..) = bound {
                             self.reads.push(buffer(b));

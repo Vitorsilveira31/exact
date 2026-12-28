@@ -15,6 +15,7 @@ fn main() {
         "language",
         "sliders",
         "keyboard_context",
+        "list_rotors",
         "motion_transaction",
         "suggestions",
         "text_sizes",

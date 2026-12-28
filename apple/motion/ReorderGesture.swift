@@ -99,11 +99,23 @@ private func finishedReorderScroll(_ current: inout UInt32?, next: UInt32?) -> U
   return current == next ? nil : current
 }
 
+@MainActor @inline(__always)
+private func tileScroller(_: some UIView, _: UInt32) -> UIScrollView? { nil }
+
 extension SessionView {
   func measureReorder(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
     guard let list = views[id] else { return false }
-    return reorderViewport(
-      list, in: reorderView(list.layer), out, credit: reorderCredit(self, id))
+    let root = reorderView(list.layer)
+    guard let page = tileScroller(self, id), page !== list else {
+      return reorderViewport(list, in: root, out, credit: reorderCredit(self, id))
+    }
+    let credit = reorderCredit(self, UInt32(clamping: page.tag))
+    guard reorderViewport(page, in: root, out, credit: credit) else { return false }
+    // Keep slots relative to the grid even when a resize changes which page scrolls.
+    let origin = list.convert(CGPoint.zero, to: root)
+    out[7] = origin.x
+    out[8] = out[1] - origin.y - out[4]
+    return true
   }
 
   func reorderRoot(forList list: UInt32) -> CALayer? { reorderView(views[list]?.layer).layer }
@@ -115,6 +127,9 @@ extension SessionView {
     return true
   }
 }
+
+@MainActor @inline(__always)
+private func tileAction(_: some UIView, _: UInt32?, _: UInt32) -> (String, String)? { nil }
 
 @MainActor
 struct ReorderState {
@@ -183,16 +198,17 @@ extension GestureSessionHost {
       rec.isEnabled = !disabled
       reorder.recognizers[h64] = rec
       let grip = reorder.grips[hid]
-      let actions =
+      let actions: [ElementAction] =
         grip == nil
         ? []
         : reorderActions(h64) { title, kind, lid, msg in
-          ElementAction(name: title) { [weak self] _ in
+          let (name, announcement) = tileAction(sv, grip?.list, kind) ?? (title, msg)
+          return ElementAction(name: name) { [weak self] _ in
             guard let self, self.reorder.contact.allowsAction, self.reorder.grips[hid] == grip,
               self.moveGrip(hid, kind, lid)
             else { return false }
             self.drainCommits()
-            UIAccessibility.post(notification: .announcement, argument: msg)
+            UIAccessibility.post(notification: .announcement, argument: announcement)
             return true
           }
         }
@@ -214,7 +230,7 @@ extension GestureSessionHost {
 
   func scrollReorder(_ sv: SessionView, _ id: UInt32?, _ dy: CGFloat, _ now: Double) {
     var scrolling: UInt32?
-    if let id, let s = sv.views[id] as? UIScrollView {
+    if let id, let s = tileScroller(sv, id) ?? sv.views[id] as? UIScrollView {
       let inset = s.adjustedContentInset
       let top = -inset.top
       let maxOff = max(top, s.contentSize.height + inset.bottom - s.bounds.height)
@@ -229,7 +245,9 @@ extension GestureSessionHost {
       scrolling = id
     }
     if let prev = finishedReorderScroll(&preview.scrolling, next: scrolling) {
-      if let s = sv.views[prev] as? UIScrollView { sv.reorderEnqueueScroll(s, interactive: false) }
+      if let s = tileScroller(sv, prev) ?? sv.views[prev] as? UIScrollView {
+        sv.reorderEnqueueScroll(s, interactive: false)
+      }
     }
   }
 

@@ -1,0 +1,33 @@
+routes nav:
+  home "/" Home:
+    results "/results" Results
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Home(visitId: string):
+  action open:
+    nav = push(nav, "/results")
+  view:
+    button "Results" press=open testId="open"
+
+component Results(visitId: string):
+  state rows: string[2] = ["A", "B"]
+  action leave:
+    nav = back(nav)
+  view:
+    column padding=32:
+      button "Back" press=leave testId="leave"
+      list height=200 -exact-rotor=Rotor(name="Page", keys=rows):
+        for row in rows key=row:
+          column role="group" aria-label=`Answer ${row}`:
+            button row press=leave testId=row
+            button "More" press=leave testId=`more${row}`
+      button "Show" commandfor="panel" command="show-modal" testId="show"
+      dialog id="panel" aria-label="Details" height=300:
+        button "Done" commandfor="panel" command="close" testId="done"
+        list height=128 -exact-rotor=Rotor(name="Sheet", keys=rows):
+          for row in rows key=row:
+            button row press=leave testId=`sheet${row}`

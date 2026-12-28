@@ -7,6 +7,8 @@ mod calls;
 #[cfg(any(target_os = "android", test))]
 mod letters;
 #[cfg(target_os = "android")]
+mod screen;
+#[cfg(target_os = "android")]
 mod surface;
 #[cfg(target_os = "android")]
 mod view;

@@ -195,6 +195,13 @@ fn selectable<const SELECT: u32>(
     {
         return 0;
     }
+    if cfg!(all(
+        exact_selection_events,
+        not(any(exact_host_appkit, exact_android_canvas))
+    )) && site.selection_change
+    {
+        return 3;
+    }
     let vetoes = cfg!(exact_host_appkit)
         && exact_core_plan::PARAGRAPH_MENUS
         && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))

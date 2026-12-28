@@ -10,11 +10,28 @@ pub(crate) fn languages<'a>(plan: &'a exact_plan::Plan, lang: &'a str) -> Vec<&'
         .collect()
 }
 
+pub(crate) fn package_titles(lang: &str) -> &'static [(&'static str, &'static str)] {
+    if !japanese(lang) {
+        return &[];
+    }
+    &[
+        ("New", "新規"),
+        ("Duplicate", "複製"),
+        ("Revert to Saved…", "保存した状態に戻す…"),
+    ]
+}
+
+fn japanese(lang: &str) -> bool {
+    lang.split('-')
+        .next()
+        .unwrap_or(lang)
+        .eq_ignore_ascii_case("ja")
+}
+
 /// Titles by English name. Empty for a language with no table, whose menus stay in English.
 /// Use the words macOS uses for the same items. `%@` stands for the name of the app.
 pub(crate) fn for_language(lang: &str) -> &'static [(&'static str, &'static str)] {
-    let primary = lang.split('-').next().unwrap_or(lang);
-    if !primary.eq_ignore_ascii_case("ja") {
+    if !japanese(lang) {
         return &[];
     }
     &[

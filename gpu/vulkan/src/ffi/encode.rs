@@ -27,13 +27,17 @@ impl Encoder {
         1
     }
 
-    pub fn zero_buffer(&self, buffer: &Buffer) {
+    pub fn fill_buffer(&self, buffer: &Buffer, bytes: std::ops::Range<u64>, word: u32) {
         native!(self.cx, Clear);
-        // SAFETY: The entire buffer is aligned to four bytes and has transfer-destination usage.
+        // SAFETY: The range is four-byte aligned, bound and has transfer-destination usage.
         unsafe {
-            self.cx
-                .raw
-                .cmd_fill_buffer(self.cmd, buffer.raw(), 0, vk::WHOLE_SIZE, 0)
+            self.cx.raw.cmd_fill_buffer(
+                self.cmd,
+                buffer.raw(),
+                bytes.start,
+                bytes.end - bytes.start,
+                word,
+            )
         };
     }
 
@@ -131,7 +135,13 @@ impl Encoder {
         };
     }
 
-    pub fn bind_set(&self, layout: vk::PipelineLayout, slot: u32, set: vk::DescriptorSet) {
+    pub fn bind_set(
+        &self,
+        layout: vk::PipelineLayout,
+        slot: u32,
+        set: vk::DescriptorSet,
+        offsets: &[u32],
+    ) {
         native!(self.cx, BindSets);
         // SAFETY: Preflight matched the set with the pipeline layout at this slot.
         unsafe {
@@ -141,7 +151,7 @@ impl Encoder {
                 layout,
                 slot,
                 &[set],
-                &[],
+                offsets,
             );
         }
     }

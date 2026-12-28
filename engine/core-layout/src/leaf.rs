@@ -7,7 +7,8 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, BASELINE_NOT_KNOWN, BUTTON_SUBTITLES,
+        SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -638,6 +639,29 @@ impl super::CoreLayoutDriver {
             ]
             .map(|side| side.max(LayoutUnit::ZERO))
         }))
+    }
+
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    pub(crate) fn first_line_in_box(&self, id: SlotId) -> Option<i32> {
+        let meta = self.nodes.find(&super::slot_key(id))?;
+        let key = meta.key.filter(|_| meta.participates)?;
+        let ask = |leaf: &dyn MeasureLeaf| {
+            let width = self.content_room(key)?[0];
+            leaf.measure([Some(width), None]).ok()?;
+            Some(leaf.first_line())
+        };
+        let leaf = self.job.tree().measured_leaf(key)?;
+        let line = if meta.leaf_stale {
+            // The solver keeps the leaf of other words, whose box is the same.
+            ask(&*self.make_leaf(id, meta.kind, &meta.style, &meta.text, meta.markdown))?
+        } else if meta.first_baseline == BASELINE_NOT_KNOWN {
+            ask(&**leaf)?
+        } else {
+            meta.first_baseline
+        };
+        let fragment = self.job.accepted_fragment(key)?;
+        let top = |f: &Fragment| f.padding.top + f.border.top;
+        Some(line + self.job.arena().with(fragment, top).raw())
     }
 
     pub(crate) fn keeps_line_lengths(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {

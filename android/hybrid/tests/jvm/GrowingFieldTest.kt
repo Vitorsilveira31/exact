@@ -15,6 +15,16 @@ internal fun testGrowingFieldSizing() {
         faces,
         "a reused field restores regular type before measuring line spacing",
     )
+    // Only a font of the app can have a drawing of its own for each size.
+    for ((family, again) in listOf(0 to 0, 8 to 1)) {
+        editor.fontFamily = family
+        editor.fontSize = 14f
+        previous = editor.syncFieldTypeface(previous) { _, _, _ -> }
+        faces.clear()
+        editor.fontSize = 32f
+        previous = editor.syncFieldTypeface(previous) { _, _, _ -> faces.add(0) }
+        requireHybridEquals(again, faces.size, "a field in family $family changes size")
+    }
 
     requireHybridEquals(true, EXACT_FIELD_SIZING_ENABLED, "full build enables growing fields")
 

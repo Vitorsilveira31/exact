@@ -50,6 +50,7 @@ extension ScrollPositionWrites {
     }
     guard next != clip.bounds.origin else { return }
     scroll.moveClip(to: next)
+    scroll.swipe.offsetWritten(scroll)
     host.scrollReports.needsFlushAfterDrain = true
   }
 }

@@ -148,15 +148,25 @@ pub struct Fade {
 /// Each group's offset and clip when `scrolled` gives how far, in device pixels, a node's
 /// content has moved right and down.
 pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<Placed> {
+    let base = Placed {
+        offset: [0.; 2],
+        clip: UNCLIPPED,
+        edges: UNCLIPPED,
+        round: 0,
+        next: 0,
+    };
+    placed_in(groups, base, scrolled)
+}
+
+/// The same for a page that is placed itself.
+pub(crate) fn placed_in(
+    groups: &[Group],
+    base: Placed,
+    scrolled: impl Fn(u32) -> [i32; 2],
+) -> Vec<Placed> {
     let mut out: Vec<Placed> = Vec::with_capacity(groups.len());
     for group in groups {
-        let around = out.get(group.within).copied().unwrap_or(Placed {
-            offset: [0.; 2],
-            clip: UNCLIPPED,
-            edges: UNCLIPPED,
-            round: 0,
-            next: 0,
-        });
+        let around = out.get(group.within).copied().unwrap_or(base);
         let [x, y] = around.offset;
         let edges: [f32; 4] = std::array::from_fn(|i| group.clip[i] + [x, y][i % 2]);
         let rounded = group.corners != Corners::default();
@@ -176,6 +186,17 @@ pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Ve
         });
     }
     out
+}
+
+/// Where a page is that is moved, and that shows only in `clip`.
+pub(crate) fn base(at: [i32; 2], clip: [i32; 4]) -> Placed {
+    Placed {
+        offset: at.map(|by| by as f32),
+        clip: clip.map(|edge| edge as f32),
+        edges: UNCLIPPED,
+        round: 0,
+        next: 0,
+    }
 }
 
 /// Where a group is drawn: added to each position in it, and the clip on the screen.

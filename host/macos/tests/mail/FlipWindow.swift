@@ -77,6 +77,8 @@ extension ExactMacAppDelegate {
         scale: hypot(matrix.a, matrix.b),
         centre: CGPoint(x: live.position.x + middle.x, y: live.position.y + middle.y))
     }
+    let restInstant = shown("instant")
+    let restBottom = shown("bottom")
     let names = [
       "card", "panel", "drawer", "after", "mix", "below", "corner", "pinned", "hung", "held",
       "middle",
@@ -100,6 +102,21 @@ extension ExactMacAppDelegate {
         "held": (40 * e, 0, 1.5, 0, 30 * e),
         "middle": (40 * e, 0, 1.5, 0, 20 * e),
       ]
+      let instant = shown("instant")
+      let top = instant.centre.y - instant.height * instant.scale / 2
+      if abs(top - restInstant.centre.y + 10) > 0.6
+        || abs(instant.height - 20 - 40 * e) > 0.6
+        || instant.scale != (view("instant").bounds.height == 60 ? 1.5 : 1)
+      {
+        wrong.append("\(when) instant scale moved the corner to \(top) at \(instant)")
+      }
+      let bottom = shown("bottom")
+      let edge = bottom.centre.y + bottom.height * bottom.scale / 2
+      if abs(edge - restBottom.centre.y + 5 - bottom.height) > 0.6
+        || bottom.scale != 2.5 - instant.scale
+      {
+        wrong.append("\(when) bottom origin at \(edge) for \(bottom)")
+      }
       for name in names {
         let (first, live, (height, angle, scale, x, y)) = (
           rest[name]!, shown(name), expected[name]!
@@ -227,6 +244,20 @@ extension ExactMacAppDelegate {
     at(103)
     check("at rest", spring: 0, ease: 0, scale: 0, turn: 0)
 
+    // Scale one needs no position track. Reverse halfway through the height track.
+    press(180)
+    at(root.timeOffset + 0.11)
+    let halfway = shown("bottom")
+    press(100)
+    let reversed = shown("bottom")
+    if halfway.scale != 1 || reversed.scale != 1.5 || abs(halfway.height - reversed.height) > 0.6
+      || abs(halfway.centre.y + halfway.height / 2 - reversed.centre.y - reversed.height * 0.75)
+        > 0.6
+    {
+      wrong.append("reversing at \(halfway) jumped to \(reversed)")
+    }
+    at(root.timeOffset + 3)
+
     // A drawer that grows alone carries what stands below its parent.
     let closed = ["panel", "below"].map(shown)
     _ = view("open").accessibilityPerformPress()
@@ -261,10 +292,40 @@ extension ExactMacAppDelegate {
     // A box that is put to rest on the way leaves no clock on what paints it.
     press(180)
     precondition(clocks("corner").count > 3 && clocks("panel").count > 3)
+    at(root.timeOffset + 0.11)
     _ = view("still").accessibilityPerformPress()
     until("the corner at rest") { clocks("corner").isEmpty }
+    for step in [0.0, 0.05] {
+      at(root.timeOffset + step)
+      let bottom = shown("bottom")
+      if bottom.scale != 2 || bottom.height >= 60
+        || abs(bottom.centre.y - restBottom.centre.y + 5) > 0.6
+      {
+        wrong.append("scale changed during growth at \(bottom)")
+      }
+    }
     MacTransitions.reset(view("drawer"))
     if !clocks("drawer").isEmpty { wrong.append("the drawer keeps \(clocks("drawer"))") }
+    // At half time the departing red box spans x = 40...100. Its parent ends at 80.
+    let parents = ["pair", "alone"].map { view($0).layer! }
+    _ = view("drop").accessibilityPerformPress()
+    until("both departing boxes") {
+      parents.allSatisfy { $0.sublayers?.contains { $0.name == "exact.exit" } == true }
+    }
+    CATransaction.flush()
+    at(root.timeOffset + 0.5)
+    for parent in parents {
+      let context = macBitmapContext(120, 40)!
+      context.clear(CGRect(x: 0, y: 0, width: 120, height: 40))
+      parent.presentation()!.render(in: context)
+      let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+      func painted(_ x: Int, _ y: Int) -> Bool {
+        bytes[context.bytesPerRow * y + x * 4 + 3] > 127
+      }
+      if !painted(60, 20) || painted(30, 20) || painted(90, 20) || painted(78, 1) {
+        wrong.append("a departing child missed the rounded clip on \(parent)")
+      }
+    }
     if !wrong.isEmpty { fatalError(wrong.joined(separator: "\n")) }
     window.orderOut(nil)
   }

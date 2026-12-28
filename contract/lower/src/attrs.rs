@@ -1111,6 +1111,11 @@ impl Lowerer<'_> {
                         .get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::ListRotor {
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_rotors.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::AccessibilityInputLabels {
                     if let Some(sites) = &mut self.sites {
                         sites.input_labels.get_or_insert(a.span);

@@ -5,6 +5,9 @@ use crate::build::swift_hooks::SwiftHooks;
 use crate::root;
 use std::fs;
 
+#[path = "background_http_tests.rs"]
+mod http;
+
 fn sample_plan() -> exact_plan::Plan {
     contract::compile(
         r#"type Done = { ok: bool }
@@ -104,9 +107,11 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(out.contains("import ExactBackgroundAdapter"));
     assert!(out.contains("exactStartBackgroundHost("));
     assert!(out.contains(
-        "exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)"
+        "exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: { context.isAuthorized }, prepareHTTP: prepareHTTP)"
     ));
-    assert!(out.contains("invokeHandler: { name, _ in exactInvokeBundledBackgroundHandler(name) }"));
+    assert!(out.contains(
+        "invokeHandler: { name, context in exactInvokeBundledBackgroundHandler(name, context) }"
+    ));
     assert!(!out.contains("exactInvokeBackgroundHandlerWithModules("));
     assert!(out.contains("extension AppDelegate {"));
     assert!(out.contains("didFinishLaunchingWithOptions"));
@@ -142,64 +147,12 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     }
     .emit(&mut out_mod);
     assert!(out_mod.contains(
-        "exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc)"
+        "exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc, prepareHTTP: prepareHTTP)"
     ));
     assert!(out_mod.contains(
         "invokeHandler: { name, context in exactInvokeBundledBackgroundHandler(name, context) }"
     ));
     assert!(!out_mod.contains("invoke: exact_ibex_carrier_call"));
-}
-
-#[test]
-fn a_handler_is_verified_with_what_a_wake_supplies() {
-    let plan = sample_plan();
-    let mut manifest = contract::Manifest::default();
-    manifest.json = serde_json::json!({
-        "background_tasks": [{ "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" }]
-    });
-    for (import, grant) in [
-        ("exact:secrets", "secret.keep totp.entries"),
-        ("exact:http", "net.fetch https://api.example.test"),
-    ] {
-        let keeps = import == "exact:secrets";
-        let name = if keeps { "read" } else { "fetch" };
-        let source = |handler: &str| {
-            format!(
-                "import {{ {name} }} from \"{import}\";\nfunction {handler}() {{ return true; }}\nfunction other() {{ return {name}(\"totp.entries\"); }}\nexport {{ {handler}, other }};"
-            )
-        };
-        let bytes = |handler: &str| {
-            let text = source(handler);
-            let range = text.rfind("export {").unwrap()..text.len();
-            let bindings = [handler, "other"].map(|n| (n.to_owned(), n.to_owned()));
-            let input = exact_js_ibex_compile::BundleInput::admit(&text, range.clone(), &bindings);
-            let input = input.unwrap();
-            let input = if keeps {
-                input.with_secrets()
-            } else {
-                input.with_http()
-            };
-            let module =
-                exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range));
-            let (module, lines) = (module.unwrap(), [grant.to_owned()]);
-            if keeps {
-                module.with_secret_grants(&lines).bytes
-            } else {
-                module.with_fetch_grants(&lines).bytes
-            }
-        };
-        let verify = |ibc: &[u8]| prepare("com.example.dash", &manifest, &plan, Some(ibc), false);
-        let verified = verify(&bytes("refreshVehicle"));
-        if !keeps {
-            // A wake has no HTTP transport, so the module could not load.
-            let refused = verified.unwrap_err().to_string();
-            assert!(refused.contains("imports `exact:http`"), "{refused}");
-            continue;
-        }
-        assert_eq!(verified.unwrap().len(), 1);
-        let missing = verify(&bytes("renamed")).unwrap_err().to_string();
-        assert!(missing.contains("refreshVehicle"), "{missing}");
-    }
 }
 
 #[test]
@@ -214,15 +167,15 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
     let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
     let serves = "exactServeModuleTasks(self, [\"nights\": \"drainOutbox\", ]) { name, context in exactInvokeBundledBackgroundHandler(name, context) }";
     let mut out = String::new();
-    emit_hooks(&mut out, &tasks, &[], true);
+    emit_hooks(&mut out, &tasks, &[], true, false);
     assert!(out.contains(serves), "{out}");
     assert!(!out.contains("(id: \"nights\""), "{out}");
     let mut plain = String::new();
-    emit_hooks(&mut plain, &tasks[1..], &[], true);
+    emit_hooks(&mut plain, &tasks[1..], &[], true, false);
     assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
     // Without a scheduled task the app starts no scheduler.
     let mut own = String::new();
-    emit_hooks(&mut own, &tasks[..1], &[], true);
+    emit_hooks(&mut own, &tasks[..1], &[], true, false);
     assert!(
         own.contains(serves) && !own.contains("exactStartBackgroundHost"),
         "{own}"
@@ -300,17 +253,14 @@ fn a_press_of_an_activity_reaches_its_app_source_without_a_task() {
     }
 
     let presses = [("fast".to_owned(), "answer".to_owned())];
-    for (app_modules, call) in [
-        (false, "exactInvokeBundledBackgroundHandler(source, args)"),
-        (
-            true,
-            "exactInvokeBundledBackgroundHandler(source, context, args)",
-        ),
-    ] {
+    for app_modules in [false, true] {
         let mut out = String::new();
-        emit_hooks(&mut out, &[], &presses, app_modules);
+        emit_hooks(&mut out, &[], &presses, app_modules, false);
         assert!(out.contains("[\"fast\": \"answer\", ]"), "{out}");
-        assert!(out.contains(call), "{out}");
+        assert!(
+            out.contains("exactInvokeBundledBackgroundHandler(source, context, args)"),
+            "{out}"
+        );
         assert!(!out.contains("extension AppDelegate"), "{out}");
     }
 }
@@ -382,7 +332,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         fs::write(
                             &bridge,
                             format!(
-                                "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n{IBEX_CARRIER_C_HEADER}{extra_c}"
+                                "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n{IBEX_CARRIER_C_HEADER}{extra_c}void exact_mac_calls_close(void *);\n{}{}",
+                                crate::build::APP_HTTP_HEADER, crate::build::http_links::WAKE_HTTP_HEADER
                             ),
                         )
                         .unwrap();
@@ -401,7 +352,10 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         // Only an app with modules can have a task of kind `module`.
                         let presses = [("fast".to_owned(), "refreshVehicle".to_owned())];
                         let tasks = if app_modules { own } else { tasks };
-                        emit_hooks(&mut swift, tasks, &presses, app_modules);
+                        emit_hooks(&mut swift, tasks, &presses, app_modules, true);
+                        swift.push_str(crate::build::APP_UPLOAD_STUB);
+                        swift.push_str(crate::build::APP_DOWNLOAD_STUB);
+                        swift.push_str(crate::build::http_reader_link(false));
                         let file = dir.join(format!("Links_{app_modules}.swift"));
                         fs::write(&file, &swift).unwrap();
                         let mut cmd = std::process::Command::new("xcrun");
@@ -426,6 +380,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         }
                         cmd.arg("-import-objc-header")
                             .arg(&bridge)
+                            .arg(root().join("apple/native-views/HttpSender.swift"))
+                            .arg(root().join("apple/background/WakeHTTP.swift"))
                             .arg(root().join("apple/background/BackgroundHost.swift"))
                             .arg(root().join("apple/background/BackgroundWake.swift"))
                             .arg(root().join("apple/background/PressHost.swift"))
@@ -453,6 +409,47 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
         }
     });
 }
+
+/// Doubles of the system scheduler, the coordinator and the bundled carrier.
+#[cfg(target_os = "macos")]
+const SCHEDULER: &str = r#"
+import Foundation
+public final class BGTask: @unchecked Sendable { public var expirationHandler: (() -> Void)?; public func setTaskCompleted(success: Bool) {} }
+public class BGTaskRequest: @unchecked Sendable { public let identifier: String; public var earliestBeginDate: Date?; public init(identifier: String) { self.identifier = identifier } }
+public final class BGAppRefreshTaskRequest: BGTaskRequest, @unchecked Sendable {}
+public final class BGProcessingTaskRequest: BGTaskRequest, @unchecked Sendable { public var requiresNetworkConnectivity = false; public var requiresExternalPower = false }
+public final class BGTaskScheduler: @unchecked Sendable {
+  public static let shared = BGTaskScheduler()
+  public var registered: [String] = []
+  public var refused: [String] = []
+  public func submit(_ taskRequest: BGTaskRequest) throws {}
+  public func cancel(taskRequestWithIdentifier identifier: String) {}
+  public func register(forTaskWithIdentifier id: String, using _: DispatchQueue?, launchHandler _: @escaping (BGTask) -> Void) -> Bool {
+    let permitted = Set((Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]) ?? [])
+    guard permitted.contains(id) else { refused.append(id); return false }
+    registered.append(id); return true
+  }
+}
+public enum ModuleCallError: Error { case invalidArgument(field: String, detail: String) }
+public final class ExactBackgroundCoordinator: @unchecked Sendable {
+  public let bundleId: String
+  public let declarations: [ExactBackgroundTaskDeclaration]
+  let catalog: ExactBackgroundSlotCatalog
+  public init(store: ExactBackgroundFileRegistrationStore, scheduler: BGTaskScheduler, bundleId: String, declarations: [ExactBackgroundTaskDeclaration], strictDeclarations: Bool? = nil) {
+    self.bundleId = bundleId; self.declarations = declarations
+    self.catalog = ExactBackgroundSlotCatalog(bundleId: bundleId, declarations: declarations, strictDeclarations: strictDeclarations)
+  }
+  public func serve(_ app: AnyObject) {}
+  public func registerDeclaredSlots(using register: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool {
+    catalog.allDeclaredSlots().allSatisfy { register($0, { _ in }) }
+  }
+  public func reconcilePendingSlots(onlySlots _: Set<String>? = nil) {}
+}
+public final class AppDelegate: NSObject {}
+func exact_ibex_carrier_create(_: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int) -> UnsafeMutableRawPointer? { UnsafeMutableRawPointer(bitPattern: 1) }
+func exact_ibex_carrier_free(_: UnsafeMutableRawPointer?) {}
+func exact_ibex_carrier_error(_: UnsafeMutableRawPointer?, _ len: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? { len.pointee = 0; return nil }
+"#;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -536,44 +533,6 @@ fn background_host_decoder_and_host_idempotence_refuse_fail_open_seed() {
     .expect("read ExactBackgroundStore.swift")
     .replace("import BackgroundTasks\n", "")
     .replace("import ExactModules\n", "");
-    let support = r#"
-import Foundation
-public final class BGTask: @unchecked Sendable { public var expirationHandler: (() -> Void)?; public func setTaskCompleted(success: Bool) {} }
-public class BGTaskRequest: @unchecked Sendable { public let identifier: String; public var earliestBeginDate: Date?; public init(identifier: String) { self.identifier = identifier } }
-public final class BGAppRefreshTaskRequest: BGTaskRequest, @unchecked Sendable {}
-public final class BGProcessingTaskRequest: BGTaskRequest, @unchecked Sendable { public var requiresNetworkConnectivity = false; public var requiresExternalPower = false }
-public final class BGTaskScheduler: @unchecked Sendable {
-  public static let shared = BGTaskScheduler()
-  public var registered: [String] = []
-  public var refused: [String] = []
-  public func submit(_ taskRequest: BGTaskRequest) throws {}
-  public func cancel(taskRequestWithIdentifier identifier: String) {}
-  public func register(forTaskWithIdentifier id: String, using _: DispatchQueue?, launchHandler _: @escaping (BGTask) -> Void) -> Bool {
-    let permitted = Set((Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]) ?? [])
-    guard permitted.contains(id) else { refused.append(id); return false }
-    registered.append(id); return true
-  }
-}
-public enum ModuleCallError: Error { case invalidArgument(field: String, detail: String) }
-public final class ExactBackgroundCoordinator: @unchecked Sendable {
-  public let bundleId: String
-  public let declarations: [ExactBackgroundTaskDeclaration]
-  let catalog: ExactBackgroundSlotCatalog
-  public init(store: ExactBackgroundFileRegistrationStore, scheduler: BGTaskScheduler, bundleId: String, declarations: [ExactBackgroundTaskDeclaration], strictDeclarations: Bool? = nil) {
-    self.bundleId = bundleId; self.declarations = declarations
-    self.catalog = ExactBackgroundSlotCatalog(bundleId: bundleId, declarations: declarations, strictDeclarations: strictDeclarations)
-  }
-  public func serve(_ app: AnyObject) {}
-  public func registerDeclaredSlots(using register: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool {
-    catalog.allDeclaredSlots().allSatisfy { register($0, { _ in }) }
-  }
-  public func reconcilePendingSlots(onlySlots _: Set<String>? = nil) {}
-}
-public final class AppDelegate: NSObject {}
-func exact_ibex_carrier_create(_: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int) -> UnsafeMutableRawPointer? { nil }
-func exact_ibex_carrier_free(_: UnsafeMutableRawPointer?) {}
-func exact_ibex_carrier_error(_: UnsafeMutableRawPointer?, _ len: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? { len.pointee = 0; return nil }
-"#;
     let probe = format!(
         r#"
 import Foundation
@@ -650,7 +609,7 @@ import Foundation
         let probe_path = dir.join(format!("Probe_{tag}.swift"));
         let bin = dir.join(format!("bin_{tag}"));
         fs::write(&host_path, adapted).unwrap();
-        fs::write(&support_path, support).unwrap();
+        fs::write(&support_path, SCHEDULER).unwrap();
         fs::write(&probe_path, &probe).unwrap();
         let comp = std::process::Command::new("swiftc")
             .args([

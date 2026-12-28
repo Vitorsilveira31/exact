@@ -62,3 +62,45 @@ fn the_names_are_a_list_on_a_button() {
         assert!(error.contains(remedy), "{line}: {error}");
     }
 }
+
+#[test]
+fn only_ios_offers_a_rotor_on_mounted_keyed_rows() {
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let result = contract::check_plan_target(&plan, host, Some(&map), path);
+        if host == "ios" {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err()[0]
+                .message
+                .contains("Remove `-exact-rotor`"));
+        }
+    }
+    for (from, to) in [
+        ("list id", "column id"),
+        ("list id", "list virtualized=true id"),
+        ("Missed answers", " "),
+        ("keys=missedIds", "name=missedIds"),
+        ("Rotor(", "Other("),
+    ] {
+        let refusal = contract::compile(&source.replace(from, to)).unwrap_err();
+        assert!(refusal.to_string().contains("-exact-rotor"), "{refusal}");
+    }
+    let keys = |value: &str| source.replace("keys=missedIds", &format!("keys={value}"));
+    contract::compile(&keys("[]")).unwrap();
+    for invalid in [
+        keys("[1]"),
+        keys("\"A\""),
+        keys("false"),
+        source.replace("key=row:", "key=1:"),
+        keys("[1]").replace("key=row:", "key=1:"),
+    ] {
+        let refusal = contract::compile(&invalid).unwrap_err().to_string();
+        assert!(
+            refusal.contains("Give `-exact-rotor`") && refusal.contains("string"),
+            "{refusal}"
+        );
+    }
+}

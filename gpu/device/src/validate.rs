@@ -40,6 +40,8 @@ pub fn create_key(c: &Command) -> Option<(Kind, u32)> {
         CreateShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
         #[cfg(not(target_arch = "wasm32"))]
         CreateBakedShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
+        #[cfg(not(target_arch = "wasm32"))]
+        CreateDynamicBindGroupLayout(h, ..) => (Kind::BindGroupLayout, h.index),
         CreateBindGroupLayout(h, _) => (Kind::BindGroupLayout, h.index),
         CreateBindGroup(h, _, _) => (Kind::BindGroup, h.index),
         CreatePipelineLayout(h, _) => (Kind::PipelineLayout, h.index),
@@ -301,6 +303,15 @@ impl<T: Copy + Ord> SmallHandleSet<T> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct BoundGroup<'a> {
+    handle: &'a Handle<BindGroup>,
+    #[cfg(not(target_arch = "wasm32"))]
+    offsets: Option<&'a [u32]>,
+    #[cfg(debug_assertions)]
+    visits: u64,
+}
+
 pub(crate) struct Validator<'a> {
     pub(crate) table: TableView<'a>,
     pub(crate) frame: &'a Frame,
@@ -308,8 +319,8 @@ pub(crate) struct Validator<'a> {
     pub(crate) pass_extent: Option<Size>,
     pub(crate) pass_reads: SmallHandleSet<Handle<Texture>>,
     pipeline: Option<(Handle<RenderPipeline>, Arc<PipelineDesc>)>,
-    groups: [Option<Handle<BindGroup>>; 8],
-    groups_extra: BTreeMap<u32, Handle<BindGroup>>,
+    groups: [Option<BoundGroup<'a>>; 8],
+    groups_extra: BTreeMap<u32, BoundGroup<'a>>,
     vertex_mask: u64,
     vertices_extra: BTreeSet<u32>,
     indexed: Option<IndexFormat>,
@@ -361,13 +372,13 @@ impl<'a> ValidationView<'a, '_> {
     }
     pub fn group(&self, slot: u32) -> Result<&'a [Binding], String> {
         let group = self.0.bound_group(slot).expect("validated bind group");
-        let Live::Group(_, entries) = self.0.table.get(Kind::BindGroup, group)? else {
+        let Live::Group(_, entries, ..) = self.0.table.get(Kind::BindGroup, group.handle)? else {
             unreachable!()
         };
         Ok(entries)
     }
     pub fn compute_group(&self, slot: u32) -> Result<&'a [Binding], String> {
-        let Live::Group(_, entries) = self
+        let Live::Group(_, entries, ..) = self
             .0
             .table
             .get(Kind::BindGroup, &self.0.compute_groups[&slot])?
@@ -393,7 +404,7 @@ impl<'a> ValidationView<'a, '_> {
 
 impl<'a> Validator<'a> {
     #[inline]
-    pub(crate) fn bound_group(&self, slot: u32) -> Option<&Handle<BindGroup>> {
+    fn bound_group(&self, slot: u32) -> Option<&BoundGroup<'a>> {
         self.groups
             .get(slot as usize)
             .map_or_else(|| self.groups_extra.get(&slot), Option::as_ref)
@@ -428,7 +439,9 @@ impl<'a> Validator<'a> {
         let in_pass = in_pass
             || matches!(
                 c,
-                MultiDrawIndexedIndirectCount(..) | MultiDrawIndirectCount(..)
+                MultiDrawIndexedIndirectCount(..)
+                    | MultiDrawIndirectCount(..)
+                    | SetBindGroupOffsets(..)
             );
         require(
             in_pass == self.pass.is_some(),
@@ -465,23 +478,14 @@ impl<'a> Validator<'a> {
                 require(V::NATIVE, "baked shader module requires a native executor")?;
                 self.add_shader(h, None, *requires)?;
             }
-            CreateBindGroupLayout(h, entries) => {
-                let mut layout = BTreeMap::new();
-                for e in entries {
-                    crate::validate_compute::validate_binding_layout_entry(e)?;
-                    require(
-                        layout.insert(e.binding, e.kind).is_none(),
-                        "duplicate binding; fix: use distinct binding numbers",
-                    )?;
-                }
-                self.table.add(
-                    Kind::BindGroupLayout,
-                    h,
-                    Live::Layout(Box::new(table::IndexedLayout {
-                        kinds: layout,
-                        declared: entries.as_slice().into(),
-                    })),
+            CreateBindGroupLayout(h, entries) => self.create_layout(h, entries, &[])?,
+            #[cfg(not(target_arch = "wasm32"))]
+            CreateDynamicBindGroupLayout(h, entries, bindings) => {
+                require(
+                    !bindings.is_empty() && bindings.windows(2).all(|w| w[0] < w[1]),
+                    "dynamic bindings; fix: list at least one binding in strictly increasing order",
                 )?;
+                self.create_layout(h, entries, bindings)?;
             }
             CreateBindGroup(h, layout, entries) => self.create_bind_group(h, layout, entries)?,
             CreatePipelineLayout(h, groups) => {
@@ -531,18 +535,14 @@ impl<'a> Validator<'a> {
                     self.forget(Changed::Pipeline);
                 }
             }
-            SetBindGroup(slot, h) => {
-                if V::RUNS && self.bound_group(*slot) == Some(h) {
-                    self.table.keep(1);
-                } else {
-                    self.table.get(Kind::BindGroup, h)?;
-                    if let Some(entry) = self.groups.get_mut(*slot as usize) {
-                        *entry = Some(*h);
-                    } else {
-                        self.groups_extra.insert(*slot, *h);
-                    }
-                    self.forget(Changed::Group);
-                }
+            SetBindGroup(slot, h) => self.set_group::<V>(*slot, h, None)?,
+            #[cfg(not(target_arch = "wasm32"))]
+            SetBindGroupOffsets(slot, h, offsets) => {
+                self.set_group::<V>(*slot, h, Some(offsets))?
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            SetComputeBindGroupOffsets(slot, h, offsets) => {
+                self.set_compute_group(*slot, h, Some(offsets))?
             }
             SetVertexBuffer(slot, h, o, s) => {
                 self.table.buffer(h, BufferUsage::VERTEX, *o, *s)?;
@@ -721,6 +721,82 @@ impl<'a> Validator<'a> {
         }
         Ok(())
     }
+    fn create_layout(
+        &mut self,
+        h: &Handle<BindGroupLayout>,
+        entries: &[BindingLayout],
+        dynamic: &[u32],
+    ) -> Result<(), String> {
+        let mut layout = BTreeMap::new();
+        for e in entries {
+            crate::validate_compute::validate_binding_layout_entry(e)?;
+            require(
+                layout.insert(e.binding, e.kind).is_none(),
+                "duplicate binding; fix: use distinct binding numbers",
+            )?;
+        }
+        for binding in dynamic {
+            require(
+                matches!(
+                    layout.get(binding),
+                    Some(
+                        BindingKind::Uniform
+                            | BindingKind::StorageRead
+                            | BindingKind::StorageReadWrite
+                    )
+                ),
+                "dynamic binding type; fix: select a declared buffer binding",
+            )?;
+        }
+        self.table.add(
+            Kind::BindGroupLayout,
+            h,
+            Live::Layout(Box::new(table::IndexedLayout {
+                kinds: layout,
+                declared: entries.into(),
+                #[cfg(not(target_arch = "wasm32"))]
+                dynamic: dynamic.into(),
+            })),
+        )
+    }
+    fn set_group<V: Validation>(
+        &mut self,
+        slot: u32,
+        h: &'a Handle<BindGroup>,
+        offsets: Option<&'a [u32]>,
+    ) -> Result<(), String> {
+        if V::RUNS
+            && let Some(bound) = self.bound_group(slot)
+            && bound.handle == h
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            let same = bound.offsets == offsets;
+            #[cfg(target_arch = "wasm32")]
+            let same = true;
+            if same {
+                #[cfg(debug_assertions)]
+                self.table.keep(bound.visits);
+                return Ok(());
+            }
+        }
+        #[cfg(debug_assertions)]
+        let before = self.table.visited();
+        self.table.checked_group(h, offsets)?;
+        let bound = BoundGroup {
+            handle: h,
+            #[cfg(not(target_arch = "wasm32"))]
+            offsets,
+            #[cfg(debug_assertions)]
+            visits: self.table.visited() - before,
+        };
+        if let Some(entry) = self.groups.get_mut(slot as usize) {
+            *entry = Some(bound);
+        } else {
+            self.groups_extra.insert(slot, bound);
+        }
+        self.forget(Changed::Group);
+        Ok(())
+    }
     fn add_shader(
         &mut self,
         h: &Handle<ShaderModule>,
@@ -818,7 +894,8 @@ impl<'a> Validator<'a> {
             let group = self
                 .bound_group(slot as u32)
                 .ok_or("missing bind group; fix: bind every pipeline group")?;
-            let Live::Group(layout, entries) = self.table.get(Kind::BindGroup, group)? else {
+            let Live::Group(layout, entries, ..) = self.table.get(Kind::BindGroup, group.handle)?
+            else {
                 unreachable!()
             };
             require(
@@ -833,8 +910,8 @@ impl<'a> Validator<'a> {
                     BindingResource::Sampler(h) => {
                         self.table.get(Kind::Sampler, h)?;
                     }
-                    BindingResource::Texture(_) | BindingResource::TextureHeap(_) => {
-                        for v in entry.resource.sampled_views() {
+                    resource => {
+                        for v in resource.sampled_views() {
                             let t = self.table.view(v)?;
                             require(
                                 self.pass_reads.contains(&t),
@@ -860,6 +937,13 @@ impl<'a> Validator<'a> {
             pass.depth.is_some() == d.depth.is_some(),
             "pipeline depth mismatch; fix: match depth attachment",
         )?;
+        if let (Some(attachment), Some(depth)) = (&pass.depth, &d.depth) {
+            let (.., texture) = self.table.view_info(&attachment.view)?;
+            require(
+                texture.format == depth.format && texture.samples == d.samples,
+                "pipeline depth attachment mismatch; fix: match depth format and samples",
+            )?;
+        }
         Ok(())
     }
 }

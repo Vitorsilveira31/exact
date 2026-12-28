@@ -19,8 +19,9 @@ async function refusal(label: string): Promise<string> {
 }
 export async function lookup(): Promise<string> {
   const codes = [await refusal("busy"), await refusal("date"), await refusal("denied"),
+                 await refusal("PermissionDenied"), await refusal("Cancelled"),
                  await refusal("custom"), await refusal("unknown"), await refusal("unsafeInteger")].join(",");
-  if (codes !== "busy,invalidArgument,PermissionDenied,generic,generic,generic") return codes;
+  if (codes !== "busy,invalidArgument,PermissionDenied,PermissionDenied,Cancelled,generic,generic,generic") return codes;
   const ids = [
     "9007199254740992", "9007199254740993", "-9007199254740992",
     "-9223372036854775808", "9223372036854775807"
@@ -55,7 +56,7 @@ export async function lookup(): Promise<string> {
     )
     .unwrap();
     fs::write(app.join("app.contract"),r#"use read, tap-view from "local/first"
-use ready, samples, tap-view as other-view from "local/other"
+use ready, samples, UndoResult, tap-view as other-view from "local/other"
 
 component App:
   state label = "initial"
@@ -63,16 +64,27 @@ component App:
   resource latest = samples() as shape string
   resource nested = lookup() as shape string else empty()
   mutation answer as shape string
+  mutation undone as shape UndoResult
+  mutation lost as shape UndoResult
+  mutation declined as shape number
+  derive correct = match undone { case some(v) => v.changed && v.remaining == 1, case none => false }
+  derive gone = match failure(lost) { case some(f) => f.code == "targetGone", case none => false }
+  derive refused = match failure(declined) { case some(f) => f.code == "error", case none => false }
   derive display = match answer { case some(v) => v, case none => "" }
   derive checked = nested == "answer-start" ? display : `received ${nested}`
   action receive(value: string):
     label = value
     send answer = read(label=value)
     other-view.highlight(target="panel", amount=2)
+    send undone = other-view.undo(target="panel")
+    send lost = other-view.undo(target="old")
+    send declined = other-view.decline(target="panel")
   view:
     column:
       tap-view label=label changed=receive width=240 height=100
-      other-view id="panel" label=(available && !pending(nested) && latest == "two" ? checked : "waiting") width=240 height=100
+      if label == "initial":
+        other-view id="old" label="old" width=240 height=50
+      other-view id="panel" label=(correct && gone && refused && available && !pending(nested) && latest == "two" ? checked : "waiting") width=240 height=100
 "#).unwrap();
     for (slug, name) in [("first", "First"), ("other", "Other")] {
         let dir = app.join("modules").join(slug);
@@ -86,15 +98,22 @@ module:
   async page(id: string, includeId: boolean) -> Page
 "
         } else {
-            "module:\n  value ready: boolean\n  stream samples: string lossless(2)\n"
+            "type UndoResult = { changed: boolean, remaining: number }\nmodule:\n  value ready: boolean\n  stream samples: string lossless(2)\n"
         };
-        fs::write(dir.join("module.contract"),format!("{operation}  view tap-view:\n    prop label: string\n    event changed(value: string)\n    command highlight(amount: number) once\n")).unwrap();
+        let commands = if slug == "other" {
+            "    command undo() -> UndoResult once\n    command decline() -> number once\n"
+        } else {
+            ""
+        };
+        fs::write(dir.join("module.contract"),format!("{operation}  view tap-view:\n    prop label: string\n    event changed(value: string)\n    command highlight(amount: number) once\n{commands}")).unwrap();
         let call = if slug == "first" {
             r#"func read(context: CallContext, args: LocalFirst_ReadArgs) async throws -> String {
     switch args.label {
     case "busy": throw ModuleCallError.busy(resource: "import")
     case "date": throw ModuleCallError.invalidArgument(field: "date", detail: "private SQL")
     case "denied": throw ModuleCallError.permissionDenied(detail: "private SQL")
+    case "PermissionDenied", "Cancelled":
+      throw ModuleCallError.custom(code: args.label, message: "private SQL")
     case "custom": throw ModuleCallError.custom(code: "busy", message: "private SQL")
     case "unsafeInteger": throw ModuleCallError.custom(code: "unsafeInteger", message: "private SQL")
     case "unknown": throw NSError(domain: "private SQL", code: 1)
@@ -120,6 +139,19 @@ module:
     }
   }"#
         };
+        let replies = if slug == "other" {
+            r#"var strokes = 2
+  override func undo() throws -> UndoResult {
+    precondition(answer != "old" && strokes == 2)
+    strokes -= 1
+    return UndoResult(changed: true, remaining: Double(strokes))
+  }
+  override func decline() throws -> Double {
+    throw ModuleCallError.custom(code: "targetGone", message: "private")
+  }"#
+        } else {
+            ""
+        };
         fs::write(dir.join(platform).join("Provider.swift"),r#"import Foundation
 import ExactAppModules
 import struct ExactModules.CallContext
@@ -140,6 +172,7 @@ final class NAMEModule: ExactModule {
 final class Panel: LocalNAME_TapView {
   let control = ExactNativeView(frame: .zero)
   override var view: ExactNativeView { control }
+  REPLIES
   var highlighted = false
   var answer = ""
   override func perform(_ command: Command) throws {
@@ -166,7 +199,7 @@ final class Panel: LocalNAME_TapView {
     }
   }
 }
-"#.replace("NAME",name).replace("CALL",call)).unwrap();
+"#.replace("NAME",name).replace("CALL",call).replace("REPLIES",replies)).unwrap();
     }
 }
 

@@ -105,7 +105,9 @@ fn seeded_document_needs_swift_and_links_only_when_declared() {
     assert!(swift.contains("func installMacDocuments() {}"));
     assert!(!swift.contains("macModulesSettled") && !swift.contains("NSDocument.save"));
     assert!(!header.contains("exact_app_modules_settled"));
-    let (_, swift) = emit_links(&select_for_plan(&plan, &document(lesson()).unwrap(), true));
+    let selected = select_for_plan(&plan, &document(lesson()).unwrap(), true);
+    assert!(selected.multi_window);
+    let (_, swift) = emit_links(&selected);
     assert!(swift.contains("#selector(NSDocument.saveAs(_:))"));
 }
 
@@ -922,4 +924,29 @@ fn seeded_finder_viewer_requires_one_local_destination_per_type() {
     input["host"]["macos"]["workspace"] = workspace();
     input["file_handlers"][0]["accept"] = json!({"text/plain":[".txt"]});
     refuse(input, false, "workspace");
+}
+
+#[test]
+fn package_types_have_distinct_identifiers_and_extensions() {
+    let book = json!({"name":"Book","type":"org.example.book","extension":"book"});
+    let config = document(json!([lesson(), book])).unwrap();
+    let xml = render_info_plist(&config).unwrap();
+    assert_eq!(
+        xml.matches("<key>UTExportedTypeDeclarations</key>").count(),
+        1
+    );
+    assert_eq!(xml.matches("<key>UTTypeIdentifier</key>").count(), 2);
+    for kind in [lesson(), book.clone()] {
+        for key in ["type", "extension"] {
+            assert!(xml.contains(&format!("<string>{}</string>", kind[key].as_str().unwrap())));
+        }
+    }
+    for key in ["type", "extension"] {
+        let mut other = book.clone();
+        other[key] = json!(lesson()[key].as_str().unwrap().to_uppercase());
+        assert!(document(json!([lesson(), other]))
+            .unwrap_err()
+            .contains(key));
+    }
+    assert!(document(json!([])).is_err());
 }

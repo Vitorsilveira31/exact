@@ -784,7 +784,7 @@ fn classify_native_key(
             "world_unlinked",
             format!("build a standalone app on macOS to link the Rust crates in `{key}`"),
         ),
-        "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
+        "grants" | "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
         | "data" | "background_tasks"
             // Only the web reads `app-sources`. Every other module is an element's tag.
             if list.is_some_and(|l| l.iter().all(|v| key == "modules" && v == "app-sources")) =>

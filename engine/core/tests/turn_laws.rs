@@ -447,12 +447,13 @@ fn a_splice_naming_another_generation_is_refused() {
     }
 }
 
-/// With typography on, a text box 5 high whose first line moves from 12 to 8 points inside
-/// its held baseline advances the head, and the host decodes the new first line from the
-/// bytes (`1190/quiet-head`).
+/// With typography on, the first line of a text box 5 high in a row that aligns its items by their
+/// baselines moves from 12 to 8 points. That advances the head, and the host decodes the new first
+/// line from the bytes (`1190/quiet-head`). Where nobody reads the baseline, the bytes say that it
+/// is not known.
 #[cfg(exact_typography)]
 #[test]
-fn a_first_line_that_moves_inside_a_held_baseline_reaches_the_host() {
+fn a_first_line_that_moves_inside_a_box_of_given_height_reaches_the_host() {
     use exact_core::layout_seam::{Grid, GridMeasure, MeasureFont, Measurement};
     struct Lines;
     impl GridMeasure for Lines {
@@ -474,30 +475,39 @@ fn a_first_line_that_moves_inside_a_held_baseline_reaches_the_host() {
             })
         }
     }
-    let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Lines)));
-    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
-    let short = generator::styled(&[(StylePropId::HEIGHT, StyleValue::Length(5 * 64))]);
-    let text = s
-        .turn(|t| {
-            let root = t.layout_node("", None, LayoutKind::Container, SPACE, Default::default())?;
-            t.layout_node("a", Some(root), LayoutKind::Text, SPACE, short)
-        })
-        .unwrap();
-    let epoch = s.take_revision().unwrap().epoch;
-    s.acknowledge(epoch).unwrap();
-    let (base, mut host) = (s.scene_base(), host::read(&s));
-    let held = host.nodes[&text.slot].frame.unwrap();
-    assert_eq!(held.first_line, 12f32.to_bits());
-    s.turn(|t| t.set_text(text, "b")).unwrap();
-    assert!(s.scene_base().head > base.head);
-    host.apply(&s.take_revision().unwrap().delta.encode().unwrap())
-        .unwrap();
-    assert_eq!(host::difference(&host, &host::read(&s)), None);
-    let frame = host.nodes[&text.slot].frame.unwrap();
-    assert_eq!(
-        (frame.baseline, frame.first_line),
-        (held.baseline, 8f32.to_bits())
-    );
+    let short = [(StylePropId::HEIGHT, StyleValue::Length(5 * 64))];
+    let row = [
+        (StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+        (StylePropId::ALIGN, StyleValue::Align(Align::Baseline)),
+    ];
+    // The first line after the text "a" and after "b".
+    for (rules, lines) in [(&row[..], [12f32, 8.]), (&[], [-1.; 2])] {
+        let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Lines)));
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let text = s
+            .turn(|t| {
+                let kind = LayoutKind::Container;
+                let root = t.layout_node("", None, kind, SPACE, generator::styled(rules))?;
+                let short = generator::styled(&short);
+                t.layout_node("a", Some(root), LayoutKind::Text, SPACE, short)
+            })
+            .unwrap();
+        let epoch = s.take_revision().unwrap().epoch;
+        s.acknowledge(epoch).unwrap();
+        let (base, mut host) = (s.scene_base(), host::read(&s));
+        let held = host.nodes[&text.slot].frame.unwrap();
+        assert_eq!(held.first_line, lines[0].to_bits());
+        s.turn(|t| t.set_text(text, "b")).unwrap();
+        assert!(s.scene_base().head > base.head);
+        host.apply(&s.take_revision().unwrap().delta.encode().unwrap())
+            .unwrap();
+        assert_eq!(host::difference(&host, &host::read(&s)), None);
+        let frame = host.nodes[&text.slot].frame.unwrap();
+        assert_eq!(
+            (frame.baseline, frame.first_line),
+            (held.baseline, lines[1].to_bits())
+        );
+    }
 }
 
 /// A scroll port that moves while its box and its children keep their frames is a change

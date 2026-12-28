@@ -518,6 +518,10 @@ impl Engine for WorkerCore {
         let v = self.loaded.refuse(a);
         #[cfg(any(exact_host_appkit, test))]
         self.recovery.refused(v);
+        #[cfg(all(exact_host_appkit, exact_native))]
+        if v == Verdict::Accepted {
+            self.requests.in_flight = false;
+        }
         v
     }
 

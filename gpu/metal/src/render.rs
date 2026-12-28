@@ -105,8 +105,7 @@ pub(super) fn render(
     let mut dirty_groups = 0u8;
     let mut dirty_vertices = 0u16;
     let mut pipeline = None;
-    let mut last_group = None;
-    let mut groups: [Option<&[(u32, Bound)]>; 8] = [None; 8];
+    let mut groups = [GroupSlot::default(); 8];
     type VertexSlot<'a> = (&'a ProtocolObject<dyn MTLBuffer>, usize, u64);
     let mut vertices: [Option<VertexSlot<'_>>; 16] = [None; 16];
     let mut stage_lengths = [[0u64; BUFFER_LIMIT as usize]; 2];
@@ -142,18 +141,13 @@ pub(super) fn render(
                 pipeline_dirty = true;
                 stage_sizes_valid = [false; 2];
             }
-            Command::SetBindGroup(i, h) => {
-                if last_group.replace((*i, h.index)) == Some((*i, h.index)) {
-                    continue;
-                }
-                count.bind_group_lookups(1);
-                let group = &**r.group(h.index);
-                let slot = *i as usize;
-                let changed =
-                    groups[slot].is_none_or(|old| !std::ptr::eq(old.as_ptr(), group.as_ptr()));
-                if changed {
-                    groups[slot] = Some(group);
-                    dirty_groups |= 1u8 << slot;
+            Command::SetBindGroup(i, h) | Command::SetBindGroupOffsets(i, h, _) => {
+                let offsets = match c {
+                    Command::SetBindGroupOffsets(_, _, offsets) => offsets.as_slice(),
+                    _ => &[],
+                };
+                if groups[*i as usize].set(r, h.index, offsets, count) {
+                    dirty_groups |= 1u8 << *i;
                 }
             }
             Command::SetVertexBuffer(i, h, o, s) => {
@@ -248,8 +242,8 @@ pub(super) fn render(
                             if !pipeline_dirty && (dirty_groups & (1u8 << b.group)) == 0 {
                                 continue;
                             }
-                            let entries = groups[b.group as usize].expect("validated group");
-                            let bound = find_binding(entries, b.binding);
+                            let group = &groups[b.group as usize];
+                            let bound = find_binding(group.entries, b.binding);
                             let slot = b
                                 .buffer
                                 .or(b.texture)
@@ -261,7 +255,7 @@ pub(super) fn render(
                                 lengths[slot as usize] = *size;
                                 sizes_changed = true;
                             }
-                            ffi::bind(&enc, vertex, slot, bound);
+                            ffi::bind(&enc, vertex, slot, bound, group.offsets);
                             count.resource_binds(1);
                         }
                         for (i, slot) in s.vertex_buffer_slots.iter().enumerate() {

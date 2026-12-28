@@ -30,6 +30,10 @@ pub(crate) struct RouteSheet {
     /// The height that the first page asks for, counted from one as the route lists them, and a
     /// number that changes to ask again. Zero asks for none.
     asked: [u32; 2],
+    /// The stops that the first page leaves available, a bit for each as the route lists them.
+    /// Zero is all of them.
+    #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+    offered: u32,
 }
 
 /// Everything around a video. Its surface lies behind the canvas of the main window, so a sheet
@@ -87,6 +91,8 @@ fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> (Vec<RouteSheet>, Opt
                 #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
                 full_size: chrome.is_some_and(|c| c.sheet_grabber & 4 != 0),
                 asked: chrome.map_or([0; 2], |c| [c.selected_detent, c.detent_request]),
+                #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+                offered: chrome.map_or(0, |c| c.sheet_stops),
             });
         }
         if let Some(sheet) = sheets.last_mut() {
@@ -189,6 +195,8 @@ impl DialogHostState {
                 root: sheet.root,
                 #[cfg(any(exact_route_sheets, not(exact_core_product)))]
                 asked: sheet.asked,
+                #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+                offered: sheet.offered,
                 #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
                 full_size: sheet.full_size,
                 title: String::new(),

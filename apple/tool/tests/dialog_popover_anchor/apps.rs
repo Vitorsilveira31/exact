@@ -105,12 +105,17 @@ fn release_apps_open_a_menu_and_a_panel_with_position_area() -> Result<()> {
   state result = "ready"
   action save:
     result = "saved"
+  action reset:
+    result = "ready"
   view:
     column width="100%" height="100%" align-items="center" justify-content="center":
       button "Actions" popovertarget="actions"
-      text result
+      text result anchor-name="--result"
       column id="actions" popover="auto" role="menu" position-area="right span-bottom":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
+      button "More" popovertarget="more"
+      column id="more" popover="auto" role="menu" position-anchor="--result" position-area="bottom":
+        button "Reset" press=reset popovertarget="more" popovertargetaction="hide"
 "#;
     // UIKit opens this panel above the word on its own. The press picks the other side.
     let panel = r#"component App:
@@ -151,6 +156,10 @@ final class Observe: XCTestCase {{
     XCTAssertTrue(menu.buttons["Save"].waitForExistence(timeout: 10))
     menu.buttons["Save"].tap()
     XCTAssertTrue(menu.staticTexts["saved"].waitForExistence(timeout: 10))
+    menu.buttons["More"].tap()
+    XCTAssertTrue(menu.buttons["Reset"].waitForExistence(timeout: 10))
+    menu.buttons["Reset"].tap()
+    XCTAssertTrue(menu.staticTexts["ready"].waitForExistence(timeout: 10))
     let app = XCUIApplication(bundleIdentifier: "{}")
     app.launch()
     let word = app.buttons["Word"]

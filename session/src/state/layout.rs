@@ -78,12 +78,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     "centerX" => x + w / 2.,
                     "centerY" => y + h / 2.,
                     "baseline" => {
-                        // The scene of a build without typography has no baseline.
-                        let measured = || {
-                            scene.row::<exact_scene::Text>(node)?;
-                            self.engine.read_engine().measured_baseline(node)
-                        };
-                        let baseline = (scene.text_baseline(node).or_else(measured))
+                        let baseline = (scene.row::<exact_scene::Text>(node))
+                            .and_then(|_| self.engine.read_engine().measured_baseline(node))
                             .ok_or_else(|| format!("{target:?} has no reported text baseline"))?;
                         y + f64::from(baseline)
                     }

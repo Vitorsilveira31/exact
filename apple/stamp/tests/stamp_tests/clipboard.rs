@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn empty_grants_add_no_native_requirement() {
+    let app = TempDir::new().unwrap();
+    let hello = fs::read(Path::new(APPS).join("hello/app.json")).unwrap();
+    let mut meta: serde_json::Value = serde_json::from_slice(&hello).unwrap();
+    meta["grants"] = serde_json::json!([]);
+    write_hello_app(app.path(), meta);
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.stampable && !plan.module_link, "{sdk:?} {plan:?}");
+        assert!(plan.grants.is_empty());
+    }
+}
+
+#[test]
 fn stock_copy_requires_the_writer_and_only_its_grant() {
     let app = TempDir::new().unwrap();
     let root = app.path();

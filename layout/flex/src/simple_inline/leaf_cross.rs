@@ -116,6 +116,11 @@ pub(super) fn measure_leaf_cross(
     } else {
         it.target + it.edges[1]
     };
+    let baseline = if it.size[1].is_some() && is_unread(tree, it.node, tree.style(it.node)) {
+        Some(Baselines::UNREAD)
+    } else {
+        baseline
+    };
     let top = it.padding.top + it.border.top;
     it.baselines.first = baseline.map(|b| leaf_baseline(tree, it.node, height, top, b));
     Some(())

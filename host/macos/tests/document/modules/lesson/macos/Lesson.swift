@@ -4,7 +4,13 @@ import ExactModules
 
 final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader {
   private var text = ""
+  private let book = Book()
   private var document: NSDocument?
+  private var changes: AsyncStream<Reload>.Continuation?
+
+  func restored(context: CallContext) -> AsyncStream<Reload> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { changes = $0 }
+  }
 
   func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
     let waiting = FileManager.default.homeDirectoryForCurrentUser.appending(path: "waiting")
@@ -12,7 +18,27 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
       try await Task.sleep(for: .milliseconds(5))
     }
     let path = ProcessInfo.processInfo.environment[document == nil ? "LESSON" : "LESSON_NEXT"]
-    document = try self.context.openDocument(self, at: path.map(URL.init(fileURLWithPath:)))
+    if ProcessInfo.processInfo.environment["LESSON_CHECK"] == "commands" {
+      if document != nil {
+        document = try self.context.openDocument(book, ofType: "test.lesson.book")
+        return "Book"
+      }
+      let requested = self.context.requestedDocumentType
+      let type = requested ?? "test.lesson.document"
+      if requested != nil {
+        let wrong = try? self.context.openDocument(book, ofType: "test.lesson.book")
+        precondition(wrong == nil && self.context.requestedDocumentType == type)
+      }
+      do {
+        document = try self.context.openDocument(self, ofType: type)
+      } catch {
+        precondition(self.context.requestedDocumentType == type)
+        throw error
+      }
+      precondition(self.context.requestedDocumentType == nil)
+    } else {
+      document = try self.context.openDocument(self, at: path.map(URL.init(fileURLWithPath:)))
+    }
     return text
   }
 
@@ -20,6 +46,7 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
     let read = try String(contentsOf: package.appending(path: "text.txt"), encoding: .utf8)
     if read.contains("?") { throw CocoaError(.fileReadCorruptFile) }
     text = read
+    changes?.yield(Reload(revision: UUID().uuidString, text: text))
   }
 
   func edit(context: CallContext, args: LocalLesson_EditArgs) async throws -> String {
@@ -65,4 +92,12 @@ private func keepLinks(_ package: ExactDocumentPackage) throws {
   let written = try FileManager.default.contentsOfDirectory(atPath: package.url.path)
   try check(written.isEmpty, "wrote \(written)")
   try check(try package.keep("in.txt"), "lost in.txt")
+}
+
+private final class Book: ExactDocumentWriter {
+  func snapshot() throws -> String { "Book" }
+
+  nonisolated func write(_ title: String, to package: ExactDocumentPackage) async throws {
+    try Data(title.utf8).write(to: package.url.appendingPathComponent("title.txt"))
+  }
 }

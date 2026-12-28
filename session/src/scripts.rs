@@ -132,6 +132,7 @@ impl Script {
         bytecode: Vec<u8>,
         local: Option<Local>,
         secrets: KeptSecrets,
+        zone: Option<Arc<tz::TimeZoneRef<'static>>>,
     ) -> Result<Self, String> {
         let (commands, received) = channel::<Command>();
         let (step, steps) = channel();
@@ -156,6 +157,9 @@ impl Script {
                 Ok(carrier) => carrier,
                 Err(why) => return drop(opened.send(Err(why))),
             };
+            if let Some(zone) = zone {
+                carrier = carrier.with_test_zone(zone);
+            }
             let mut actor = None;
             let _ = opened.send(Ok(()));
             for command in received {

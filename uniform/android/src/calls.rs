@@ -1,7 +1,8 @@
 //! The functions of `exact.android.UniformNative`, which the host calls on one thread.
 use crate::{
     bitmap::Bitmap,
-    view::{Moved, View, log},
+    screen::Screen,
+    view::{Acts, Moved, View, log},
 };
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
@@ -82,8 +83,13 @@ pub extern "system" fn Java_exact_android_UniformNative_apply(_: EnvUnowned, _: 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_exact_android_UniformNative_open(_: EnvUnowned, _: JClass) -> jlong {
-    match View::open() {
+pub extern "system" fn Java_exact_android_UniformNative_open(
+    mut env: EnvUnowned,
+    _: JClass,
+    cache: JString,
+) -> jlong {
+    let cache = env.with_env(|env| cache.try_to_string(env));
+    match View::open(cache.resolve::<LogErrorAndDefault>().into()) {
         Ok(view) => {
             let view = UnsafeCell::new(view);
             let given = Mutex::default();
@@ -346,7 +352,7 @@ fn string(mut env: EnvUnowned, text: Option<&String>) -> jstring {
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
-    mut env: EnvUnowned,
+    env: EnvUnowned,
     _: JClass,
     open: jlong,
     top: jint,
@@ -358,41 +364,112 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
     ground: jint,
     moves: JIntArray,
 ) -> jint {
+    let moves = moved(env, &moves);
+    let Some(size) = size(width, height) else {
+        return 0;
+    };
+    let view = unsafe { up_to(open, revision) };
+    let more = view.refresh(top as u32, size, scale, scheme(dark), opaque(ground), moves);
+    news(view, more)
+}
+
+/// Takes the `Surface` beneath the host's view, which shows whole frames, or null when that is gone.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_window(
+    env: *mut RawEnv,
+    _: JClass,
+    view: jlong,
+    surface: jobject,
+) {
+    let screen = match surface.is_null() {
+        true => None,
+        false => unsafe { Screen::open(env.cast(), surface.cast()) },
+    };
+    unsafe { held(view) }.window(screen);
+}
+
+/// Draws the page as one frame of that surface, and gives what
+/// [`Java_exact_android_UniformNative_refresh`] does for it. Or it gives -1 and draws nothing, when the
+/// page shows a box that only the host can draw. The host stretches the scroller `pulled`, or none for 0:
+/// `x` and `y` are how much is added to the scale at its left and its top, or below 0 at its right and its
+/// bottom. The frame shows from the first refresh of the screen that is not before `due`, on
+/// `System.nanoTime`'s clock. For 0 it shows at once, and the window system has it when this returns.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
+    env: EnvUnowned,
+    _: JClass,
+    open: jlong,
+    revision: jlong,
+    width: jint,
+    height: jint,
+    scale: jfloat,
+    dark: jboolean,
+    ground: jint,
+    moves: JIntArray,
+    pulled: jint,
+    x: jfloat,
+    y: jfloat,
+    due: jlong,
+) -> jint {
+    let moves = moved(env, &moves);
+    let (Some(size), Some(ground)) = (size(width, height), opaque(ground)) else {
+        return -1;
+    };
+    let view = unsafe { up_to(open, revision) };
+    let pulled = (pulled != 0).then_some((pulled as u32, [x, y]));
+    match view.whole(
+        size,
+        scale,
+        scheme(dark),
+        ground,
+        Acts { moves, pulled },
+        due,
+    ) {
+        Some(more) => news(view, more),
+        None => -1,
+    }
+}
+
+fn moved(mut env: EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
     let moves = env.with_env(|env| -> jni::errors::Result<_> {
         let mut out = vec![0; moves.len(env)?];
         moves.get_region(env, 0, &mut out)?;
         Ok(out)
     });
     let moves = moves.resolve::<LogErrorAndDefault>();
-    if width <= 0 || height <= 0 {
-        return 0;
-    }
-    let size = Size {
-        width: width as u32,
-        height: height as u32,
-    };
-    let scheme = if dark { Scheme::Dark } else { Scheme::Light };
-    let [alpha, red, green, blue] = ground.to_be_bytes();
-    let ground = (alpha == 255).then_some([red, green, blue]);
-    let view = unsafe { held(open) };
-    // Those after it are for a scene that the host does not show yet.
-    let mut given = unsafe { &*(open as *const Open) }.given.lock().unwrap();
-    let later = given.partition_point(|Given(given, _)| given.header.revision <= revision as u64);
-    let later = given.split_off(later);
-    let given = mem::replace(&mut *given, later);
-    for Given(revision, faces) in given {
-        if let Some(faces) = faces {
-            view.faces(faces);
-        }
-        view.apply(&revision);
-    }
     let moves = moves.as_chunks::<4>().0.iter();
     let moves = moves.map(|&[node, x, y, fill]| Moved {
         node: node as u32,
         by: [x, y],
         fill: (fill as u32).rotate_left(8),
     });
-    let more = view.refresh(top as u32, size, scale, scheme, ground, moves.collect());
+    moves.collect()
+}
+
+fn size(width: jint, height: jint) -> Option<Size> {
+    (width > 0 && height > 0).then_some(Size {
+        width: width as u32,
+        height: height as u32,
+    })
+}
+
+fn scheme(dark: jboolean) -> Scheme {
+    if dark { Scheme::Dark } else { Scheme::Light }
+}
+
+/// The red, green and blue of a colour that nothing shows through.
+fn opaque(colour: jint) -> Option<[u8; 3]> {
+    let [alpha, red, green, blue] = colour.to_be_bytes();
+    (alpha == 255).then_some([red, green, blue])
+}
+
+fn news(view: &View, more: bool) -> jint {
     let [missing, gone] = view.asks();
     jint::from(more) | jint::from(missing) << 1 | jint::from(gone) << 2
 }
@@ -482,4 +559,24 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_tile(
         Some(memory) => unsafe { AHardwareBuffer_toHardwareBuffer(env.as_raw(), memory.as_ptr()) },
         None => ptr::null_mut(),
     }
+}
+
+/// The view, with the scene of a revision.
+///
+/// # Safety
+/// The view is open.
+unsafe fn up_to<'a>(open: jlong, revision: jlong) -> &'a mut View {
+    let view = unsafe { held(open) };
+    // Those after it are for a scene that the host does not show yet.
+    let mut given = unsafe { &*(open as *const Open) }.given.lock().unwrap();
+    let later = given.partition_point(|Given(given, _)| given.header.revision <= revision as u64);
+    let later = given.split_off(later);
+    let given = mem::replace(&mut *given, later);
+    for Given(revision, faces) in given {
+        if let Some(faces) = faces {
+            view.faces(faces);
+        }
+        view.apply(&revision);
+    }
+    view
 }
