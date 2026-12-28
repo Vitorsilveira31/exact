@@ -1364,7 +1364,7 @@ int main(int argc, char **argv) {
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 540, 480);
-#if defined(EX_BADGE_HOST) || defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_SHOP_HOST) || defined(EX_CALTRAIN_HOST)
+#if defined(EX_STOCK_HOST) || defined(EX_FRAME_HOST) || defined(EX_SHOP_HOST) || defined(EX_CALTRAIN_HOST)
     gtk_window_set_default_size(GTK_WINDOW(window), 480, 760);
 #endif
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);

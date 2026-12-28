@@ -117,7 +117,7 @@ static int badge_side(GtkWidget *w) {
     return MAX(1, MIN(gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w)));
 }
 
-static gboolean badge_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
+static gboolean badge_paint(GtkWidget *w, cairo_t *cr, gpointer data) {
     bool editing = w == badge.area;
     BadgeSquare square = editing ? badge.crop : full_badge;
     bool circle = !editing && badge_decode(GPOINTER_TO_INT(data), &square);
@@ -151,6 +151,27 @@ static gboolean badge_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
         cairo_set_line_width(cr, 2);
         cairo_stroke(cr);
     }
+    return TRUE;
+}
+
+// GTK 4 records the module's vector path at logical size and rasterizes
+// it on an image surface. Direct X11 drawing rounds stroke edges differently.
+static gboolean badge_draw(GtkWidget *w, cairo_t *dest, gpointer data) {
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
+    if (!layer) return badge_paint(w, dest, data);
+    cairo_surface_t *drawing = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
+    cairo_t *record = cairo_create(drawing);
+    badge_paint(w, record, data);
+    cairo_destroy(record);
+    cairo_t *cr = cairo_create(layer);
+    cairo_set_source_surface(cr, drawing, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(drawing);
+    cairo_set_source_surface(dest, layer, 0, 0);
+    cairo_paint(dest);
+    cairo_surface_destroy(layer);
     return TRUE;
 }
 

@@ -12,6 +12,18 @@ static void crop_click(const char *action) {
     modern_idle(60);
 }
 
+// The map handler resizes once after GTK reports the frame decorations.
+// Wait for that allocation before comparing images across editor sessions.
+static void badge_wait_frame(int width, int height) {
+    for (int n = 0; n < 50; ++n) {
+        if (gtk_widget_get_allocated_width(window) == width &&
+            gtk_widget_get_allocated_height(window) == height) return;
+        modern_idle(20);
+    }
+    CHECK(gtk_widget_get_allocated_width(window) == width);
+    CHECK(gtk_widget_get_allocated_height(window) == height);
+}
+
 static void check_badge(void) {
     GtkWidget *title = named_widget(window, "Badge");
     CHECK(named_widget(window, "Original") && title);
@@ -21,7 +33,14 @@ static void check_badge(void) {
     CHECK(GTK_IS_DRAWING_AREA(image));
     if (!GTK_IS_DRAWING_AREA(image)) return;
     CHECK(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(image)), "Badge preview"));
+    int initial_width, initial_height;
+    gtk_window_get_default_size(GTK_WINDOW(window), &initial_width, &initial_height);
+    CHECK(initial_width == 540 && initial_height == 480);
+    CHECK(gtk_window_get_titlebar(GTK_WINDOW(window)));
+    badge_wait_frame(initial_width, initial_height);
     int width = gtk_widget_get_allocated_width(image), height = gtk_widget_get_allocated_height(image);
+    CHECK(width > height);
+    CHECK(width + 2 * 24 == gtk_widget_get_allocated_width(body));
     int side = MIN(width, height);
     int x = (width - side) / 2 + side / 10, y = (height - side) / 2 + side / 10;
     CHECK(side >= 64 && pixel(image, x, y) == 0xfcd55a);
@@ -68,4 +87,17 @@ static void check_badge(void) {
     CHECK(named_widget(window, "Original") && same_sample(image, original));
     g_bytes_unref(original);
     g_bytes_unref(crop);
+
+    // Narrower windows letterbox the artwork above and below the square.
+    int inner_width, inner_height;
+    gtk_window_get_size(GTK_WINDOW(window), &inner_width, &inner_height);
+    gtk_window_resize(GTK_WINDOW(window), 390 - (initial_width - inner_width), 810 - (initial_height - inner_height));
+    badge_wait_frame(390, 810);
+    width = gtk_widget_get_allocated_width(image);
+    height = gtk_widget_get_allocated_height(image);
+    CHECK(height > width && width > 64);
+    int top = (height - width) / 2;
+    CHECK(pixel(image, width / 2, top - 2) != 0xfcd55a);
+    CHECK(pixel(image, width / 2, top + 2) == 0xfcd55a);
+    CHECK(pixel(image, width / 10, top + width - 3) == 0xfcd55a);
 }

@@ -93,6 +93,10 @@ static char *normal_whitespace(const char *s, bool keep_lines) {
 
 // The neutral layout reserves a 1.5em line for single-line body text.
 static int body_minimum(int i) {
+#ifdef EX_BADGE_HOST
+    if (ex_font_size(i) && !ex_height(i) && !*property(i, "line-height"))
+        return MIN(24, (3 * ex_font_size(i) + 1) / 2);
+#endif
     if (*property(i, "line-height") || *property(i, "font-size") ||
         ex_heading(i) || ex_height(i) || ex_font_size(i)) return 0;
     return !*ex_font(i) || !strcmp(ex_font(i), "-exact-body") ? 24 : 0;

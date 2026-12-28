@@ -448,7 +448,37 @@ static void button_layout(GtkWidget *box, GtkAllocation *allocation, gpointer da
     }
 }
 
+#ifdef EX_BADGE_HOST
+// GTK 3 floors the free span when centering a child. The scene rounds
+// the position to the nearest logical pixel, including odd spans.
+static void module_center(GtkWidget *w, GtkAllocation *frame, gpointer data) {
+    (void) data;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(w));
+    for (GList *node = children; node; node = node->next) {
+        GtkWidget *child = node->data;
+        if (!gtk_widget_get_visible(child)) continue;
+        GtkAllocation a;
+        gtk_widget_get_allocation(child, &a);
+        int h = frame->height - a.height;
+        int x = frame->width - a.width;
+        bool dx = gtk_widget_get_halign(child) == GTK_ALIGN_CENTER &&
+                  x > 0 && x % 2 && a.x == frame->x + x / 2;
+        bool dy = gtk_widget_get_valign(child) == GTK_ALIGN_CENTER &&
+                  h > 0 && h % 2 && a.y == frame->y + h / 2;
+        if (!dx && !dy) continue;
+        a.x += dx;
+        a.y += dy;
+        gtk_widget_size_allocate(child, &a);
+    }
+    g_list_free(children);
+}
+#endif
+
 static void module_layout(GtkWidget *w, int i) {
+#ifdef EX_BADGE_HOST
+    if ((GTK_IS_BOX(w) || GTK_IS_BUTTON(w)) && !strcmp(property(i, "align-items"), "center"))
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(module_center), NULL);
+#endif
     if (!GTK_IS_BOX(w)) return;
     if ((ex_kind(i) == EX_ROW && ex_kind(i + 1) == EX_BUTTON) ||
         (ex_kind(i) == EX_COLUMN && ex_height(i) && !strcmp(property(i, "justify-content"), "center")))

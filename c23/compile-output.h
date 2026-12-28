@@ -303,8 +303,8 @@ static void generate(void) {
         const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
         if (!*title) title = json_text(json_member(manifest, "name"));
         if (*title) printf("#define EX_APP_NAME %s\n", data_string(title, (int)strlen(title)));
-        // Options::collection keeps the presenter's custom title bar even without routes.
-        bool header = router != NULL || origin.name;
+        // Collections and the native crop editor use a client title bar even without routes.
+        bool header = router != NULL || origin.name || crop_type;
         for (int i = 0; i < count && !header; ++i)
             header = nodes[i].tag && eq(nodes[i].tag, "dialog");
         if (header) puts("#define EX_HEADER_BAR 1");
