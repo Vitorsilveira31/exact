@@ -43,9 +43,8 @@ static bool native_appearance(int i) {
     int width = ex_width(i), height = ex_height(i);
     if ((width || height) && (ex_rich_button(i) || *ex_icon(i) ||
         (width && width < 64) || (height && height < 34))) return false;
-    // The native presenter uses ordinary button faces for fixed-size
-    // selection controls. Retain their GTK roles and keyboard behavior.
-    bool choice = width && height && (!strcmp(ex_role(i), "tab") || !strcmp(ex_role(i), "radio"));
+    // Plain tabs and fixed radio choices use native selection controls.
+    bool choice = !strcmp(ex_role(i), "tab") || (width && height && !strcmp(ex_role(i), "radio"));
     if (ex_explicit_style(i) || (*ex_role(i) && !choice) || (*ex_icon(i) && *ex_text(i)) || ex_list_rows(ex_parent(i)) ||
         ex_padding(i) || ex_padding_x(i) || ex_padding_top(i) ||
         ex_font_size(i) || (ex_pressed(i) >= 0 && !(width && height)) ||
@@ -88,9 +87,12 @@ static void allocate_buttons(GtkWidget *row, GtkAllocation *a, gpointer data) {
 }
 
 static void configure_button_layout(GtkWidget *w, int i) {
-    // A fixed button with only a styled caption keeps the default centering.
+    // GTK 4 centers a lone caption when appearance="none" is the only
+    // style on the button. Keep explicitly aligned content in its own box.
+    bool fixed = ex_height(i) && (ex_full_width(i) || ex_width(i));
+    bool plain = ex_style_count(i) == 1 && !ex_padding(i) && !ex_padding_x(i);
     if (GTK_IS_BUTTON(w) && ex_rich_button(i) && !strcmp(property(i, "appearance"), "none") &&
-        ex_height(i) && (ex_full_width(i) || ex_width(i)) && ex_parent(i + 1) == i &&
+        (fixed || plain) && ex_parent(i + 1) == i &&
         ex_kind(i + 1) == EX_TEXT && ex_parent(i + 2) < i && !ex_absolute(i + 1) &&
         !ex_width(i + 1) && !ex_height(i + 1) && !ex_full_width(i + 1) && !ex_full_height(i + 1) &&
         !*property(i, "align-items") && !*property(i, "justify-content") && !*property(i + 1, "text-align")) {
@@ -113,6 +115,11 @@ static void configure_button_layout(GtkWidget *w, int i) {
         GtkStyleContext *style = gtk_widget_get_style_context(w);
         gtk_style_context_remove_class(style, "segments");
         gtk_style_context_remove_class(style, "tab-bar");
+        if (!strcmp(ex_role(i), "tablist") && GTK_IS_BOX(w) && !ex_full_width(i) &&
+            !ex_width(i) && !ex_flex(i) && !ex_width(i + 1) && !ex_flex(i + 1)) {
+            gtk_box_set_homogeneous(GTK_BOX(w), FALSE);
+            gtk_widget_set_halign(w, GTK_ALIGN_START);
+        }
     }
 }
 

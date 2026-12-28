@@ -240,6 +240,10 @@ with `--offline` at both scales and repeat with `--full-redraw`.
   when the remote read fails. No product data is injected.
 * `--interact apple-navigation` follows Details and clicks Back. The
   returned page includes the updated navigation count.
+* `--interact notes` opens the second local note, replaces the title,
+  clicks Save, returns to the list and reopens the edited item.
+  Both processes start with separate empty data directories. Use
+  `--offline --reduced-motion` and both scales.
 
 The first Apple Tabs detail frame exposed two Back buttons in C23.
 The extra control and the title-bar styling accounted for 13,830
@@ -255,7 +259,8 @@ at logical size before rasterization at the requested scale.
 | --- | ---: | ---: | ---: |
 | Apple Tabs | 28/28 | 28/28 | 18,144,000 |
 | Apple Navigation | 8/8 | 8/8 | 5,184,000 |
-| All seven examples | 110/116 | 116/116 | 84,572,100 |
+| Notes | 16/16 | 16/16 | 10,368,000 |
+| All eight examples | 126/132 | 132/132 | 94,940,100 |
 
 The 125 differing pixels in the default run were confined to Tier2
 Text. The totals exclude opening and

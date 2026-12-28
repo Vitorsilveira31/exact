@@ -89,7 +89,7 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                         # two seconds after the pointer leaves, then fade.
                         # In Notebook, typing also enables a transient focus
                         # ring. GTK schedules its expiry in whole seconds.
-                        sleep(4.25 if interact == "notebook" else 2.25)
+                        sleep(4.25 if interact in ("notebook", "notes") else 2.25)
                         frame = save(name, previous[0])
                         # Adwaita dark renders both radio and toggle states alike.
                         if frame == previous and not (scheme == "dark" and name in ("open", "sort")):
@@ -114,6 +114,15 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                               ("saved", 440, 401), ("home", 90, 401),
                               ("cover", 270, 450), ("uncover", 270, 140),
                               ("back", 42, 25)], "opening", size)
+                elif interact == "notes":
+                    exercise([("detail", 270, 87)], "opening", size)
+                    xdo("mousemove", "--window", window, str(120 * scale), str(67 * scale), "click", "1")
+                    xdo("key", "ctrl+a")
+                    xdo("type", "--delay", "3", "Weekend plans")
+                    exercise([("saved", 90, 109), ("list", 42, 25), ("reopened", 270, 87)],
+                             "detail", size)
+                    if frames["list"] == opening:
+                        raise RuntimeError(f"{prefix}: the edited title did not appear in the list")
                 elif interact == "notebook":
                     def enter_title(text):
                         xdo("mousemove", "--window", window, str(120 * scale), str(67 * scale), "click", "1")
@@ -167,7 +176,7 @@ def main():
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
                                                "apple-vectors", "apple-appearance", "apple-tabs",
-                                               "apple-navigation", "notebook"),
+                                               "apple-navigation", "notebook", "notes"),
                         help="exercise the original example's buttons and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",

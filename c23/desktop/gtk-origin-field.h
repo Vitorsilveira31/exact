@@ -1,4 +1,3 @@
-#ifdef EX_ORIGIN
 // GtkEntry owns editing, input methods and selection state. Only take
 // over presentation for a plain entry at rest or with a full selection.
 static bool origin_field_value(GtkEntry *entry, bool focused) {
@@ -40,7 +39,6 @@ static void origin_field_text(GtkEntry *entry, PangoLayout *layout, cairo_t *cr,
     cairo_move_to(cr, x, y);
     pango_cairo_show_layout(cr, layout);
 }
-#endif
 
 // GTK 4 draws a single rounded border and applies the placeholder's
 // 55% opacity to the complete text layer, after any authored tint.
@@ -53,10 +51,10 @@ static gboolean idle_field(GtkWidget *w, cairo_t *dest, gpointer data) {
     bool focused = gtk_widget_has_focus(w);
 #ifdef EX_ORIGIN
     if (focused && !*value) return FALSE;
-    if (*value && !origin_field_value(entry, focused)) return FALSE;
 #else
-    if (*value || focused) return FALSE;
+    if (focused) return FALSE;
 #endif
+    if (*value && !origin_field_value(entry, focused)) return FALSE;
     if (!gtk_widget_is_sensitive(w) ||
         gtk_style_context_has_class(style, "error") ||
         gtk_entry_get_icon_storage_type(entry, GTK_ENTRY_ICON_PRIMARY) != GTK_IMAGE_EMPTY ||
@@ -120,7 +118,6 @@ static gboolean idle_field(GtkWidget *w, cairo_t *dest, gpointer data) {
         cairo_rectangle(cr, area.x, area.y, area.width, area.height);
         cairo_clip(cr);
         int y = area.y + (area.height - h) / 2;
-#ifdef EX_ORIGIN
         if (*value) {
             // Composite overlapping glyphs once against the opaque field.
             // The text area excludes the border and rounded corners.
@@ -130,9 +127,7 @@ static gboolean idle_field(GtkWidget *w, cairo_t *dest, gpointer data) {
             }
             gdk_cairo_set_source_rgba(cr, &ink);
             origin_field_text(entry, layout, cr, area, y, dest, focused);
-        } else
-#endif
-        {
+        } else {
             cairo_push_group(cr);
             cairo_move_to(cr, area.x, y);
             gdk_cairo_set_source_rgba(cr, &ink);

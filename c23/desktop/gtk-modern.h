@@ -509,11 +509,17 @@ static void modern_vector(GtkWidget *w, int i) {
 }
 
 static gboolean consume_pointer(GtkWidget *w, GdkEventButton *event, gpointer data) {
-    (void)w;
-    (void)event;
     int i = GPOINTER_TO_INT(data);
     while (i >= 0 && !*property(i, "pointer-events")) i = ex_parent(i);
-    return i >= 0 && !strcmp(property(i, "pointer-events"), "none");
+    if (i >= 0 && !strcmp(property(i, "pointer-events"), "none")) return TRUE;
+    // A mouse click after typing transfers focus without a keyboard outline.
+    if (event->type == GDK_BUTTON_PRESS && event->button == GDK_BUTTON_PRIMARY &&
+        gtk_style_context_has_class(gtk_widget_get_style_context(w), "native")) {
+        GtkWidget *window = gtk_widget_get_toplevel(w);
+        if (GTK_IS_WINDOW(window) && GTK_IS_ENTRY(gtk_window_get_focus(GTK_WINDOW(window))))
+            gtk_window_set_focus_visible(GTK_WINDOW(window), FALSE);
+    }
+    return FALSE;
 }
 
 // Navigation links dispatch the contract's navigate action. The route bar
@@ -1231,6 +1237,9 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 
 static void modern_configure(GtkWidget *w, int i) {
     configure_document(w, i);
+    // An unstyled main lays its children out as blocks. Gaps apply to flex and grid.
+    if (GTK_IS_BOX(w) && !strcmp(ex_tag(i), "main") && !*property(i, "display"))
+        gtk_box_set_spacing(GTK_BOX(w), 0);
     configure_button_layout(w, i);
     if (GTK_IS_SPINNER(w) && ex_height(i))
         g_signal_connect(w, "draw", G_CALLBACK(native_spinner_face), GINT_TO_POINTER(i));
@@ -1258,6 +1267,10 @@ static void modern_configure(GtkWidget *w, int i) {
     if (GTK_IS_ENTRY(w) && native_field(i)) {
         gtk_style_context_add_class(gtk_widget_get_style_context(w), "native-field");
         gtk_entry_set_width_chars(GTK_ENTRY(w), 1);
+        // In a horizontal row the field has an intrinsic inline size.
+        if (ex_kind(ex_parent(i)) == EX_ROW && !ex_flex(i) && !ex_width(i) &&
+            !ex_full_width(i) && !*property(i, "width"))
+            gtk_widget_set_size_request(w, 184, ex_height(i) ? ex_height(i) : -1);
         label_metrics(w);
         g_signal_connect(w, "draw", G_CALLBACK(idle_field), GINT_TO_POINTER(i));
     }

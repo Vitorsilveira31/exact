@@ -1205,7 +1205,7 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
         w = scroll;
     }
     int parent = ex_parent(i);
-    if (parent < 0 && !ex_full_height(i)) gtk_widget_set_valign(w, GTK_ALIGN_START);
+    if (parent < 0 && !ex_full_height(i) && !(ex_absolute(i) && ex_inset(i))) gtk_widget_set_valign(w, GTK_ALIGN_START);
 #ifdef EX_SENTRY_HOST
     if (parent < 0 && g_str_has_suffix(property(i, "max-width"), "rem")) {
         gtk_widget_set_halign(w, GTK_ALIGN_CENTER);
