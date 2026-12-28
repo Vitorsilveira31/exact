@@ -91,6 +91,7 @@ static void check_appearance(void) {
     CHECK(handled && !(gtk_widget_get_state_flags(blocked) & GTK_STATE_FLAG_ACTIVE));
     GtkWidget *disabled = find(window, "styled-disabled");
     CHECK(!gtk_widget_get_sensitive(disabled));
+    CHECK(gtk_widget_get_opacity(disabled) > .39 && gtk_widget_get_opacity(disabled) < .41);
     tap("toggle-disabled");
     CHECK(gtk_widget_get_sensitive(disabled));
     tap("styled-disabled");
@@ -189,7 +190,11 @@ static void check_apple_vectors(void) {
     CHECK(pixel(search, 22, 8) == 0xff0000);
     text("status", "Pressed");
     tap("disable");
-    CHECK(!gtk_widget_get_sensitive(find(window, "disabled-button")));
+    GtkWidget *button = find(window, "disabled-button");
+    CHECK(!gtk_widget_get_sensitive(button));
+    CHECK(gtk_widget_get_opacity(button) > .44 && gtk_widget_get_opacity(button) < .46);
+    tap("disable");
+    CHECK(gtk_widget_get_sensitive(button) && gtk_widget_get_opacity(button) == 1);
     tap("unrelated");
     text("ticks", "1");
     text("status", "Pressed");

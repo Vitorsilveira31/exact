@@ -1451,7 +1451,16 @@ static void modern_update(GtkWidget *w, int i) {
             gtk_widget_set_margin_top(w, g_str_has_prefix(property(i, "padding-top"), "max(96px,") ? 96 : 0);
         }
     }
-    if (*property(i, "opacity")) gtk_widget_set_opacity(w, CLAMP(number(property(i, "opacity"), 1), 0, 1));
+    const char *opacity = property(i, "opacity");
+    const char *disabled = ex_kind(i) == EX_BUTTON ? property(i, "disabled-opacity") : "";
+    if (*opacity || *disabled) {
+        double alpha = number(*disabled && ex_disabled(i) ? disabled : opacity, 1);
+        gtk_widget_set_opacity(w, CLAMP(alpha, 0, 1));
+    }
+    // scene/src/read.rs::drawn_opacity dims the whole pressable. A
+    // nested SVG's own fill does not style its containing button.
+    else if (ex_rich_button(i) && !ex_explicit_style(i) && !ex_style_count(i) && !*ex_color(i))
+        gtk_widget_set_opacity(w, ex_disabled(i) ? .45 : 1);
     if (!s && !GTK_IS_LABEL(w) &&
 #ifdef EX_CALTRAIN_HOST
         !g_str_has_suffix(property(i, "height"), "em") && !g_str_has_suffix(property(i, "width"), "em") &&

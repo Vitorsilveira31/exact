@@ -300,12 +300,15 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     int width = gtk_widget_get_allocated_width(w);
     int height = gtk_widget_get_allocated_height(w);
     int scale = gtk_widget_get_scale_factor(w);
-    // A selection change can invalidate just the row below a toggle.
-    // Preserve its shadow there. Ordinary buttons only repaint when the
-    // damage reaches the face, including during a deferred icon load.
-    int extent = height + (GTK_IS_TOGGLE_BUTTON(w) ? 1 : 0);
-    GdkRectangle damage, face = {0, 0, width, extent};
-    if (!gdk_cairo_get_clip_rectangle(dest, &damage) || !gdk_rectangle_intersect(&face, &damage, NULL))
+    // Keep the shadow when a row refresh invalidates the entire bottom
+    // edge. A narrower repaint (e.g. a deferred icon below a button)
+    // only touches an ordinary button if it reaches the face.
+    GdkRectangle damage;
+    if (!gdk_cairo_get_clip_rectangle(dest, &damage)) return FALSE;
+    bool full_row = damage.x <= 0 && damage.x + damage.width >= width;
+    int extent = height + (full_row || GTK_IS_TOGGLE_BUTTON(w));
+    GdkRectangle face = {0, 0, width, extent};
+    if (!gdk_rectangle_intersect(&face, &damage, NULL))
         return FALSE;
     // Rasterize each layer once at device scale, independently of the display
     // backend. Avoid temporary buffers for unusually large custom allocations.

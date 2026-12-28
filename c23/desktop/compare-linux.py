@@ -42,7 +42,8 @@ def stable_frame(window, expected, output):
     raise RuntimeError(f"Window {window} did not settle at {expected or 'its opening size'}")
 
 
-def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False, launcher=()):
+def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False, launcher=(),
+            interact=None, repaint=False):
     with TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, XDG_RUNTIME_DIR=home,
                    XDG_DATA_HOME=home, XDG_CACHE_HOME=home, GSETTINGS_BACKEND="memory",
@@ -62,14 +63,55 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
         with subprocess.Popen([*launcher, binary], cwd=home, env=env) as app:
             try:
                 window = xdo("search", "--sync", "--onlyvisible", "--pid", str(app.pid)).splitlines()[-1]
-                xdo("windowfocus", window, "mousemove", "1500", "1000")
+                away = ("mousemove", str(1500 * scale), str(1000 * scale))
+                xdo("windowfocus", window, *away)
                 prefix = f"{variant}-{scheme}"
-                opening = stable_frame(window, None, output and output / f"{prefix}-opening.png")
-                xdo("windowsize", window, str(size[0]), str(size[1]))
-                resized = stable_frame(window, size, output and output / f"{prefix}-resized.png")
+                frames = {}
+
+                def resize(to):
+                    xdo("windowsize", "--sync", window, str(to[0]), str(to[1]))
+
+                def save(name, expected=None):
+                    path = output and output / f"{prefix}-{name}.png"
+                    frames[name] = stable_frame(window, expected, path)
+                    return frames[name]
+
+                def exercise(steps, current, other):
+                    previous = frames[current]
+                    for name, x, y in steps:
+                        xdo("mousemove", "--window", window, str(x * scale), str(y * scale),
+                            "click", "1", *away)
+                        if repaint:
+                            resize(other)
+                            stable_frame(window, other, None)
+                            resize(previous[0])
+                        # A GTK overlay scrollbar can remain motionless for
+                        # two seconds after the pointer leaves, then fade.
+                        sleep(2.25)
+                        frame = save(name, previous[0])
+                        # Adwaita dark renders both radio and toggle states alike.
+                        if frame == previous and not (scheme == "dark" and name in ("open", "sort")):
+                            raise RuntimeError(f"{prefix}: no visual change after {name}")
+                        previous = frame
+
+                opening = save("opening")
+                if interact == "product-tabs":
+                    exercise([("reviews", 180, 22), ("open", 270, 110),
+                              ("sort", 90, 154), ("upload", 180, 282)], "opening", size)
+                elif interact == "forma-starter":
+                    exercise([("task", 255, 114), ("note", 255, 158),
+                              ("list", 255, 205), ("add", 34, 243)], "opening", size)
+                elif interact == "apple-vectors":
+                    exercise([("pressed", 20, 20), ("ready", 20, 20),
+                              ("disabled", 30, 415), ("enabled", 30, 415)], "opening", size)
+                resize(size)
+                save("resized", size)
+                if interact == "tier2-text":
+                    exercise([("190pt", 58, 222), ("270pt", 123, 222), ("330pt", 186, 222)],
+                             "resized", opening[0])
                 if app.poll() is not None:
                     raise RuntimeError(f"{binary} closed during capture")
-                return opening, resized
+                return frames
             finally:
                 if app.poll() is None:
                     app.terminate()
@@ -99,12 +141,18 @@ def main():
     parser.add_argument("c23", type=Path, help="trusted C23 executable for the same app")
     parser.add_argument("--out", type=Path, help="create this directory to retain full PNG captures")
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
+    parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter", "apple-vectors"),
+                        help="exercise the original example's buttons and compare every step")
+    parser.add_argument("--repaint", action="store_true",
+                        help="resize away and back after each click to compare fully repainted windows")
     parser.add_argument("--reduced-motion", action="store_true",
                         help="disable GTK animations in both programs before comparing every pixel")
     parser.add_argument("--offline", action="store_true",
                         help="allow only Unix sockets in each app process (requires libseccomp.so.2)")
     parser.add_argument("--in-xvfb", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.repaint and not args.interact:
+        parser.error("--repaint requires --interact")
     if not args.in_xvfb:
         for path in (args.rust, args.c23):
             if not path.is_file() or not os.access(path, os.X_OK):
@@ -124,10 +172,11 @@ def main():
     passed = True
     for scheme, size in [("light", (390, 810)), ("dark", (1024, 810))]:
         pixels = tuple(value * args.scale for value in size)
-        rust = capture(args.rust.resolve(), "rust", scheme, pixels, args.out, args.scale, args.reduced_motion, launcher)
-        c23 = capture(args.c23.resolve(), "c23", scheme, pixels, args.out, args.scale, args.reduced_motion, launcher)
-        for index, state in enumerate(("opening", "resized")):
-            passed &= compare(f"{scheme} {state}", rust[index], c23[index])
+        options = (scheme, pixels, args.out, args.scale, args.reduced_motion, launcher, args.interact, args.repaint)
+        rust = capture(args.rust.resolve(), "rust", *options)
+        c23 = capture(args.c23.resolve(), "c23", *options)
+        for state in rust:
+            passed &= compare(f"{scheme} {state}", rust[state], c23[state])
     return 0 if passed else 1
 
 

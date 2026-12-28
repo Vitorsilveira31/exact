@@ -146,6 +146,51 @@ XDG_DATA_DIRS="$out/theme:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
   python3 c23/desktop/compare-linux.py "$out"/app-*/app c23/build/exact-linux --reduced-motion
 ```
 
+#### Compare clicks
+
+Add `--interact product-tabs` to the last command to select Reviews,
+Open, Sort by price and Upload more before resizing. For `tier2-text`,
+build that app and use `--interact tier2-text` to select 190, 270 and
+330 pt after resizing. Run with `--scale 2` to repeat at double density.
+Use `--offline --reduced-motion` for both examples.
+
+Two other sequences use `--offline` with the default motion setting.
+For `--interact forma-starter`, each of the three labeled buttons and
+the add icon increments the count. For `--interact apple-vectors`,
+the test changes the search icon twice, then disables and enables the
+square icon. Build the matching example for each sequence.
+
+The test compares the entire window after each click and fails if the
+screen does not change. Open and Sort in dark mode are exceptions to
+the change check because both clients render the same colors for both
+states. They still have to match pixel for pixel.
+
+By default the test waits for the overlay scrollbar to fade and
+compares the resulting frames. An independent run with `--repaint`
+resizes each window away and back after every click, preserving the
+app's state. This distinguishes differences in partial redraws from
+differences that remain after a full repaint.
+
+One run on X11 showed the following counts of differing pixels after
+each click. These counts exclude opening and resize checks.
+
+| App and steps | Light 1× | Dark 1× | Light 2× | Dark 2× |
+| --- | --- | --- | --- | --- |
+| Product Tabs, Reviews / Open / Sort / Upload | 0 / 0 / 6 / 6 | 0 / 0 / 0 / 0 | 0 / 0 / 12 / 12 | 0 / 0 / 0 / 0 |
+| Tier2 Text, 190 / 270 / 330 pt | 18 / 14 / 0 | 10 / 13 / 40 | 24 / 24 / 0 | 0 / 0 / 0 |
+| Forma Starter, task / note / list / add | 0 / 0 / 32 / 32 | 0 / 0 / 31 / 31 | 0 / 0 / 126 / 126 | 0 / 0 / 124 / 124 |
+| Apple Vectors, pressed / ready / disabled / enabled | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+
+**41 of 60** frames matched directly. Of the 48,284,100 pixels compared,
+805 differed at button shadows and text edges. The Rust GTK 4 text
+captures can vary between runs. Repeating the three affected sequences
+with `--repaint` matched **44 of 44** frames, or 37,916,100 pixels.
+
+In Apple Vectors, the disabled icon previously differed by 256 pixels
+at 1× and 1,024 at 2×. GTK now dims the entire unstyled content button
+to 45% opacity. The desktop compiler does not yet expose Rust's
+`DisabledStyled` flag for all combinations of custom styles.
+
 ## Stocktake
 
 On Debian, install `libqrencode4` and the library providing
