@@ -1319,6 +1319,14 @@ static bool bare_pressable(int i) {
 }
 
 static void modern_update(GtkWidget *w, int i) {
+#ifdef EX_LOGICAL_EDGES
+    GtkWidget *positioned = g_object_get_data(G_OBJECT(w), "inline-layer");
+    if (positioned) {
+        gtk_widget_set_visible(positioned, modern_visible(i));
+        // A direction change can leave the containing box the same size.
+        gtk_widget_queue_allocate(positioned);
+    }
+#endif
 #ifdef EX_DUO_HOST
     if (!ex_visible(i)) duo_update(w, i);
 #endif

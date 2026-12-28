@@ -22,6 +22,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
+import java.util.WeakHashMap;
 
 import static dev.exact.c23.Native.decode;
 
@@ -35,6 +36,10 @@ final class Forma {
     private final HashMap<String, Integer> tokens = new HashMap<>();
     private final ArrayList<HashMap<String, Integer>> styles = new ArrayList<>();
     private final String[] foreground;
+    private static final byte LOGICAL_PADDING = 1, LOGICAL_MARGIN = 2, LOGICAL_INSET = 4;
+    private final byte[] logical;
+    private final WeakHashMap<View, Rect> paddingDefaults = new WeakHashMap<>();
+    private final float rem;
     private final Charts charts = new Charts();
     final boolean simpleColors;
     final int surface, ink;
@@ -47,11 +52,27 @@ final class Forma {
         int count = Native.tokenCount();
         for (int j = 0; j < count; j++) tokens.put(decode(Native.tokenName(j)), j);
         foreground = new String[Native.count()];
+        logical = new byte[foreground.length];
+        rem = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, metrics) / metrics.density;
         boolean controlPalette = false;
         for (int i = 0; i < foreground.length; i++) {
             int n = Native.styleCount(i);
             HashMap<String, Integer> names = n > 0 ? new HashMap<>() : null;
-            for (int j = 0; j < n; j++) names.put(decode(Native.styleKey(i, j)), j);
+            for (int j = 0; j < n; j++) {
+                String key = decode(Native.styleKey(i, j));
+                names.put(key, j);
+                switch (key) {
+                    case "padding-inline": case "padding-inline-start": case "padding-inline-end": case "padding-block":
+                        logical[i] |= LOGICAL_PADDING;
+                        break;
+                    case "margin-inline": case "margin-inline-start": case "margin-inline-end": case "margin-block":
+                        logical[i] |= LOGICAL_MARGIN;
+                        break;
+                    case "inset-inline-start": case "inset-inline-end":
+                        if (Native.absolute(i) != 0) logical[i] |= LOGICAL_INSET;
+                        break;
+                }
+            }
             styles.add(names);
             if (!controlPalette) {
                 String tag = decode(Native.tag(i));
@@ -272,6 +293,72 @@ final class Forma {
         return null;
     }
 
+    // The runtime resolves class order, current values and inherited direction
+    // in logical points. Round only once, after conversion to display pixels.
+    private int edge(int node, int side, int fallback) {
+        float value = Native.boxEdge(node, side, rem, Float.NaN);
+        return Float.isFinite(value) ? Math.round(value * metrics.density) : fallback;
+    }
+
+    private void logicalPadding(int node, View view) {
+        // When a lone inline-start switches sides, restore the other side's
+        // original widget inset instead of retaining the previous frame.
+        Rect base = paddingDefaults.get(view);
+        if (base == null) {
+            base = new Rect(view.getPaddingLeft(), view.getPaddingTop(),
+                    view.getPaddingRight(), view.getPaddingBottom());
+            paddingDefaults.put(view, base);
+        }
+        view.setPadding(edge(node, 0, base.left), edge(node, 2, base.top),
+                edge(node, 1, base.right), edge(node, 3, base.bottom));
+    }
+
+    boolean hasInlineOffset(int node) {
+        return (logical[node] & LOGICAL_INSET) != 0;
+    }
+
+    void watchInlineOffset(int node, View child) {
+        View parent = (View)child.getParent();
+        // Percentages use the containing block, which can resize without a
+        // viewport change. FrameLayout also resets child positions on layout.
+        parent.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> placeInlineOffset(node, child));
+    }
+
+    void placeInlineOffset(int node, View child) {
+        if (child.getVisibility() == View.GONE || !(child.getParent() instanceof View)) return;
+        int span = ((View)child.getParent()).getWidth();
+        if (span <= 0) return;
+        float width = span / metrics.density;
+        float left = Native.inlineOffset(node, 0, width, rem, Float.NaN);
+        int x;
+        if (Float.isFinite(left)) x = Math.round(left * metrics.density);
+        else {
+            float right = Native.inlineOffset(node, 1, width, rem, Float.NaN);
+            x = Float.isFinite(right) ? span - child.getWidth() - Math.round(right * metrics.density) : 0;
+        }
+        // Move the actual bounds. Translation remains available for animations.
+        if (x != child.getLeft()) child.offsetLeftAndRight(x - child.getLeft());
+    }
+
+    boolean hasLogicalMargins(int node) {
+        return (logical[node] & LOGICAL_MARGIN) != 0;
+    }
+
+    void logicalMargins(int node, View view, int gapX, int gapY) {
+        var lp = (ViewGroup.MarginLayoutParams)view.getLayoutParams();
+        int left = edge(node, 4, 0), right = edge(node, 5, 0);
+        int top = edge(node, 6, Math.round(Native.marginTop(node) * metrics.density)) + gapY;
+        int bottom = edge(node, 7, 0);
+        // The sibling gap follows the parent row, independently of the
+        // child's authored writing direction. Never accumulate it on refresh.
+        if (view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) right += gapX;
+        else left += gapX;
+        if (lp.leftMargin == left && lp.rightMargin == right && lp.topMargin == top && lp.bottomMargin == bottom)
+            return;
+        lp.setMargins(left, top, right, bottom);
+        view.setLayoutParams(lp);
+    }
+
     void apply(int node, View view) {
         int parent = Native.parent(node);
         String name = decode(Native.color(node));
@@ -309,6 +396,7 @@ final class Forma {
             layout(node, view);
             background(node, view);
         }
+        if ((logical[node] & LOGICAL_PADDING) != 0) logicalPadding(node, view);
         if (simpleColors && view instanceof Orientation.Scroller) {
             // Plain canvas scrolls clip at the viewport edge, padding included.
             Orientation.Scroller scroll = (Orientation.Scroller) view;

@@ -53,7 +53,9 @@ export async function logicalBox(browser) {
       'component App:\n  view:\n    column:\n'+
       '      column testId="a" class=Pair padding-inline-start=8 margin-inline="8 16"\n'+
       '      column testId="b" class=Edge padding-inline="8px 12px"\n';
-    for (const source of [original,live,fromClass]) {
+    const inline=readFileSync('../engine/core-engine/tests/layout_env_1245/inline_sides.rs','utf8')
+      .split('r#"')[1].split('"#,')[0];
+    for (const source of [inline,original,live,fromClass]) {
       writeFileSync(app,source);
       execFileSync('make',['-s','web','APP='+app],{stdio:'inherit'});
       const body=readFileSync('build/web/index.html');
@@ -62,6 +64,24 @@ export async function logicalBox(browser) {
         page.setDefaultTimeout(5000);
         await page.route('**/*',r=>r.fulfill({body,contentType:'text/html'}));
         await page.goto('https://spacing.invalid/');
+        if (source===inline) {
+          const ids=['outer','content','inner','nested','start','end'];
+          const first=[[7,0,190,10],[19,0,174,10],[9,10,186,10],[17,10,162,10],[164,20,16,8],[176,30,16,8]];
+          const second=[[3,0,190,10],[7,0,174,10],[2,10,192,10],[18,10,168,10],[20,20,16,8],[8,30,16,8]];
+          for (let step=0;step<3;step++) {
+            if (step) await page.getByTestId('toggle').click();
+            const boxes=await page.evaluate(names=>{
+              const rect=key=>document.querySelector('[data-testid="'+key+'"]').getBoundingClientRect();
+              const origin=document.querySelector('[data-testid="outer"]').parentElement.getBoundingClientRect();
+              return names.map(key=>{
+                const r=rect(key);
+                return [r.x-origin.x,r.y-origin.y,r.width,r.height];
+              });
+            },ids);
+            assert.deepEqual(boxes,step===1 ? second : first);
+          }
+          continue;
+        }
         const sides=locator=>locator.evaluate(el=>{
           const s=getComputedStyle(el);
           return [s.paddingLeft,s.paddingRight,s.paddingTop,s.paddingBottom,s.marginTop,s.marginBottom];

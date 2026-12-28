@@ -39,6 +39,12 @@ run_widget_test() {
     # Native font metrics are needed for the Forma button heights and icon bounds.
     case "$1" in apple-text|apple-vectors|apple-images|forma-starter|product-tabs|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
     mkdir -p "$dir" || return 1
+    case "$1" in logical-box-inline|logical-box-original|logical-box-live|logical-box-class|logical-box-fallback)
+        python3 -B tests/native_box.py --extract "$dir" --case "${1#logical-box-}" || return 1
+        source="$dir/app.contract"
+        suite=LogicalBoxFixture
+        ;;
+    esac
     if [[ "$1" = editor || "$1" = editor-multiline ]]; then
         args=()
         if [[ "$1" = editor-multiline ]]; then args+=(--multiline); fi
@@ -80,6 +86,12 @@ for name in "$@"; do
         exit 2
     fi
     echo "$name"
+    if [[ "$name" = logical-box ]]; then
+        for kind in inline original live class fallback; do
+            run_widget_test "logical-box-$kind" || errors=1
+        done
+        continue
+    fi
     run_widget_test "$name" || errors=1
     if [[ "$name" = editor ]]; then
         run_widget_test input-hints || errors=1

@@ -381,6 +381,7 @@ public final class Main extends Activity {
                     lp.bottomMargin = dp(Math.round(Forma.number(forma.prop(i, "bottom"))));
                     ((FrameLayout)views[parent]).addView(view, lp);
                 } else ((FrameLayout) views[parent]).addView(view, MATCH_PARENT, MATCH_PARENT);
+                if (forma.hasInlineOffset(i)) forma.watchInlineOffset(i, view);
             } else if (views[parent] instanceof Charts.Rows) {
                 ((Charts.Rows) views[parent]).addRow(view, height);
             } else {
@@ -1086,6 +1087,7 @@ public final class Main extends Activity {
                         if (Native.tabular(i) != 0) text.setFontFeatureSettings("'tnum'");
                         if (Native.fontSize(i) > 0)
                             text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
+                        if (forma.hasLogicalMargins(i)) forma.logicalMargins(i, text, 0, next == 0 ? 0 : gap);
                         forma.apply(i, text);
                         String value = decode(Native.text(i));
                         if (!TextUtils.equals(value, text.getText())) text.setText(value);
@@ -1217,16 +1219,23 @@ public final class Main extends Activity {
                 if (duo == null && hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
                     gap = dp(8);
                 hasChild[parent] = true;
-                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
                 boolean row = !forma.prop(parent, "flex-direction").isEmpty() && views[parent] instanceof LinearLayout
                         ? ((LinearLayout) views[parent]).getOrientation() == LinearLayout.HORIZONTAL
                         : Native.kind(parent) == Native.ROW;
-                int top = dp(Native.marginTop(i)) + (row ? 0 : gap);
-                if (lp.getMarginStart() != (row ? gap : 0) || lp.topMargin != top) {
-                    lp.setMarginStart(row ? gap : 0);
-                    lp.topMargin = top;
-                    view.setLayoutParams(lp);
+                if (forma.hasLogicalMargins(i)) {
+                    forma.logicalMargins(i, view, row ? gap : 0, row ? 0 : gap);
+                } else {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) view.getLayoutParams();
+                    int top = dp(Native.marginTop(i)) + (row ? 0 : gap);
+                    if (lp.getMarginStart() != (row ? gap : 0) || lp.topMargin != top) {
+                        lp.setMarginStart(row ? gap : 0);
+                        lp.topMargin = top;
+                        view.setLayoutParams(lp);
+                    }
                 }
+            } else if (parent < 0 && forma.hasLogicalMargins(i)
+                    && view.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                forma.logicalMargins(i, view, 0, 0);
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
@@ -1247,7 +1256,8 @@ public final class Main extends Activity {
                     && !forma.prop(i, "transition").startsWith("filter "))
                 SvgEffects.style(view, forma.prop(i, "filter"));
             if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
-            if (duo == null && (gestures == null || !forma.has(i, "gesture"))) type.update(i, view, forma);
+            if (forma.hasInlineOffset(i) || duo == null && (gestures == null || !forma.has(i, "gesture")))
+                type.update(i, view, forma);
             String label = decode(Native.label(i));
             if (view instanceof Fixture.Picture || (view instanceof Images.Photo && label.isEmpty()))
                 label = forma.prop(i, "alt");

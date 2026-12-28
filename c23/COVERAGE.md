@@ -1033,9 +1033,9 @@ can share a template with a bound of 256 values by default, up to 1,024
 when the compiler infers a larger literal range. Stateful and
 nested rows remain subject to the compiler's expansion limits.
 
-The [Web layout checks](tests/logical-box.mjs) exercise logical spacing
-in left-to-right and right-to-left text, including layout conflicts with
-physical edges. Native hosts do not yet implement these logical edges.
+The [logical spacing tests](README.md#logical-spacing) cover Web, Linux
+and Android. They check the same six rectangles across two changes of
+writing direction and reject conflicts with physical edges.
 The [page background tests](tests/page-ground.mjs) cover the first
 paint before activation, responsive color and scheme changes, and
 conditional root layouts. The compiler checks literal alternatives in

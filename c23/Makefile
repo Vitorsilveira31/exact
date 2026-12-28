@@ -26,7 +26,7 @@ build/contract: compile-package-target.h compile-check-android.h
 build/contract: compile-bake-inputs.h compile-local-resource.h
 build/contract: compile-ts-worker.h compile-worker-exports.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
-RUNTIME += elapsed.h
+RUNTIME += elapsed.h logical-box.h
 build/contract: compile-hints.h compile-dialog-names.h
 build/contract: compile-web-styles.h compile-template.h
 build/contract: compile-pagination.h compile-timeouts.h
@@ -200,7 +200,7 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
-		persist editor editor-multiline web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
+		persist editor editor-multiline logical-box web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -236,6 +236,7 @@ test-compiler: build/contract test-android-images test-account-model
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_keys.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_editor.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_box.py build/contract
 	mkdir -p build/input-events
 	@set -e; for target in linux android; do \
 		build/contract --target $$target ../apps/web-fixture/events/app.contract > build/input-events/app.h; \
@@ -482,6 +483,17 @@ test-linux-editor: build/contract
 		desktop/linux.c tests/editor-gtk.c exact.c -o build/gtk/editor/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	G_DEBUG=fatal-criticals build/gtk/editor/check
 
+.PHONY: test-linux-box
+test-linux-box: build/contract
+	@set -e; for name in inline original live class fallback; do \
+		dir="build/gtk/logical-$$name"; \
+		python3 -B tests/native_box.py --extract "$$dir" --case "$$name"; \
+		build/contract --target linux "$$dir/app.contract" > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST \
+			desktop/linux.c tests/logical-box-gtk.c exact.c -o "$$dir/check" $$(pkg-config --cflags --libs gtk+-3.0) -lm; \
+		G_DEBUG=fatal-criticals "$$dir/check" "$$name"; \
+	done
+
 .PHONY: test-linux-fields
 test-linux-fields: build/contract
 	@set -e; for fixture in ../host/windows/tests/password.contract tests/input-hints.contract; do \
@@ -572,7 +584,7 @@ test-linux-account-accessibility: test-linux-account
 	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
 	$(if $(RUST_IDP),G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check "$(RUST_IDP)")
 
-test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-disabled test-linux-origin test-linux-local-resource
+test-linux: test-linux-box test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-disabled test-linux-origin test-linux-local-resource
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

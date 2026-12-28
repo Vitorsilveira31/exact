@@ -426,6 +426,23 @@ static void apply_theme(GtkWidget *w, int i) {
     if (GTK_IS_LINK_BUTTON(w))
         g_string_append(css, "color: @accent; padding: 0; border: none; text-decoration-line: underline;");
 #endif
+#ifdef EX_MODERN_HOST
+    // Resolve on every theme update. An ancestor can switch writing direction
+    // without changing this node's own declarations. Keep other edges intact.
+    if (ex_has_logical_edges(i)) {
+        static const char *const edges[] = {
+            "padding-left", "padding-right", "padding-top", "padding-bottom",
+            "margin-left", "margin-right", "margin-top", "margin-bottom"
+        };
+        for (int side = 0; side < 8; ++side) {
+            float value = ex_box_edge(i, side, 16.f, NAN);
+            if (!isfinite(value)) continue;
+            char length[G_ASCII_DTOSTR_BUF_SIZE];
+            g_ascii_formatd(length, sizeof length, "%.6f", value);
+            g_string_append_printf(css, "%s:%spx;", edges[side], length);
+        }
+    }
+#endif
     g_string_append_c(css, '}');
 #ifdef EX_SURFACES_HOST
     if ((ex_kind(i) == EX_TOGGLE || GTK_IS_RANGE(w) || GTK_IS_PROGRESS_BAR(w)) &&

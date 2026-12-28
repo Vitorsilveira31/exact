@@ -977,6 +977,16 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_styleValue(JNIEnv *env, j
     return utf8(env, ex_style_value(i, j));
 }
 
+JNIEXPORT jfloat JNICALL Java_dev_exact_c23_Native_boxEdge(JNIEnv *, jclass, jint i, jint edge,
+                                                          jfloat rem, jfloat fallback) {
+    return ex_box_edge(i, edge, rem, fallback);
+}
+
+JNIEXPORT jfloat JNICALL Java_dev_exact_c23_Native_inlineOffset(JNIEnv *, jclass, jint i, jint right,
+                                                               jfloat width, jfloat rem, jfloat fallback) {
+    return ex_inline_offset(i, right, width, rem, fallback);
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_tokenCount(JNIEnv *, jclass) {
     return ex_token_count();
 }

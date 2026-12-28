@@ -144,7 +144,7 @@ final class VariableType {
     private int pixels(String value) { return Math.round(number(value) * density); }
 
     void update(int i, View view, Forma forma) {
-        if (width == 0 && fonts.isEmpty()) return;
+        if (width == 0 && fonts.isEmpty() && !forma.hasInlineOffset(i)) return;
         String extent = forma.prop(i, "width");
         if (extent.endsWith("%")) {
             view.setPivotX(0);
@@ -192,6 +192,8 @@ final class VariableType {
             lp.setMargins(x, y, r, b);
             view.setLayoutParams(lp);
         }
+        // A direction change can move the anchor without remeasuring anything.
+        if (forma.hasInlineOffset(i)) forma.placeInlineOffset(i, view);
         String translate = forma.prop(i, "translate");
         if (!translate.isEmpty()) {
             String[] pair = translate.split("\\s+");

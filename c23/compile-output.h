@@ -458,6 +458,13 @@ static void generate(void) {
     if (performance_used) puts("#define EX_PERFORMANCE_NOW 1");
     if (web_clicks) puts("#define EX_WEB_CLICK 1");
     if(modern) puts("#define EX_MODERN 1");
+    if (native_model_target) {
+        bool logical = false;
+        for (int i = 0; i < count && !logical; ++i)
+            for (int j = 0; j < nodes[i].style_count; ++j)
+                if (box_axis(nodes[i].styles[j].key)) { logical = true; break; }
+        if (logical) puts("#define EX_LOGICAL_EDGES 1");
+    }
     if(has_fragments) puts("#define EX_TEXT_FRAGMENTS 1");
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");

@@ -759,6 +759,9 @@ int ex_count(void) {
 }
 static int valid(int i) { return i >= 0 && i < ex_count(); }
 #include "forma.h"
+#ifndef __wasm__
+#include "logical-box.h"
+#endif
 #ifdef EX_FRAMES
 int ex_frame_count(void) { return EX_FRAMES; }
 int ex_frame_percent(int j) { return j>=0 && j<EX_FRAMES ? frames[j].percent : -1; }

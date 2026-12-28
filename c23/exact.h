@@ -49,6 +49,12 @@ EX_API(ex_respond) int ex_respond(int i, int token, const char *json, int length
 EX_API(ex_style_count) int ex_style_count(int i);
 EX_API(ex_style_key) const char *ex_style_key(int i, int j);
 EX_API(ex_style_value) const char *ex_style_value(int i, int j);
+// Logical spacing only. Edges 0..3 are left/right/top/bottom padding,
+// 4..7 are the corresponding margins. Unspecified edges keep the fallback.
+int ex_has_logical_edges(int i);
+float ex_box_edge(int i, int edge, float rem, float fallback);
+int ex_has_inline_offset(int i);
+float ex_inline_offset(int i, int right, float width, float rem, float fallback);
 EX_API(ex_token_count) int ex_token_count(void);
 EX_API(ex_token_name) const char *ex_token_name(int j);
 EX_API(ex_token_value) const char *ex_token_value(int i, int j, int dark);

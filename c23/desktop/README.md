@@ -30,6 +30,9 @@ the headless command requires `xvfb` and `xauth`.
 xvfb-run -a make -C c23 test-linux
 ```
 
+To run just the five [logical spacing cases](../README.md#logical-spacing),
+use `xvfb-run -a make -C c23 test-linux-box`.
+
 The tests mount GTK widgets, send input and check the resulting text,
 geometry, accessibility state and selected pixels. They substitute local
 responses for HTTP and image requests. They do not open external links.

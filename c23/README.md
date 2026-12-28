@@ -47,6 +47,34 @@ local reporter. A Contract needs both the `local/reporter` package and
 `startReporting()` to enable it. The C23 adapter sends events only to
 `127.0.0.1:48761`. The other 38 originals build without it.
 
+### Logical spacing
+
+The [Web](tests/logical-box.mjs), [GTK](tests/logical-box-gtk.c) and
+[Android](android/tests/LogicalBoxFixture.java) tests check six rectangles
+from the [Rust layout test](../engine/core-engine/tests/layout_env_1245/inline_sides.rs).
+They check the initial layout, reverse the writing direction and restore
+it. Android also resizes the parent from 200 to 150 units to check that
+the percentage offset changes while the fixed offset stays constant.
+These geometry checks are separate from the screenshot counts above.
+
+The [native tests](tests/native_box.py) include the upstream
+[spacing shorthands](../contract/cli/tests/it/llp1261.rs), live values,
+class overrides and a [Duo Lab](../apps/duo-lab/scroll-policies.contract)
+fallback. On each native target both compilers accepted five cases and
+rejected 59 invalid combinations. To compare with a local Rust compiler
+and run the C23 layout assertions, run the following from `c23/`.
+
+```sh
+make build/contract
+python3 -B tests/native_box.py build/contract --rust ../target/host-dev/contract
+```
+
+On GTK and Android, the tested absolute positioning case uses one
+inline offset on a direct child of a relatively positioned container.
+The checks do not cover two opposing offsets, virtualized containers,
+percentage padding or centering with automatic margins. Native spacing
+uses the authored fallback in `var()` when a CSS variable is unavailable.
+
 ### Input fields
 
 The original [password field](../host/windows/tests/password.contract)

@@ -55,7 +55,7 @@ ndkflags := $(out)/$(ABI)/ndk-flags
 $(ndkflags): check-flags
 	@mkdir -p $(@D)
 	@if ! printf '%s\n' '$(NDK_OPT)' | cmp -s - $@; then printf '%s\n' '$(NDK_OPT)' > $@; fi
-$(lib): $(ndkflags)
+$(lib): $(ndkflags) ../logical-box.h
 
 $(java)/dev_exact_c23_Native.h: $(sources) Makefile
 	mkdir -p $(java)/classes

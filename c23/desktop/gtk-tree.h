@@ -1,3 +1,36 @@
+#if defined(EX_LOGICAL_EDGES) && defined(EX_MODERN_HOST)
+// A positioned child is outside normal flow. Percentages follow the current
+// width of the containing box, and each child can override its direction.
+static gboolean place_inline_child(GtkOverlay *layer, GtkWidget *child, GdkRectangle *rect, gpointer data) {
+    (void)data;
+    int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(child), "inline-child"));
+    int width = gtk_widget_get_allocated_width(GTK_WIDGET(layer));
+    float left = ex_inline_offset(i, 0, width, 16.f, NAN);
+    float right = ex_inline_offset(i, 1, width, 16.f, NAN);
+    int w = ex_full_width(i) ? width : ex_width(i), h = ex_height(i);
+    if (!w) gtk_widget_get_preferred_width(child, NULL, &w);
+    w = MAX(1, w);
+    if (!h) gtk_widget_get_preferred_height_for_width(child, w, NULL, &h);
+    double x = isfinite(left) ? (double)left : width - w - (double)right;
+    if (!isfinite(x) || x < G_MININT || x > G_MAXINT - w) return FALSE;
+    *rect = (GdkRectangle){(int)round(x), pixels(property(i, "top")), w, MAX(1, h)};
+    return TRUE;
+}
+
+static GtkWidget *inline_frame(int i, GtkWidget *body) {
+    if (!ex_relative(i) || !GTK_IS_BOX(body)) return body;
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (ex_parent(j) != i || !ex_absolute(j) || !ex_has_inline_offset(j)) continue;
+        GtkWidget *layer = gtk_overlay_new();
+        gtk_container_add(GTK_CONTAINER(layer), body);
+        g_object_set_data(G_OBJECT(body), "inline-layer", layer);
+        g_signal_connect(layer, "get-child-position", G_CALLBACK(place_inline_child), NULL);
+        return layer;
+    }
+    return body;
+}
+#endif
+
 // Mount the contract tree in declaration order. Duo Lab shares a single
 // active panel among its routes, so its other examples mount on demand.
 static void mount_widgets(GtkWidget *scroll) {
@@ -20,7 +53,12 @@ static void mount_widgets(GtkWidget *scroll) {
         if (parent >= 0 && (!widgets[parent] || GTK_IS_DRAWING_AREA(widgets[parent]))) continue;
 #endif
         widgets[i] = make_widget(i);
-        GtkWidget *item = layout_widget(i, widgets[i]);
+        GtkWidget *item = widgets[i];
+#if defined(EX_LOGICAL_EDGES) && defined(EX_MODERN_HOST)
+        GtkWidget *layer = parent < 0 ? NULL : g_object_get_data(G_OBJECT(widgets[parent]), "inline-layer");
+        item = inline_frame(i, item);
+#endif
+        item = layout_widget(i, item);
 #ifdef EX_MOTION_HOST
         if (ex_svg(i) && !ex_height(i) && drawing_height(i))
             gtk_widget_set_size_request(item, ex_width(i), drawing_height(i));
@@ -38,6 +76,12 @@ static void mount_widgets(GtkWidget *scroll) {
             gtk_container_add(GTK_CONTAINER(scroll), item);
         }
         else if (is_layer(i)) add_layer(item, i);
+#if defined(EX_LOGICAL_EDGES) && defined(EX_MODERN_HOST)
+        else if (layer && ex_absolute(i) && ex_has_inline_offset(i)) {
+            g_object_set_data(G_OBJECT(item), "inline-child", GINT_TO_POINTER(i));
+            gtk_overlay_add_overlay(GTK_OVERLAY(layer), item);
+        }
+#endif
 #if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
         else if (*property(i, "popover")) mount_popover(item, i);
 #endif
