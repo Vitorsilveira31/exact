@@ -1,13 +1,14 @@
 # Compare Android rendering with the Rust host
 
-The test compares 132 states from Hello, Koma, Apple Tabs, Apple Alerts, Notes,
+The test compares 143 states from Hello, Koma, Apple Tabs, Apple Alerts, Notes,
 Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors,
-Forma Starter, Product Tabs, Apple Navigation, Apple Images, SDUI Demo and Apple Appearance.
+Forma Starter, Product Tabs, Apple Navigation, Apple Images, SDUI Demo,
+Apple Appearance, Process Identity, Frame, Stocktake and Sentry.
 Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
 It mounts native EditText views
-through ExactFieldHost for Apple Fields, Apple List, Notes and Studio.
+through ExactFieldHost for Apple Fields, Apple List, Notes, Stocktake and Studio.
 The Java host opens the C23 Activity and draws its content view.
 No fixture replaces either renderer. The test supplies identical responses
 in memory to both hosts and disables network access.
@@ -17,7 +18,13 @@ the offline Robolectric classpath. Also install Android SDK platform 36 for
 the upstream Kotlin sources, Kotlin 2.2.21, Python 3.10+ and Pillow.
 Set `WIDGET_DEPS`, `KOTLINC` and `KOTLIN_STDLIB` to absolute paths when
 using custom locations. Run the following at the repository root with the
-Rust workspace dependencies cached.
+Rust workspace dependencies cached. For Android workers, follow the
+[upstream setup](../../../docs/site/pages/start.md) for Linux x86-64 with
+esbuild 0.28.2, TypeScript 7.0.2 and `bin/exact-ts-build`. Set
+`EXACT_TS_TOOLS_DIR` to the directory containing the versioned toolchain
+and that binary. Set `ZXING` to the absolute path of
+[ZXing Core 3.5.3](../../../apps/stocktake/README.md) if it is outside
+the labels provider directory. The script checks its digest.
 
 ```sh
 make -C c23 build/contract
@@ -28,14 +35,18 @@ EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compa
 ```
 
 The [reference build](build-jni.sh) produces the ordinary Linux JNI
-library and two more libraries under `debug/koma` and `debug/files`.
+library, the module library under `debug/modules` and two provider
+libraries under `debug/koma` and `debug/files`.
 The original Rust loader checks the ordered list of app sources at boot.
 The two [test providers](provider.rs) register these sources, check the
 arguments and defer replies until the next owner turn. Use
 `bash c23/android/compare/build-jni.sh --providers-only` to rebuild them
 if the ordinary JNI library is already installed. With a custom
 `CARGO_TARGET_DIR`, point `EXACT_ANDROID_JNI` at the ordinary library
-in its `debug` directory.
+in its `debug` directory. To update only the worker and native view
+reference, use `build-jni.sh --modules-only`. Use `run.sh --modules-only`
+with the same environment to compare the three apps that load their
+original Kotlin providers (Process Identity, Frame and Stocktake).
 
 The script asks `exact-core-link` which Kotlin palette, progress, link
 and app source implementations each plan needs. It compiles each
@@ -45,11 +56,39 @@ The script also reads each plan's Material font sizes and generates
 `WindowFont.kt` as in the upstream build. Rebuild the native library
 with the flags shown above before running this version. The JNI font
 argument is an array and Apple Navigation requires `exact_hrefs`.
-For Apple Vectors, `exact-android-tool bake-vectors`
+For Apple Vectors and Frame, `exact-android-tool bake-vectors`
 creates the same catalogue as the upstream APK builder. Set
 `EXACT_ANDROID_TOOL` if the binary is outside the Contract compiler folder.
 Use `EXACT_CORE_LINK` to override the path to `exact-core-link`.
 Only the reference needs Rust and these tools.
+
+Process Identity runs the original TypeScript worker and the generated
+Kotlin diagnostics module. The two activities share a single Robolectric
+sandbox. The C23 activity gets the same real module response through its
+local provider. This compares the entire UUID without changing the text,
+masking pixels or fixing the random seed. Each renderer shows the pending
+and completed states on opening and after a refresh. The separate C23
+widget test checks the default provider, including the version 4 UUID
+and its stability across two refreshes.
+
+Frame and Stocktake use the original Kotlin native views under the Rust
+canvas. The host keeps the canvas on a separate layer so clearing its
+preview rectangle exposes the native content. Frame opens with permission
+denied, shows the bundled landscape, turns on the grid and returns to an
+earlier denial. Stocktake starts with empty storage and shows the original
+QR label before and after typing `A.4` into the code field. The C23 test
+decodes the 384 × 384 label as `LIME-42`. Both comparisons leave the
+camera closed and check that no permission request occurred.
+
+The full suite also compares Sentry Local after initialization. It runs
+the original `app.ts` worker with the Android wall clock. A
+[test provider](ReporterProvider.kt) checks the 45 deployment fields
+and acknowledges only `local/reporter.initialize`. The Rust test checks
+that both buttons start disabled and become enabled. The C23 test runs
+with a socket factory that refuses connections. This checks the ready
+screen without loading a reporting SDK, sending events or comparing
+timestamps and event IDs. The [separate C23 tests](../tests/SentryFixture.java)
+check the outgoing envelopes in memory.
 
 Koma checks the opening page, a button press with the request pending
 and the final 402 × 920 px, 160 DPI summary. Both hosts defer delivery
@@ -187,6 +226,7 @@ options, keyboard visibility setting, autofill importance and autofill
 hints of visible EditText views in traversal order. A mismatch fails the
 test even if the screens look identical. The initial comparison exposed
 differences in 23 states across Apple Fields, Apple List, Notes and Studio.
+The two Stocktake states bring the number of captures with fields to 25.
 
 The viewport is 402 by 920 at mdpi with light mode, font scale 1 and no
 system insets. This checks the app content surface on a Linux JVM. A device
@@ -220,7 +260,7 @@ is edited. C23 loads the in-memory directory through the Android document
 picker. The Rust provider checks the folder and file requests and supplies
 the same three entries and text. The opening, listing, selection and
 preview states matched in all four comparisons. This does not test drag
-navigation. The four states are excluded from the 132 comparisons above.
+navigation. The four states are excluded from the 143 comparisons above.
 
 ## Apps awaiting a visual comparison
 
@@ -234,11 +274,7 @@ lists the inputs or host features required for a meaningful comparison.
 
 | App | What the two hosts need to exercise |
 | --- | --- |
-| Caltrain | Start from the same timetable and clock, advance the same ticks and mount the map and stack surfaces. Rust uses its own registered data source. |
+| Caltrain | Register the [timetable source](../../../apps/caltrain/data/src/lib.rs), start both clocks at the same time and mount the glass, map and stack surfaces on the home screen. |
 | Files | The original Rust session must admit the fragment link. See the [separate diagnostic](#files-diagnostic). |
-| Frame | Run the camera preview module with a reproducible feed, permission result and shutter state. |
-| Process Identity | Load the app worker and diagnostics module. The UUID is process-specific. Check its format and stability across refreshes. Comparing pixels requires the same identifier on both hosts. |
-| Sentry | Load the original worker and reporter module. Compare the ready state separately from event delivery, where IDs and timestamps vary. |
-| Shop | Use the item entry and code modules, the same catalogue replies, images and text shaping. The Android plan requests Tier 2 text. |
-| Stocktake | Mount the original label view and entry field. Compare the QR code with empty storage before testing counts, camera access or persistence. |
-| Tier2 Text | Run the Rust shaper on Android. Its [JNI installation](../../../android/hybrid/src/tier2_text.rs) is conditional on the Android target. |
+| Shop | Mount the item entry and item code modules, supply the same catalogue replies and images, and enable Tier 2 text. |
+| Tier2 Text | Run the Rust shaper on Android. The [JNI installer](../../../android/hybrid/src/tier2_text.rs) and [shaping bridge](../../../text/android/src/lib.rs) are both conditional on the Android target. Robolectric here loads a Linux library. |

@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 132 states from seventeen apps matched in Robolectric.
+On Android, 143 states from 21 apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -36,7 +36,7 @@ listed below. See the [Linux limits](desktop/README.md#remaining-linux-compariso
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 26 | 13 |
-| Android (Robolectric) | 39 | 16 | 23 |
+| Android (Robolectric) | 39 | 21 | 18 |
 
 | App | Checks |
 | --- | --- |
@@ -1418,6 +1418,10 @@ the plans in the original ARM64 APKs byte for byte.
 | Original app | Identical RGBA pairs | States |
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
+| process-identity | 4/4 | Pending, real process ID, refresh pending, same ID |
+| frame | 4/4 | Camera explanation, sample, grid, return with access denied |
+| stocktake | 2/2 | Empty inventory, sample QR and manual code entry |
+| sentry | 1/1 | Ready screen with the original worker and an offline initialization reply |
 | koma | 3/3 | Ready, pending and completed with the test window's dimensions. No display capture |
 | apple-navigation | 8/8 | Initial header, transparent, hidden, reset, two detail visits and two returns via system Back |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
@@ -1435,16 +1439,12 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 48,818,880 pixels, label counts and test ID counts matched.
-Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
+All 52,887,120 pixels, label counts and test ID counts matched.
+Both hosts also matched on keyboard and autofill settings in all 25 states with visible fields.
 Apple List checks offscreen rows at fixed scroll offsets using the four original JSON replies with 160 records.
 The [Reorder tab](android/compare/README.md) keeps offscreen rows mounted and accepts a drop into the empty Done list.
-Notes preserves fixed colors and caption sizes. It aligns the text of
-a filled input when it loses focus. Returning to the list
-and opening another note keeps focus on the page until a field requests
-it. This prevents an extra cursor from appearing in the title.
-Four states exercise navigation before the product reply arrives.
-The test opens a detail, covers and uncovers it, then uses system Back
+Notes preserves fixed colors, caption sizes and text alignment on blur. Opening another note leaves focus off the title.
+Before the product reply arrives, the test opens a detail, covers and uncovers it, then uses system Back
 to return to the pending list. Some states share the same image.
 The viewport was 402 × 920 at mdpi in light mode with font scale 1
 and zero system insets. The test controls product, list and note responses.

@@ -87,21 +87,26 @@ Apple Text uses Material heading sizes and line heights, including the
 24 sp line height inherited from `-exact-body`. Forma Starter inherits
 the platform's button colors and icon size through its Forma dials.
 
-With NDK r28c, `-Oz`, ARM64 and debug signing, the seven APKs below
-passed signature verification and requested no permissions. All use
-the same application ID, so installing another example replaces the
-current one. Each includes the same uncompressed DEX of 571,000 bytes.
-The APK size includes alignment and signing.
+With NDK r28c, `-Oz`, ARM64 and debug signing, the eleven APKs below
+passed signature verification. All use the same application ID, so
+installing another example replaces the current one. The APK size
+includes alignment and signing. The uncompressed DEX is 575,620 bytes
+except in Stocktake, where it is 1,111,932 bytes including ZXing. Only Frame and Stocktake
+declare `CAMERA`. Only Sentry declares `INTERNET` in this set.
 
 | Example | APK bytes | `libexact.so` bytes |
 | --- | ---: | ---: |
-| Product Tabs | 639,498 | 58,928 |
-| Apple Appearance | 655,882 | 72,528 |
-| Apple Vectors | 647,690 | 65,280 |
-| Apple Text | 647,690 | 64,128 |
-| Forma Starter | 647,690 | 64,928 |
-| Koma | 647,690 | 64,368 |
-| Files | 795,146 | 214,856 |
+| Product Tabs | 655,882 | 58,928 |
+| Apple Appearance | 672,266 | 72,528 |
+| Apple Vectors | 664,074 | 65,280 |
+| Apple Text | 664,074 | 64,128 |
+| Forma Starter | 664,074 | 64,928 |
+| Koma | 664,074 | 64,368 |
+| Files | 811,530 | 214,856 |
+| Process Identity | 659,978 | 60,568 |
+| Frame | 676,362 | 77,264 |
+| Sentry Local | 672,266 | 75,312 |
+| Stocktake | 1,200,650 | 78,624 |
 
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog
