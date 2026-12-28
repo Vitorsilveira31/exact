@@ -1201,6 +1201,9 @@ static void view(int parent, int level, char *visible) {
                 changing_images|=*p!='"';
                 n->text = as(look_expression(&address_reads,false), STRING);
                 reading_image=false;
+            } else if (modern && target && eq(target,"android") && (*p!='"' || !strncmp(p,"\"/",2))) {
+                // Keep URLs opaque. Only literal assets/ names below can open files.
+                n->text=as(atom(),STRING);
             } else if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;if(web_target)image_symbol(n->icon);}

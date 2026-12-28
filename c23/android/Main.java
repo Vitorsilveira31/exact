@@ -1085,7 +1085,8 @@ public final class Main extends Activity {
             if (!(view instanceof VariableType.Row)) motion.update(i, view, forma);
             if (duo == null && (gestures == null || !forma.has(i, "gesture"))) type.update(i, view, forma);
             String label = decode(Native.label(i));
-            if (view instanceof Fixture.Picture) label = forma.prop(i, "alt");
+            if (view instanceof Fixture.Picture || (view instanceof Images.Photo && label.isEmpty()))
+                label = forma.prop(i, "alt");
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Frame) ((Frame)view).update(i, forma);
             if (view instanceof Viewer) ((Viewer)view).update(forma);

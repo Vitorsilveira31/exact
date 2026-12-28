@@ -172,9 +172,19 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
-	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist web-fixture/events web-fixture/expr $(APPS)
+	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
+		persist web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
 
-test-compiler: build/contract
+.PHONY: test-android-images
+test-android-images: build/contract
+	mkdir -p build/android-images
+	@set -e; for name in nodes wprops; do \
+		build/contract --target android ../apps/web-fixture/$$name/app.contract > build/android-images/app.h; \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/android-images exact.c tests/android-images.c -o build/android-images/check -lm; \
+		build/android-images/check $$name; \
+	done
+
+test-compiler: build/contract test-android-images
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
 	mkdir -p build/input-events
 	@set -e; for target in linux android; do \

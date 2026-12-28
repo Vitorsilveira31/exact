@@ -23,6 +23,7 @@ run_widget_test() {
     fi
     if test "$1" = web-fixture/events; then suite=EventsFixture; fi
     if test "$1" = web-fixture/expr; then suite=ExprFixture; fi
+    case "$1" in web-fixture/nodes|web-fixture/wprops) suite=ImageSourcesFixture ;; esac
     dir="$out/$1"
     graphics=LEGACY
     extra=
@@ -64,7 +65,7 @@ run_widget_test() {
 }
 errors=0
 for name in "$@"; do
-    if [[ ! $name =~ ^(web-fixture/(events|expr)|[a-z0-9][a-z0-9-]*)$ ]]; then
+    if [[ ! $name =~ ^(web-fixture/(events|expr|nodes|wprops)|[a-z0-9][a-z0-9-]*)$ ]]; then
         echo "Invalid example name: $name" >&2
         exit 2
     fi

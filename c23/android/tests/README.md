@@ -88,6 +88,13 @@ rows request and checks focus changes, typing, commit on blur and both
 scroll axes. Android text fields leave the Contract's `keydown`, `keyup`
 and `keycapture` values empty, as the Rust compiler warns.
 
+Run `bash android/tests/widgets.sh web-fixture/expr` to compare the
+mounted text with the upstream Chromium recording. Run
+`bash android/tests/widgets.sh web-fixture/nodes web-fixture/wprops`
+to check image addresses, dimensions and accessibility descriptions
+before and after state changes and mocked product responses. These
+root-relative URLs have no site origin on Android.
+
 The Surface Terminal and Web Fixture checks draw the sample log and
 the two bundled SVGs with Android's native graphics library. The suite
 also checks four-pane capacity, zoom, scroll, the measurement grid,

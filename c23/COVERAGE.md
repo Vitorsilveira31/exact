@@ -181,12 +181,12 @@ page renders, whether a package works or whether a service responds.
 | --- | ---: | ---: | ---: | ---: |
 | Web | 59 | 0 | 1 | 3 |
 | Linux | 51 | 2 | 7 | 3 |
-| Android | 57 | 2 | 1 | 3 |
+| Android | 59 | 0 | 1 | 3 |
 
 On Linux both Notes collection examples (`notes/fixtures/local` and
-`notes/release`) still require native origin storage in C23. Android
-still needs the image paths in `web-fixture/nodes` and
-`web-fixture/wprops`.
+`notes/release`) still require native origin storage in C23. The
+release example also depends on account authentication and storage
+partitioned by account.
 
 Only C23 accepts the standalone Sheet Editor on all three targets.
 On Linux it also accepts six Web fixtures that Rust refuses for this
@@ -194,6 +194,23 @@ target (`data`, `long-list`, `package-call`, `reach`, `requests`, `shadow`).
 These differences need contract and host checks before counting any
 of them as compatible. Repeat the survey from `c23` with
 `python3 tests/nested_targets.py build/contract --rust "$RUST_EXACT"`.
+
+### Image sources on Android
+
+The [model checks](tests/android-images.c) and
+[Robolectric tests](android/tests/ImageSourcesFixture.java) exercise
+the original `web-fixture/nodes` and `web-fixture/wprops`. Android
+retains image addresses from root-relative strings, state and product
+records, including replacement URLs after refresh. The tests inspect
+the layout size, accessible text and absence of an unexpected socket
+or bundled asset. The two data responses come from a mock connection.
+
+These fixtures use paths like `/image.svg`. Android has no site origin
+for resolving them. The [Rust host](../android/hybrid/app/src/main/java/exact/android/images/ImageStore.kt)
+and [C23 host](android/Images.java) leave the image area empty. C23
+does not open such paths from disk or infer an origin from a request.
+Only explicit literal `assets/` references can package local files.
+The test covers unresolved addresses, with no pixel comparison.
 
 ### Native expression rows
 
