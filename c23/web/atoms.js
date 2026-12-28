@@ -419,7 +419,8 @@ function inline(parent,line,offset,reader,style={},level=0,target) {
     }
     if ((!level && c==='h') || c==='<') {
       const link=c==='<' ? angleLink(line,i) : (!i || /[\s(]/.test(line[i-1])) ? implicit(line,i) : links?.get(i);
-      if (link && !reader.inert) {
+      if (link && reader.inert) { reader.literal=true; return; }
+      if (link) {
         flush(i);
         draw(link.text,style,safeLink(link.href) ? link.href : '');
         start=i=link.end;
@@ -432,9 +433,8 @@ function inline(parent,line,offset,reader,style={},level=0,target) {
         flush(i);
         const {label,href,end,image,close,note}=link;
         if (reader.inert) {
-          draw(line.slice(i,end),style,'');
-          start=i=end;
-          continue;
+          reader.literal=true;
+          return;
         }
         if (note) {
           draw(ordinal(reader,note),noteStyle,'');
@@ -701,10 +701,25 @@ export function markdownNodes(source,table,press,inert=false) {
   // Referenced notes take their numbers in reading order. Assign
   // unreferenced definitions only after the final inline reference.
   for (const [node,label] of reader.definitions) node.text=ordinal(reader,label)+' ';
-  return out.children;
+  return reader.literal ? null : out.children;
 }
 
 export function atomMarkdown(el,source,table,press,inert=false) {
+  let rest='';
+  if (inert) {
+    // The live reader formats only complete lines within its UTF-8 budget.
+    const {read}=new TextEncoder().encodeInto(source,new Uint8Array(16384));
+    if (read<source.length) {
+      let end=source.lastIndexOf('\n',read);
+      while (end>0 && source[end-1]==='\n') --end;
+      if (end<=0 || !source.slice(0,end).trim()) {
+        el.textContent=source;
+        return;
+      }
+      rest=source.slice(end);
+      source=source.slice(0,end);
+    }
+  }
   function render({name,attrs,text,style,children}) {
     const element=document.createElement(name);
     for (const [key,value] of Object.entries(attrs)) element.setAttribute(key,value);
@@ -713,7 +728,18 @@ export function atomMarkdown(el,source,table,press,inert=false) {
     for (const node of children) element.append(render(node));
     return element;
   }
+  const nodes=markdownNodes(source,table,press,inert);
+  if (!nodes) {
+    el.textContent=source+rest;
+    return;
+  }
   const fragment=document.createDocumentFragment();
-  for (const node of markdownNodes(source,table,press,inert)) fragment.append(render(node));
+  for (const node of nodes) fragment.append(render(node));
+  if (rest) {
+    const literal=document.createElement('span');
+    literal.style.whiteSpace='pre-wrap';
+    literal.textContent=rest;
+    fragment.append(literal);
+  }
   el.replaceChildren(fragment);
 }

@@ -414,14 +414,19 @@ The C23 test delays WebAssembly initialization while the Rust test
 delays the region download. These are separate from the 223 cases.
 
 With the original [stream manifest](../web/tests/fixtures/live-replies/app.json),
-[Live Replies](tests/live-replies.mjs) matched six PNGs across startup,
+[Live Replies](tests/live-replies.mjs) matched eight PNGs across startup,
 formatted text, a bad event, a closed connection and a burst of 40 events
-with and without a hovered control. Both builds receive real HTTP
+with and without a hovered control, split UTF-8 and invalid UTF-8.
+Both builds receive real HTTP
 responses on loopback. An earlier capture left the mouse over a moving
 button and differed. The paired check now puts the pointer outside the
 page or explicitly over Reconnect on both sides. The C23 test also checks
 [six stream endings](tests/stream-end.mjs) from the original browser
 suite, including a rejected action and refresh with no new message.
+The test checks literal fallback for a single line over 16 KiB and
+inert links. A page policy that blocks WebAssembly still prevents
+the C23 application from starting. The Rust publication can fall back
+to literal text when its separate Markdown reader is blocked.
 
 With the three bundled MP4s, the [video part fixture](../web/tests/fixtures/video-part)
 matched [seven decoded frames](tests/video-part-frames.mjs) byte for byte.

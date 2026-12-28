@@ -28,6 +28,7 @@ async function run(output,reference) {
     let channel;
     const body=new ReadableStream({start(c){ channel=c; }});
     const call={signal:req.signal,accept:req.headers.get('accept'),close:()=>channel.close(),
+      bytes:value=>channel.enqueue(value),
       send:value=>channel.enqueue(new TextEncoder().encode(value))};
     call.send(': heartbeat\n\n');
     calls.push(call);
@@ -101,10 +102,30 @@ async function run(output,reference) {
     await show('status','failed');
     await show('ends','4');
     assert.equal(calls.length,6);
+    await click('Reconnect');
+    await show('opens','7');
+    const split='\uFEFF: beat\revent: change\r\ndata: {"snapshot":true,\ndata: "text":"old"}\r\r'+
+      'data:{"snapshot":false,"text":"**café ☕**"}\r\n\r\n';
+    for (const byte of new TextEncoder().encode(split)) calls[6].bytes(Uint8Array.of(byte));
+    await show('history','old, **café ☕**');
+    await show('selected','café ☕');
+    await check('split');
+    // Overlong single lines, links and raw tags retain the literal text.
+    for (const [value,shown=value] of [['**'+'é'.repeat(8200)+'**'],['**x** '.repeat(514),'x '.repeat(514)],
+                                      ['**literal** [x](https://example.org)'],['<i>inert</i>']]) {
+      calls[6].send(frame(value,true));
+      await show('history',value);
+      await show('selected',shown);
+    }
+    assert.equal(await page.locator('i,a,img').count(),0);
+    calls[6].bytes(Uint8Array.of(100,97,116,97,58,255,10,10));
+    await show('status','failed');
+    await show('selected','<i>inert</i>');
+    await check('utf8');
     assert.deepEqual(errors,[]);
     console.log('PASS',reference?'Rust':'C23','live replies, refresh, errors, inert Markdown and burst');
   } catch (e) {
-    console.error({errors,calls:calls.length,text:await page.locator('body').innerText()});
+    console.error({errors,calls:calls.length,text:(await page.locator('body').innerText()).slice(0,240)});
     throw e;
   } finally {
     await page.close();

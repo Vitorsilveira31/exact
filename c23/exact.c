@@ -8,7 +8,7 @@
 #undef EX_CONFIG
 #if defined(EX_SHEET)
 enum { CAP = 65537 };
-#elif defined(EX_FILES) || defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY)
+#elif defined(EX_FILES) || defined(EX_LOCAL_CHAT) || defined(EX_CHAT_HISTORY) || defined(EX_EVENT_STREAMS)
 enum { CAP = 65536 };
 #elif defined(EX_FIELDBOOK)
 enum { CAP = 16385 };
@@ -348,6 +348,9 @@ typedef struct {
     char item[EX_ROWS][1024];
 #elif defined(EX_STRING_ROWS)
     char item[EX_STRING_ROWS][256];
+#elif defined(EX_EVENT_STREAMS)
+    // A single accepted SSE message can fill the JSON byte budget.
+    char item[EX_ROWS][CAP];
 #else
     char item[EX_ROWS][256];
 #endif
