@@ -458,21 +458,29 @@ impl Approvals {
 
     /// A library's filter names no path, so it takes every address of its hosts.
     fn check_hosts(&self, package: &str, errors: &mut Vec<String>) {
+        if self.hosts.is_empty() {
+            return;
+        }
         for item in &self.selected {
             let AndroidComponent(c) = item else { continue };
             if !matches!(c.element.as_str(), "activity" | "activity-alias") {
                 continue;
             }
             for filter in &c.filters {
-                let filter = filter.replace("${applicationId}", package);
-                let has = |name: &str, value: &str| {
-                    filter.contains(&format!(r#" android:{name}="{value}""#))
-                };
-                // Android combines each scheme of a filter with each of its hosts.
-                if !has("name", "android.intent.action.VIEW") || !has("scheme", "https") {
+                // Android combines each scheme with every host and compares hosts without case.
+                if !filter.contains(r#"<action android:name="android.intent.action.VIEW""#)
+                    || !filter.contains(r#" android:scheme="https""#)
+                {
                     continue;
                 }
-                for host in self.hosts.iter().filter(|host| has("host", host)) {
+                let filter = filter
+                    .replace("${applicationId}", package)
+                    .to_ascii_lowercase();
+                for host in self
+                    .hosts
+                    .iter()
+                    .filter(|host| filter.contains(&format!(r#" android:host="{host}""#)))
+                {
                     errors.push(format!("{} and app.json host.android.appLinks both handle https://{host}. Remove the host from appLinks or remove the library activity.", c.name));
                 }
             }

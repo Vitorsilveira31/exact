@@ -1060,6 +1060,7 @@ fn seeded_callback_cannot_take_an_app_link() {
     for (host, data) in [
         ("dev.exact.sdk", data("https", "${applicationId}")),
         ("shop.example", split),
+        ("shop.example", data("https", "Shop.Example")),
         ("shop.example", data("https", "shop.example")),
     ] {
         approve_library(&root, &callback(view, &data), &jar);
