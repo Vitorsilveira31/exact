@@ -146,6 +146,7 @@ pub(crate) fn bridges(
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
+    let pointers = (plan.resources.iter()).any(|r| exact_core_plan::reads_pointers(plan, &r));
     let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
@@ -253,6 +254,8 @@ pub(crate) fn bridges(
         ("DisplayCornerStubKt", false, &[]),
         ("ScreenTurnNative", screen_turn, &["set"]),
         ("ScreenTurnStubKt", false, &[]),
+        ("PointersNative", pointers, &["set"]),
+        ("PointersStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
         (
             "HapticNative",

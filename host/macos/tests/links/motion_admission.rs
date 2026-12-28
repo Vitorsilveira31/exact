@@ -247,3 +247,46 @@ fn macos_refuses_a_progressive_blur_and_keeps_the_other_materials() {
         assert!(refusals[0].guidance.as_deref().unwrap().contains("`thin`"));
     }
 }
+
+#[test]
+fn macos_follows_horizontal_swipes_only() {
+    use exact_macos::{
+        admit_plan,
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    let source = r#"keyframes grade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(both)" -exact-drag-timeline="--grade x":
+      text "Good" animation="grade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let config = MacosAppConfig::defaults_for("Cards");
+    for (timeline, enabled) in [("--grade", true), ("auto", false)] {
+        let plan = contract::compile(
+            &source.replace("timeline=\"--grade\"", &format!("timeline=\"{timeline}\"")),
+        )
+        .unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("class MacDragTimelines"), enabled);
+        assert_eq!(swift.contains("class MacSwipeInput"), enabled);
+    }
+    for (before, after, key) in [
+        ("--grade x", "--grade y", "drag-timeline"),
+        ("swipe(both)", "photo-transform()", "drag-timeline"),
+        ("0px 64px", "0px 50%", "drag-timeline-range"),
+        (
+            "timeline=\"--grade\"",
+            "timeline=\"view()\"",
+            "animation_timeline",
+        ),
+    ] {
+        let plan = contract::compile(&source.replace(before, after)).unwrap();
+        let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors.iter().any(|r| r.key.as_deref().is_some_and(|k| k.ends_with(key)) && r.guidance.is_some()), "{errors:?}");
+    }
+}

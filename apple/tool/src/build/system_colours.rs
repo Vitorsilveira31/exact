@@ -2,6 +2,12 @@
 use exact_kernel_style::style::roles;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn vectors(plan: &exact_plan::Plan) -> BTreeSet<u8> {
+    let mut colours = exact_vector::uikit_system_colors(plan);
+    colours.extend(exact_core_link::system_vector_paints(plan));
+    colours
+}
+
 /// Every role that UIKit has a colour for, as records name them.
 pub(super) fn all() -> BTreeSet<u8> {
     (1..=u8::MAX)

@@ -20,6 +20,7 @@ private final class PhoneField: UITextField {
   @MainActor static func main() {
     let host = SessionView()
     let field = PhoneField()
+    let shortcuts = field.inputAssistantItem.trailingBarButtonGroups
     let next = CommandLine.arguments.last!
     let done = UIBarButtonItem(barButtonSystemItem: .done, target: nil, action: nil)
     for pad: UIKeyboardType in [.numberPad, .decimalPad, .phonePad] {
@@ -60,7 +61,9 @@ private final class PhoneField: UITextField {
       }
       field.textContentType = .oneTimeCode
       _ = host.updateFieldAccessory(field, refreshing: false)
-      guard field.inputAccessoryView == nil else {
+      guard field.inputAccessoryView == nil,
+        field.inputAssistantItem.trailingBarButtonGroups == shortcuts
+      else {
         print("unexpected OTP toolbar")
         return
       }

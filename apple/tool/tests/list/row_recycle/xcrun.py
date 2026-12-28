@@ -63,6 +63,16 @@ elif links_text.count(open_hook) == 1:
 else:
     sys.exit("Links.swift: expected one attachAcceptanceSuites declaration")
 
+if mode == "kana":
+    slide = "    policy.finish(in: session, shift: shift)"
+    discard = '    if CommandLine.arguments.contains("discard-origin") { return }\n' + slide
+    edit("TransformHost.swift", [(slide, discard)])
+    capture = "    let rowMoves = captureRowMoves(self, revision, whole: whole)"
+    refuse = "\n    if kanaRefuses(self) { throw NSError(domain: \"refused by the probe\", code: 1) }"
+    edit("ApplierApply.swift", [(capture, capture + refuse)])
+    args.append(str(fixtures / "Kana.swift"))
+    run_xcrun()
+
 if mode == "pager":
     args.append(str(fixtures / "Pager.swift"))
     anchor = "  var bodyFont: UIFont?"
@@ -79,6 +89,8 @@ if mode == "pager":
     paint = "        let item = layers[id] ?? takePooledLayer() ?? CALayer()"
     edit("ApplierApply.swift", [
         (guard, guard + "\n    probe?.inspect(self, removed, revision)"),
+    ])
+    edit("ApplierMount.swift", [
         (fresh, '        worked("newView", id)\n' + fresh),
         (paint, paint.replace("CALayer()", '{ worked("newLayer", id); return CALayer() }()')),
     ])

@@ -312,9 +312,13 @@ pub fn tab_menus(plan: &Plan) -> bool {
     tabs(plan).any(|(_, node)| menu(plan, &node) && in_bar(plan, &node))
 }
 
-/// A drawn tab with an action needs the same menu provider as a link.
-pub(crate) fn tab_menu_actions(plan: &Plan) -> bool {
-    tabs(plan).any(|(_, node)| menu(plan, &node) && handles(plan, &node, EventKind::Contextmenu))
+/// Rows and drawn tabs run their context action through the link menu provider.
+pub(crate) fn context_menu_actions(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        menu(plan, &node)
+            && handles(plan, &node, EventKind::Contextmenu)
+            && !crate::admit::inactive_site(plan, NodesId(i as u32))
+    })
 }
 
 pub fn tab_contexts(plan: &Plan) -> bool {

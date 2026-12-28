@@ -403,7 +403,7 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
-    /// Flips when the scroll spacing of a snap port, snap area or document changes.
+    /// Flips when button captions change direction or scroll spacing changes.
     #[cfg(exact_native)]
     respaced: bool,
     /// Moves on with each change of [`ComputedStyle::line_inks`].

@@ -15,6 +15,8 @@ impl BindingKind {
             BindingKind::StorageTexture3dWriteR32Float
             | BindingKind::StorageTextureArrayWriteR32Float
             | BindingKind::StorageTextureWriteR32Float => Some(Format::R32Float),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR64Uint => Some(Format::R64Uint),
             BindingKind::StorageTextureWriteR32Uint => Some(Format::R32Uint),
             BindingKind::StorageTextureWriteRg16Float => Some(Format::Rg16Float),
             BindingKind::StorageTextureWriteR8Unorm => Some(Format::R8Unorm),
@@ -26,6 +28,20 @@ impl BindingKind {
     }
 }
 pub(crate) fn validate_storage_texture_desc(d: &TextureDesc) -> Result<(), String> {
+    if d.format.is_atomic_image() {
+        return require(
+            d.samples == SampleCount::One
+                && d.layers == 0
+                && d.usage.contains(TextureUsage::STORAGE_BINDING)
+                && d.usage.0
+                    & !(TextureUsage::STORAGE_BINDING
+                        | TextureUsage::COPY_SRC
+                        | TextureUsage::COPY_DST)
+                        .0
+                    == 0,
+            "R64Uint requires single-sample 2D storage with optional copy usage",
+        );
+    }
     if d.usage.contains(TextureUsage::STORAGE_BINDING) {
         require(
             d.samples == SampleCount::One

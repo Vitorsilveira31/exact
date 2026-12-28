@@ -124,7 +124,12 @@ impl LayoutJob {
         let mut above: Vec<_> = patched_above.nodes().collect();
         above.small_sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
-        let waiting = || (deferred.waiting.iter()).flat_map(|r| r.records().map(move |o| (r, o)));
+        let waiting = || {
+            let records = deferred
+                .held()
+                .flat_map(|r| r.records().map(move |o| (r, o)));
+            records.filter(|(_, o)| !o.is_written())
+        };
         for (resize, o) in waiting() {
             let _ = writeln!(
                 out,
@@ -177,7 +182,7 @@ impl LayoutJob {
             .chain(asked)
             .chain(tables)
             .chain(waiting().filter(|(_, o)| o.held).map(|(_, o)| o.fragment))
-            .chain(deferred.waiting.iter().map(|r| r.layout))
+            .chain(deferred.held().map(|r| r.layout))
             .chain(*accepted)
             .chain(held)
         {

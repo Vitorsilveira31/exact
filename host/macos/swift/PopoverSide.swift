@@ -37,37 +37,3 @@ func macPopoverOrigin(
   default: return higher ?? lower ?? after ?? before ?? fallback
   }
 }
-
-func macPopoverMovement(
-  _ snapshot: Snapshot, _ id: UInt32, _ invoker: UInt32, _ anchor: MacPopoverHost.Anchor,
-  _ overlay: NSView?, _ panel: NSPopover?
-) -> ((Snapshot) -> Void)? {
-  let (view, rect) = anchor
-  var edge = macPopoverEdge(snapshot, id, invoker, view)
-  return { [weak view, weak overlay, weak panel] next in
-    guard let view else { return }
-    let preferred = macPopoverEdge(next, id, invoker, view)
-    guard preferred != edge else { return }
-    edge = preferred
-    moveMacPopover(next, id, invoker, (view, rect), preferred, overlay, panel)
-  }
-}
-
-func moveMacPopover(
-  _ snapshot: Snapshot, _ id: UInt32, _ invoker: UInt32, _ anchor: MacPopoverHost.Anchor,
-  _ edge: NSRectEdge?, _ overlay: NSView?, _ panel: NSPopover?
-) {
-  let (view, rect) = anchor
-  if let overlay, let surface = overlay.superview {
-    let size = overlay.frame.size
-    let point = macPopoverOrigin(
-      snapshot, id, invoker, surface, rect: view.convert(rect, to: surface), size.width,
-      size.height)
-    overlay.setFrameOrigin(
-      NSPoint(
-        x: floor(max(8, min(surface.bounds.width - size.width - 8, point.x))),
-        y: floor(max(8, min(surface.bounds.height - size.height - 8, point.y)))))
-  } else if let panel, panel.isShown {
-    panel.show(relativeTo: rect, of: view, preferredEdge: edge ?? .maxY)
-  }
-}

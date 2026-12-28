@@ -27,6 +27,17 @@ pub(super) fn check(row: &contract_syntax::RouteDecl) -> Result<(), TypeError> {
                 );
             }
         }
+        if name == "-exact-sheet-placement"
+            && (row.split
+                || row.notfound
+                || !matches!(
+                    row.presentation.as_deref(),
+                    Some("modal" | "modal-on-compact")
+                )
+                || !matches!(&field.value, Expr::Str(word, _) if matches!(word.as_str(), "automatic" | "leading" | "center" | "trailing")))
+        {
+            return err("route-sheet-options", "Use automatic, leading, center or trailing for `-exact-sheet-placement` on a modal or modal-on-compact route.", field.span);
+        }
         let boolean = matches!(
             name,
             "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize"

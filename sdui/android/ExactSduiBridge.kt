@@ -5,7 +5,17 @@ package dev.exact.sdui
 import android.content.Context
 import android.content.DialogInterface
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -123,6 +133,9 @@ class ExactSduiBridge(
     /**
      * Present one ephemeral jailed Android WebView in a Material BottomSheetDialog (`LLP 1020` §1-§2).
      * Zero live WebViews are ever mounted inside recycled chat list rows.
+     *
+     * [onWidgetEvent] gets the JSON `{"action": text, "payload": object}` of the document, once for
+     * each tap, and only for an action that [registerAction] names.
      */
     fun openArtifactSheet(
         context: Context,
@@ -147,7 +160,7 @@ class ExactSduiBridge(
         val nonce = UUID.randomUUID().toString().replace("-", "").take(16)
         val docUrl = "https://w-$nonce.exact.invalid/index.html"
 
-        val webView = WebView(context).apply {
+        val webView = ArtifactWebView(context).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
             }
@@ -200,7 +213,9 @@ class ExactSduiBridge(
             "exactArtifactBridge",
             setOf("*"),
         ) { _, message, _, isMainFrame, _ ->
-            if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) {
+            // A closed sheet keeps its view until its listener runs, which is later.
+            val fromSheet = isMainFrame && webView.isAttachedToWindow
+            if (fromSheet && message.type == WebMessageCompat.TYPE_STRING) {
                 val data = message.data ?: return@addWebMessageListener
                 if (data.toByteArray(Charsets.UTF_8).size <= 4096) {
                     val now = SystemClock.uptimeMillis()
@@ -209,7 +224,7 @@ class ExactSduiBridge(
                         count = 0
                     }
                     count += 1
-                    if (count <= 64) onWidgetEvent(data)
+                    if (count <= 64) receive(data, webView, onWidgetEvent)
                 }
             }
         }
@@ -225,6 +240,21 @@ class ExactSduiBridge(
         }
         activeSheet = dialog
         dialog.show()
+    }
+
+    private fun receive(text: String, webView: ArtifactWebView, onWidgetEvent: (String) -> Unit) {
+        val status = nativeReceiveArtifactEvent(handle, text, webView.tapped)
+        if (status == OK) {
+            webView.tapped = false
+            return onWidgetEvent(text)
+        }
+        val reason = when (status) {
+            ERR_PROFILE_MISMATCH -> "no tap came before it"
+            ERR_INVALID_ARG -> "registerAction does not name its action"
+            ERR_BUDGET_EXCEEDED -> "it is longer than 4096 bytes"
+            else -> "it is not {\"action\": text, \"payload\": object}"
+        }
+        Log.w("ExactSdui", "Dropped a text of the artifact: $reason")
     }
 
     fun dismissArtifactSheet() {
@@ -346,6 +376,7 @@ class ExactSduiBridge(
         ): ByteArray?
         @JvmStatic external fun nativeOpenArtifactSheet(handle: Long, artifactId: String, largeDetent: Boolean): Int
         @JvmStatic external fun nativeDismissArtifactSheet(handle: Long): Int
+        @JvmStatic external fun nativeReceiveArtifactEvent(handle: Long, text: String, userGesture: Boolean): Int
         @JvmStatic external fun nativeCopyLastTextsJson(handle: Long): ByteArray?
         @JvmStatic external fun nativeCopyProjectedSceneJson(handle: Long): ByteArray?
         @JvmStatic external fun nativeCopyArenaProjectedSceneJson(handle: Long, arenaId: Int): ByteArray?
@@ -360,5 +391,84 @@ class ExactSduiBridge(
             nodeIdx: Int,
             fontSizePt: Float,
         ): ByteArray?
+    }
+}
+
+/**
+ * Knows whether a person has just tapped the document. The document cannot be asked, because its
+ * scripts can change what a script of the host would read there.
+ */
+private class ArtifactWebView(context: Context) : WebView(context) {
+    @Volatile private var tappedAt = 0L
+
+    /** A tap counts for five seconds, as in Chromium, or until the host clears it. */
+    var tapped: Boolean
+        get() = tappedAt != 0L && SystemClock.uptimeMillis() - tappedAt < 5000
+        set(value) {
+            tappedAt = if (value) SystemClock.uptimeMillis() else 0L
+        }
+
+    private val taps = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(event: MotionEvent): Boolean {
+                tapped = true
+                return false
+            }
+        },
+    ).apply {
+        // Otherwise the second of two quick taps, or a slow one, would not count.
+        setOnDoubleTapListener(null)
+        setIsLongpressEnabled(false)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        taps.onTouchEvent(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    /** A page's button hears Enter when it goes down and the space bar when it comes up. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val presses = when (event.keyCode) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER ->
+                event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+            KeyEvent.KEYCODE_SPACE -> event.action == KeyEvent.ACTION_UP
+            else -> false
+        }
+        if (presses) tapped = true
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** The on-screen keyboard sends a form without a key event, and calls this on its own thread. */
+    override fun onCreateInputConnection(attributes: EditorInfo): InputConnection? {
+        val page = super.onCreateInputConnection(attributes) ?: return null
+        return object : InputConnectionWrapper(page, false) {
+            override fun performEditorAction(action: Int): Boolean {
+                tapped = true
+                return super.performEditorAction(action)
+            }
+        }
+    }
+
+    /** A screen reader presses a control of the page without a touch. */
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+        val page = super.getAccessibilityNodeProvider() ?: return null
+        return object : AccessibilityNodeProvider() {
+            override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
+                if (action == AccessibilityNodeInfo.ACTION_CLICK) tapped = true
+                return page.performAction(id, action, arguments)
+            }
+
+            override fun createAccessibilityNodeInfo(id: Int) = page.createAccessibilityNodeInfo(id)
+
+            override fun findFocus(focus: Int) = page.findFocus(focus)
+
+            override fun findAccessibilityNodeInfosByText(text: String, id: Int) =
+                page.findAccessibilityNodeInfosByText(text, id)
+
+            override fun addExtraDataToAccessibilityNodeInfo(
+                id: Int, info: AccessibilityNodeInfo, key: String, arguments: Bundle?,
+            ) = page.addExtraDataToAccessibilityNodeInfo(id, info, key, arguments)
+        }
     }
 }

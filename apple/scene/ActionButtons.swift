@@ -1,16 +1,20 @@
 extension Snapshot {
-  /// The `-exact-menu="selection"` buttons of an editor, each with its state flags. The compiler
-  /// admits them only directly after the editor that they name (LLP 1253.001 D1).
-  func selectionActions(after editor: UInt32) -> [(button: ExactSceneNode, flags: UInt32)] {
+  enum EditorAction { case menu, keyboard, scan }
+
+  /// The compiler puts all the actions of an editor immediately after it (LLP 1253.001 D1).
+  func selectionActions(after editor: UInt32, in place: EditorAction = .menu)
+    -> [(button: ExactSceneNode, flags: UInt32)]
+  {
     guard let parent = UInt32(exactly: parent(editor)) else { return [] }
     var actions = [(button: ExactSceneNode, flags: UInt32)]()
     for id in children(parent).drop(while: { $0 != editor }).dropFirst() {
-      let only = isMenuOnly(id)
       guard let row: ExactSceneMenuCommand = row(id, .menucommand),
-        only || placement(id).hasPrefix("9:selection")
+        let action = editorAction(id)
       else { break }
-      // An ordinary button that is hidden is not offered.
-      guard let button = node(id), only || button.width > 0 || button.height > 0 else { continue }
+      // A hidden Scan Text button still needs its editor’s enabled state when it reappears.
+      guard action == place, let button = node(id),
+        place == .scan || button.width > 0 || button.height > 0 || isMenuOnly(id)
+      else { continue }
       actions.append((button, row.flags))
     }
     return actions
@@ -32,13 +36,21 @@ extension Snapshot {
     }
   }
 
+  func editorAction(_ id: UInt32) -> EditorAction? {
+    guard row(id, .menucommand) as ExactSceneMenuCommand? != nil else { return nil }
+    let value = placement(id)
+    if value.hasPrefix("24:capture-text-from-camera") { return .scan }
+    if value.hasPrefix("8:keyboard") { return .keyboard }
+    if value.hasPrefix("9:selection") || value.hasPrefix("14:selection only") { return .menu }
+    return nil
+  }
+
   func selectionEditor(before button: UInt32) -> UInt32? {
-    guard row(button, .menucommand) as ExactSceneMenuCommand? != nil,
-      let parent = UInt32(exactly: parent(button))
+    guard editorAction(button) != nil, let parent = UInt32(exactly: parent(button))
     else { return nil }
-    return children(parent).first { sibling in
-      selectionActions(after: sibling).contains { $0.button.node == button }
-    }
+    let siblings = children(parent)
+    guard let index = siblings.firstIndex(of: button) else { return nil }
+    return siblings[..<index].last { editorAction($0) == nil }
   }
 
   func runs(_ button: ExactSceneNode) -> Bool {

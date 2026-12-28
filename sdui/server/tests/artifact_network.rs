@@ -1,23 +1,21 @@
 //! Opens the artifact sheet of each mobile host on a simulator or an emulator. A document in it must
 //! not reach a server on the same device (`LLP 1020` §2), and the app hears only the document's own
-//! texts, within their limits (`LLP 1020` §3).
+//! events that follow a tap, within their limits (`LLP 1020` §3).
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
-/// Builds and runs the app in an empty folder with the bridge in it. The host library is a stub that
-/// counts its calls, because the sheet uses none of its answers.
-const IOS: &str = r#"
+/// Builds the app in an empty folder with the bridge in it, and installs it.
+const IOS_APP: &str = r#"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target=arm64-apple-ios16.0-simulator
 swift() { xcrun swiftc -sdk "$sdk" -target $target -parse-as-library -swift-version 5 "$@"; }
 header=$root/sdui/include/exact_sdui.h
-sed -n 's/.*\(exact_sdui_[a-z0-9_]*\)(.*/long \1_calls; long \1(void) { return ++\1_calls; }/p' \
-  "$header" > stubs.c
-printf '#include "%s"\nextern long exact_sdui_dismiss_artifact_sheet_calls;\n' "$header" > stubs.h
-xcrun clang -isysroot "$sdk" -target $target -c stubs.c
+rust=$root/target/sdui-demo-ios/rust-target
+(cd "$root" && cargo rustc --locked --release -p exact-sdui-host --lib --crate-type staticlib \
+  --target aarch64-apple-ios-sim --target-dir "$rust")
 swift -module-name ExactVectors -emit-library -static -emit-module \
   "$root/apple/vectors/swift/VectorRecord.swift" "$root/apple/vectors/swift/VectorView.swift"
 mkdir -p Sheet.app
@@ -32,16 +30,30 @@ cat > Sheet.app/Info.plist <<'PLIST'
   <key>UILaunchScreen</key><dict/>
 </dict></plist>
 PLIST
-swift -import-objc-header stubs.h -I . stubs.o libExactVectors.a \
+swift -import-objc-header "$header" -I . libExactVectors.a \
+  "$rust/aarch64-apple-ios-sim/release/libexact_sdui_host.a" \
   bridge.swift "$root/sdui/apple/ArtifactSheetTests.swift" \
   "$root/host/macos/tests/NetworkRoads.swift" -o Sheet.app/Sheet
 cp demo.html Sheet.app
 codesign --force --sign - Sheet.app
 xcrun simctl install "$device" Sheet.app
+"#;
+
+const IOS_RUN: &str = r#"
 xcrun simctl launch --console "$device" com.exact.artifactsheet || true
 "#;
 
-/// `KOTLIN` or `JAVA` makes `classes.dex`, `stubs.c` and `$activity` between these two parts.
+/// Runs the app from a UI test, which can tap it as a person does.
+const IOS_TAPS: &str = r#"
+cp -R "$root/apple/tool/tests/dialog_access/Observe.xcodeproj" .
+cp "$root/sdui/apple/ArtifactSheetTaps.swift" Observe.swift
+if xcodebuild -project Observe.xcodeproj -scheme Observe -derivedDataPath derived \
+  -parallel-testing-enabled NO -destination "id=$device" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO test
+then echo ARTIFACT_SHEET_PASSED; else echo ARTIFACT_SHEET_FAILED; fi
+"#;
+
+/// `KOTLIN` or `JAVA` makes `classes.dex` and the host library between these two parts, and sets
+/// `$activity` and the command that starts it.
 const ANDROID_TOOLS: &str = r#"
 newest() { printf '%s\n' "$@" | sort -V | tail -1; }
 unavailable() { echo "The Android sheet cannot run here (exit 77): $1" >&2; exit 77; }
@@ -53,9 +65,11 @@ platform=$(newest "$ANDROID_HOME"/platforms/*)/android.jar
 adb get-state > /dev/null || unavailable "name one online device in EXACT_ANDROID_SERIAL"
 clang=$(newest "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang)
 [ -f "$clang" ] || unavailable "it needs the Android NDK"
+library=lib/arm64-v8a/libsdui_android.so
+mkdir -p lib/arm64-v8a
 "#;
 
-/// The bridge in the package that an app uses.
+/// The bridge in the package that an app uses, with the host library that checks its events.
 const KOTLIN: &str = r#"
 cache=$HOME/.gradle/caches/modules-2/files-2.1
 webkit=$(newest "$cache"/androidx.webkit/webkit/*/*/*.aar)
@@ -75,15 +89,36 @@ kotlin() {
 }
 cat > dialog.kt <<'KOTLIN'
 package com.google.android.material.bottomsheet
-open class BottomSheetDialog(context: android.content.Context) : android.app.Dialog(context)
+/** Fills the window, so that a tap finds the document, and lets the test find the sheet. */
+open class BottomSheetDialog(context: android.content.Context) : android.app.Dialog(context) {
+    lateinit var web: android.webkit.WebView
+    override fun setContentView(view: android.view.View) {
+        super.setContentView(view)
+        window!!.setLayout(-1, -1)
+        web = view as android.webkit.WebView
+        opened += this
+    }
+    companion object {
+        val opened = java.util.concurrent.CopyOnWriteArrayList<BottomSheetDialog>()
+    }
+}
 KOTLIN
 kotlin -no-stdlib -no-reflect -jvm-target 11 -d sheet.jar \
   -cp "$platform:classes.jar:$kotlin_stdlib:$nullness" \
   bridge.kt dialog.kt "$root/sdui/android/ArtifactSheetTests.kt"
 d8 --min-api 26 --lib "$platform" --output . sheet.jar classes.jar "$kotlin_stdlib"
 activity=dev.exact.sdui.ArtifactSheetTests
-sed -n 's/.*external fun \(native[A-Za-z0-9]*\)(.*/long Java_dev_exact_sdui_ExactSduiBridge_\1(void) { return 1; }/p' \
-  bridge.kt > stubs.c
+# Only with -w does the system give the test its UiAutomation. The test ends the command.
+start="am instrument -w dev.exact.artifactsheet/dev.exact.sdui.SheetInstrumentation"
+# The folder selects the toolchain.
+android_rust() { (cd "$root" && "$@" --target aarch64-linux-android); }
+[ -d "$(android_rust rustc --print target-libdir)" ] \
+  || unavailable "it needs the Rust target aarch64-linux-android"
+target=$root/target/sdui-demo-android/rust-target
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang
+android_rust cargo build --locked --release -p exact-sdui-host --example sdui_android \
+  --target-dir "$target"
+cp "$target/aarch64-linux-android/release/examples/libsdui_android.so" "$library"
 "#;
 
 /// The bridge of the demo app, which that app compiles with `javac` alone.
@@ -95,14 +130,14 @@ javac --release 11 -cp "$platform" -d classes \
 jar cf sheet.jar -C classes .
 d8 --min-api 26 --lib "$platform" --output . sheet.jar
 activity=dev.exact.sdui.SheetTests
+start="am start -W -n dev.exact.artifactsheet/$activity"
 sed -n 's/.* static native .* \(native[A-Za-z0-9]*\)(.*/static long \1_calls; long Java_dev_exact_sdui_ExactSduiBridge_\1(void) { return ++\1_calls; }/p' \
   bridge.java > stubs.c
 echo 'long Java_dev_exact_sdui_SheetTests_dismissals(void) { return nativeDismissArtifactSheet_calls; }' >> stubs.c
+"$clang" -shared -o "$library" stubs.c
 "#;
 
 const ANDROID_RUN: &str = r#"
-mkdir -p lib/arm64-v8a
-"$clang" -shared -o lib/arm64-v8a/libsdui_android.so stubs.c
 cat > AndroidManifest.xml <<XML
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.exact.artifactsheet">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
@@ -110,6 +145,8 @@ cat > AndroidManifest.xml <<XML
   <application android:usesCleartextTraffic="true" android:extractNativeLibs="true">
     <activity android:name="$activity" android:exported="true"/>
   </application>
+  <instrumentation android:name="dev.exact.sdui.SheetInstrumentation"
+    android:targetPackage="dev.exact.artifactsheet"/>
 </manifest>
 XML
 aapt2 link -I "$platform" --manifest AndroidManifest.xml -o raw.apk
@@ -122,7 +159,7 @@ apksigner sign --ks key --ks-pass pass:android sheet.apk
 adb uninstall dev.exact.artifactsheet || true
 adb install sheet.apk
 adb logcat -c
-adb shell am start -W -n "dev.exact.artifactsheet/$activity"
+adb shell "$start"
 for _ in $(seq 90); do
   log=$(adb logcat -d -s ExactArtifactSheet AndroidRuntime:E)
   case $log in *ARTIFACT_SHEET_*|*FATAL*) break ;; esac
@@ -211,7 +248,7 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
     let policy = "\"Content-Security-Policy\": Self.artifactCsp,";
     let simulator = Simulator::boot();
     check(
-        IOS,
+        &[IOS_APP, IOS_RUN].concat(),
         &simulator.0,
         "sdui/apple/SduiBridge.swift",
         "bridge.swift",
@@ -225,12 +262,16 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
                 "preconnect",
             ),
             ("exact:document", "about:blank", "secure context: true"),
+            // Without a tap, a document speaks when it opens.
+            ("now - tappedAt < 5", "true", "\\\"early\\\""),
+            ("tappedAt < 5", "tappedAt < 50", "\\\"old\\\""),
             (
-                "body.utf8.count <= ExactSduiSessionBridge.maxArtifactEventBytes",
-                "true",
-                "é",
+                "tappedAt = -.infinity\n    onEvent",
+                "onEvent",
+                "\\\"early\\\"",
             ),
-            ("if count <= 64 {", "do {", "heard 256 texts at once"),
+            ("if (isTrusted)", "", "the demo sent"),
+            ("count <= 64,", "", "\\\"late\\\""),
             (
                 "forName: Self.artifactBridgeName,",
                 "forName: \"other\",",
@@ -261,6 +302,22 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
 }
 
 #[test]
+#[ignore = "builds an app and a test that taps it on a simulator of its own"]
+fn seeded_a_tap_in_the_ios_sheet_sends_one_event() {
+    let simulator = Simulator::boot();
+    check(
+        &[IOS_APP, IOS_TAPS].concat(),
+        &simulator.0,
+        "sdui/apple/SduiBridge.swift",
+        "bridge.swift",
+        &[
+            ("if (isTrusted)", "if (false)", "(\"heard 0\")"),
+            ("click != lastClick", "true", "(\"heard 4\")"),
+        ],
+    );
+}
+
+#[test]
 #[ignore = "builds an app and runs it on the device in EXACT_ANDROID_SERIAL"]
 fn seeded_a_document_in_the_android_sheet_reaches_no_network() {
     let first = "delete window.RTCPeerConnection;";
@@ -283,11 +340,41 @@ fn seeded_a_document_in_the_android_sheet_reaches_no_network() {
             (" allow-forms", "", "did not run"),
             (trusted, "", "a call inside a child"),
             ("isMainFrame && ", "", "heard by the app"),
-            ("if (count <= 64)", "", "heard 202 texts"),
+            (
+                "&& webView.isAttachedToWindow",
+                "",
+                "a closed sheet still speaks",
+            ),
+            ("webView.destroy()", "", "a closed sheet keeps its document"),
+            ("if (count <= 64)", "", "\"late\""),
+            // Without a tap, the document speaks when it opens.
+            ("text, webView.tapped)", "text, true)", "\"early\""),
+            ("webView.tapped = false", "", "\"ran\",\"payload\":{}}, {"),
+            (
+                "SystemClock.uptimeMillis() - tappedAt < 5000",
+                "true",
+                "\"old\"",
+            ),
+            ("if (presses) tapped = true", "", "Enter does not count"),
+            (
+                "event.action == KeyEvent.ACTION_UP",
+                "false",
+                "Space does not count",
+            ),
+            (
+                "tapped = true\n                return super.performEditorAction",
+                "return super.performEditorAction",
+                "The on-screen keyboard does not count",
+            ),
+            (
+                "if (action == AccessibilityNodeInfo.ACTION_CLICK) tapped = true",
+                "",
+                "A screen reader does not count",
+            ),
             (
                 "if (activeSheet !== sheet) return",
                 "",
-                "a closed sheet still speaks",
+                "a closed sheet stays open",
             ),
             // Without the default policy, `innerHTML` throws.
             (

@@ -12,6 +12,15 @@ fn tier2_hooks_keep_standalone_glyph_text_interactive_and_control_labels_non_int
         !plain.contains("UIContextMenuInteraction") && !plain.contains("UIEditMenuInteraction")
     );
 
+    let mut selected = String::new();
+    swift_hooks::SwiftHooks {
+        tier2_text: true,
+        selected_labels: true,
+        ..Default::default()
+    }
+    .emit(&mut selected);
+    assert!(selected.contains("if showsSelection(view) { return false }"));
+
     let mut tier2 = String::new();
     swift_hooks::SwiftHooks {
         tier2_text: true,

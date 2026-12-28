@@ -682,7 +682,7 @@ fn expand_once<'a>(
         popover_child: false,
         in_element: false,
         reach: std::cell::OnceCell::new(),
-        errors: Vec::new(),
+        errors: routes::restoration_errors(file),
         missing_injects: HashMap::new(),
         instances: vec![Instance {
             component: source.name.clone(),

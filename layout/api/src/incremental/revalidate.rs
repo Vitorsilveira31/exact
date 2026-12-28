@@ -316,6 +316,9 @@ impl LayoutJob {
                         layout_root: true,
                         ..*space
                     };
+                    if resized {
+                        self.state.end_part_written();
+                    }
                     self.state.deferred.collecting = resized.then_some(node);
                     self.state.deferred.resizes = resized;
                     let kind = QuestionKind::Layout(root_space());

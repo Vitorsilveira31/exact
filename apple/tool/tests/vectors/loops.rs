@@ -19,6 +19,8 @@ fn compare(path: &std::path::Path) {
     use std::{fs, process::Command};
     let (header, scene) = exact_scene_images::VECTORS_ADMISSION_HEADERS;
     let mut sources = vec![("Scene".to_owned(), scene.to_owned())];
+    let role = exact_kernel_style::style::roles::role("-exact-system-red").unwrap() + 1;
+    sources.push(("Colours".into(), format!("import UIKit\nfunc systemColour(_ role: UInt32) -> UIColor? {{ role == {role} ? .systemRed : nil }}")));
     let own = VIEW
         .iter()
         .chain(&["VectorLoops"])
@@ -40,6 +42,10 @@ fn compare(path: &std::path::Path) {
     }
     let faults = [
         ("", ""),
+        (
+            "VectorView.paintColour(paint.0,",
+            "VectorView.paintColour(1,",
+        ),
         // Every element gets a new copy.
         ("old.site == part.site,", "false,"),
         ("layers[copy.nodes.lowerBound].removeFromSuperlayer()", ""),
@@ -80,7 +86,12 @@ fn compare(path: &std::path::Path) {
                 .collect();
             assert!(found, "{from}");
             let mut build = catalyst(&folder, &files);
-            build.args(["-D", "VECTOR_LOOPS", "-import-objc-header", "Scene.h"]);
+            build.args([
+                "-DVECTOR_SYSTEM_COLOURS",
+                "-DVECTOR_LOOPS",
+                "-import-objc-header",
+                "Scene.h",
+            ]);
             build.spawn().unwrap()
         })
         .collect();

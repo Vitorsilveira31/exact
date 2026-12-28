@@ -92,8 +92,7 @@ final class SessionView: SessionViewBase {
   var hiddenByScene: Set<UInt32> = []
   var textMounts = MacTextMounts()
   var pendingContextMenu: (request: UInt64, retry: (() -> Void)?)?
-  var lastContextMenuItems:
-    [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
+  var lastContextMenuItems: [MacMenuRow] = []
   let appHandle: UnsafeMutableRawPointer?
   let sessionId: UInt64
   let isPrimaryWindow, rootedWindow: Bool
@@ -221,11 +220,14 @@ final class SessionView: SessionViewBase {
     localEventMonitor = nil
     freeTestIdentifierCursor(identifierCursor)
     identifierCursor = nil
-    if let s = session {
+    if session != nil {
       closeMacAudio(self)
       closeMacVideos(self)
       closeMacReaders(self)
-      disposeAllNativeViews()
+    }
+    // The primary view takes the launch modules before the session opens.
+    disposeAllNativeViews()
+    if let s = session {
       MacImageResults.detach(from: self)
       closeMacWorldViews(self)
       exact_session_free(s)
@@ -800,11 +802,15 @@ final class SessionView: SessionViewBase {
     routeSheets.retire()
     openingKeys.stop()
     shortcutInput.cancel()
-    if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
     fputs("exact-macos refusal: \(message)\n", stderr)
     // Without a window or the report it was asked for, the app would run on unseen.
     let unseen = ExactWindow.headless && isPrimaryWindow && firstFrameTime == nil
-    if unseen || probeArgument("--exact-probe") != nil {
+    let fatal = unseen || probeArgument("--exact-probe") != nil
+    if fatal, session == nil, let app = NSApp.delegate as? ExactMacAppDelegate {
+      app.refuseLaunch(view: self)
+    }
+    if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
+    if fatal {
       stopMacControlServer(self)
       exit(1)
     }

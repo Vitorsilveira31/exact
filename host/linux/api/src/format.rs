@@ -22,7 +22,7 @@ pub(super) struct Header<A = App> {
     pub(super) app: A,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) files: Vec<(String, usize)>,
-    #[cfg(feature = "transfers")]
+    #[cfg(feature = "photos")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) photos: Vec<(String, usize)>,
 }
@@ -53,7 +53,7 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
                 .or_else(|| app.binding.as_ref().map(Binding::fingerprint)),
             app,
             files: app.images.index()?,
-            #[cfg(feature = "transfers")]
+            #[cfg(feature = "photos")]
             photos: app.images.photos.index(),
         },
     )
@@ -62,7 +62,7 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
     for bytes in app.images.files.values() {
         body.extend_from_slice(bytes);
     }
-    #[cfg(feature = "transfers")]
+    #[cfg(feature = "photos")]
     app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
@@ -145,7 +145,7 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
     let mut header: Header = serde_json::from_slice(&body[..split]).map_err(|e| e.to_string())?;
     let files = std::mem::take(&mut header.files);
     let payload = header.app.images.install(files, &body[split + 1..])?;
-    #[cfg(feature = "transfers")]
+    #[cfg(feature = "photos")]
     let payload = header
         .app
         .images

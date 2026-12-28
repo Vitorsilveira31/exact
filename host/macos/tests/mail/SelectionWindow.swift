@@ -223,8 +223,18 @@ extension ExactMacAppDelegate {
     guard clears == 1 else {
       fatalError("expected one document selection notification, got \(clears)")
     }
+    func checkArticle(_ order: [MacParagraph]) {
+      for paragraph in order {
+        let group = paragraph.accessibilitySharedTextUIElements() as? [MacParagraph]
+        precondition(group == order, "wrong article order")
+      }
+    }
+    let middle = MacParagraph.reader(host.views[find("middle")!] as! SceneTextView)!
+    checkArticle([reader, middle, runs])
     press("toggle")
     until("removed") { find("draft") == nil }
+    checkArticle([reader, runs])
+    precondition(middle.accessibilitySharedTextUIElements()?.isEmpty != false)
     press("toggle")
     until("reused") { find("draft") != nil }
     let next = (host.views[find("draft")!] as! SceneTextAreaScroll).textArea

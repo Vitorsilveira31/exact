@@ -97,6 +97,23 @@ extension ExactMacAppDelegate {
     precondition(dialogs.isOpenDialog(id("logical")))
     dialogs.dismissDialog(id("logical"), notifyClose: true)
     flip("right")
+    let source = id("source")
+    precondition(host.views[source] == nil)
+    func sourceX() -> CGFloat {
+      let place = host.placement(source, in: host.snapshot!)
+      return place.parent.window!.convertToScreen(place.parent.convert(place.frame, to: nil)).midX
+    }
+    let initial = sourceX()
+    let moving = host.views[id("moving")]!
+    dialogs.showDialog(id("moving"), invoker: source, explicit: true)
+    until { moving.window != nil && abs(frame(moving).midX - initial) < 2 }
+    let presenter = moving.window
+    precondition(host.performAccessiblePress(id("mirror")))
+    until { sourceX() > initial + 200 }
+    until { abs(frame(moving).midX - sourceX()) < 2 }
+    precondition(moving.window === presenter && dialogs.isOpenDialog(id("moving")))
+    dialogs.dismissDialog(id("moving"), notifyClose: true)
+    flip("right")
     if background {
       button.frame.origin.x += frame(host).maxX - 20 - frame(button).maxX
     } else {

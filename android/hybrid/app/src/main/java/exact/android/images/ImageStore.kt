@@ -274,7 +274,8 @@ class ImageStore(
 
     /** Drops the pixels of the pictures of [url], which the uniform renderer has, if they can be decoded again. */
     fun give(url: String) = synchronized(cache) {
-        if (url !in deliveredInSession && bundledAssetPath(url) == null) return
+        // Without ImageSizes.kt a picture has no form without pixels, so it keeps them.
+        if (!IMAGE_SIZES || url !in deliveredInSession && bundledAssetPath(url) == null) return
         for ((key, image) in cache.snapshot()) {
             if (key.url != url || key in liveKeys || image.isGiven) continue
             cache.put(key, image.given())

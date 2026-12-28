@@ -57,12 +57,12 @@ pub fn schema() -> ModuleSchema {
         ),
     ];
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Ios, Target::Android, Target::Web];
+    provider.default_for_targets = vec![Target::Ios, Target::Macos, Target::Android, Target::Web];
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
             let binding = match target {
-                Target::Ios => Some("AVCaptureMetadataOutput"),
+                Target::Ios | Target::Macos => Some("AVCaptureMetadataOutput"),
                 Target::Android => Some("CameraDevice"),
                 Target::Web => Some("BarcodeDetector"),
                 _ => None,
@@ -73,7 +73,7 @@ pub fn schema() -> ModuleSchema {
                 min_os: None,
                 binding: binding.map(Into::into),
                 refusal_reason: binding.is_none().then(|| {
-                    "The live scanner runs on iOS, Android and the web. Offer a text field for the code here."
+                    "The live scanner runs on iOS, macOS, Android and the web. Offer a text field for the code here."
                         .into()
                 }),
                 predicates: vec![],
@@ -83,38 +83,19 @@ pub fn schema() -> ModuleSchema {
         .collect();
     let slice = &mut schema.slices[0];
     slice.link_unit = "exact_pkg_barcode_scanner_core".into();
-    let names = SliceDecl {
+    let mut names = SliceDecl {
         name: NAMES.into(),
         link_unit: "exact_pkg_barcode_scanner_formats".into(),
         grants: vec![],
-        contributions: vec![
-            BundleContribution::AdapterSources {
-                target: Target::Ios,
-                paths: vec![
-                    "swift/Formats.swift".into(),
-                    "swift/SupportedFormats.swift".into(),
-                    VIEWLESS.into(),
-                ],
-            },
-            BundleContribution::AdapterSources {
-                target: Target::Android,
-                paths: vec!["android/Formats.kt".into()],
-            },
-        ],
+        contributions: vec![BundleContribution::AdapterSources {
+            target: Target::Android,
+            paths: vec!["android/Formats.kt".into()],
+        }],
         ..slice.clone()
     };
     slice.contributions.extend([
         BundleContribution::AndroidPermission {
             name: "android.permission.CAMERA".into(),
-        },
-        BundleContribution::AdapterSources {
-            target: Target::Ios,
-            paths: vec![
-                "swift/BarcodeScanner.swift".into(),
-                "swift/Camera.swift".into(),
-                "swift/Formats.swift".into(),
-                "swift/Sightings.swift".into(),
-            ],
         },
         BundleContribution::AdapterSources {
             target: Target::Android,
@@ -127,6 +108,29 @@ pub fn schema() -> ModuleSchema {
             ],
         },
     ]);
+    for target in [Target::Ios, Target::Macos] {
+        names
+            .contributions
+            .push(BundleContribution::AdapterSources {
+                target,
+                paths: vec![
+                    "swift/Formats.swift".into(),
+                    "swift/SupportedFormats.swift".into(),
+                    VIEWLESS.into(),
+                ],
+            });
+        slice
+            .contributions
+            .push(BundleContribution::AdapterSources {
+                target,
+                paths: vec![
+                    "swift/BarcodeScanner.swift".into(),
+                    "swift/Camera.swift".into(),
+                    "swift/Formats.swift".into(),
+                    "swift/Sightings.swift".into(),
+                ],
+            });
+    }
     schema.slices.push(names);
     schema.operations[0].slice = NAMES.into();
     schema
@@ -174,10 +178,10 @@ pub fn linked(plan: &exact_plan::Plan) -> Result<ModuleSchema, String> {
 }
 
 /// The Swift files of a [`linked`] schema.
-pub(super) fn sources(schema: &ModuleSchema) -> BTreeSet<&str> {
+pub(super) fn sources(schema: &ModuleSchema, target: Target) -> BTreeSet<&str> {
     let slices = schema.slices.iter();
     slices
-        .filter_map(|s| s.adapter_sources(Target::Ios))
+        .filter_map(|s| s.adapter_sources(target))
         .flatten()
         .map(String::as_str)
         .filter(|path| schema.views.is_empty() || *path != VIEWLESS)

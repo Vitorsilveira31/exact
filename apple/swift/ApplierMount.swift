@@ -81,7 +81,8 @@ extension SessionView {
   func syncAccess(
     _ view: UIView, _ id: UInt32, _ n: ExactSceneNode, _ s: Snapshot, inert: Bool? = nil
   ) {
-    let (role, disabled) = (s.role(id), n.flags & SceneFlag.disabled != 0)
+    let role = s.role(id)
+    let disabled = n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view)
     let hasLabel = exact_snapshot_row(s.raw, SceneTable.label.rawValue, UInt64(id)) != nil
     if !accessCustom.contains(id) && !disabled && !(inert ?? s.inert(id)) && !hasLabel
       && exact_snapshot_row(s.raw, SceneTable.authored.rawValue, UInt64(id)) == nil
@@ -535,6 +536,7 @@ private func foregroundTextType(_: some UIView, _: UInt32, _ type: UIView.Type) 
 }
 private func applyForegroundBlur(_: some UIView, _: UInt32) {}
 private func retireTextSelection(_: some UIView, _: UIView) {}
+@inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {

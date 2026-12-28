@@ -5,7 +5,10 @@ import UIKit
 }
 
 @MainActor class SelectableParagraph: UITextView {
+  weak var readingHost: SessionView?
+
   func resetForReuse() {
+    readingHost = nil
     if isFirstResponder { resignFirstResponder() }
     isAccessibilityElement = true
     accessibilityTraits = .staticText
@@ -66,14 +69,14 @@ import UIKit
 @MainActor func selectableParagraphType(_ host: SessionView, _ id: UInt32, _ type: UIView.Type)
   -> UIView.Type
 {
-  guard let text: ExactSceneText = host.snapshot?.row(id, .text),
-    text.selectable != 0
-  else { return type }
+  let text: ExactSceneText? = host.snapshot?.row(id, .text)
+  guard (text?.selectable ?? 0) != 0 else { return type }
   return paragraphType(host, type)
 }
 
 @MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph, let snapshot = host.snapshot else { return }
+  paragraph.readingHost = host
   let row = host.textStyle(id)
   let font = host.platformFont(id)
   let white = row?.whitespace ?? 0

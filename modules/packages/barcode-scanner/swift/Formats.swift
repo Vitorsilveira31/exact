@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// The kinds of code that iOS decodes.
+/// The kinds of code that AVFoundation decodes.
 enum ScannerFormats {
   static let names: [AVMetadataObject.ObjectType: BarcodeFormat] = [
     .aztec: .aztec, .codabar: .codabar, .code39: .code39, .code93: .code93, .code128: .code128,

@@ -270,20 +270,44 @@ impl Item {
     }
 
     /// Whether an item of the row `c` reads a height by its ratio inside: a wrapping column breaks its
-    /// lines there, and a ratio in it can take its width from it. It keeps that layout where it is
-    /// already as high as the row stretches it, unless the row has that height by itself, or a
-    /// definite height and the item no width in pixels, as in browsers.
-    pub fn keeps_ratio_layout(&self, s: &BoxStyle, c: &Container, ctx: &StepContext<'_>) -> bool {
+    /// lines there, a percentage row gap follows it, and a ratio in it can take its width from it. It
+    /// keeps that layout where it is already as high as the row stretches it, unless the row has that
+    /// height by itself, or a definite height and the item no width in pixels, as in browsers. They
+    /// take a percentage for one beside such a gap if the row, asked in `space`, has a given width.
+    pub fn keeps_ratio_layout(
+        &self,
+        s: &BoxStyle,
+        c: &Container,
+        ctx: &StepContext<'_>,
+        space: &ConstraintSpace,
+    ) -> bool {
+        let m = &self.metrics;
+        if c.main != 0
+            || !self.stretch
+            || !m.has_ratio()
+            || m.size[1].is_some()
+            || c.metrics.size[1].is_some()
+        {
+            return false;
+        }
         let tree = ctx.tree;
-        c.main == 0
-            && self.stretch
-            && self.metrics.has_ratio()
-            && self.metrics.size[1].is_none()
-            && c.metrics.size[1].is_none()
-            && (!c.definite[1] || s.size[0].is_nonneg_finite_px())
+        let gap = matches!(s.display, Display::Flex | Display::InlineFlex)
+            && s.gap[1].reads_basis(tree.calc_table())
+            && (!c.definite[1] || s.max_size[1].is_auto());
+        // Around a wrapping column, browsers also ask whether the row's own column wraps, which
+        // `space` does not tell.
+        let has_width = || {
+            s.size[0].is_nonneg_finite_px()
+                || gap
+                    && !wraps_as_column(s)
+                    && (space.fixed[0].is_some() || !tree.style(ctx.node).size[0].is_auto())
+                    && m.size[0].is_some()
+                    && self.base.map(|v| v + m.edges[0]) == m.size[0]
+        };
+        (!c.definite[1] || has_width())
             && !(tree.children(self.node).iter())
                 .any(|&child| tree.deps(child).reads_basis(1, false))
-            && (wraps_as_column(s) || stretches_a_ratio(tree, ctx.arena, self.node, false))
+            && (gap || wraps_as_column(s) || stretches_a_ratio(tree, ctx.arena, self.node, false))
     }
 
     /// The height and ratio of a row's item give it one width, which its content can raise to

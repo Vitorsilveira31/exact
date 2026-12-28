@@ -171,6 +171,7 @@ func exactDecodeBackgroundReply(_ data: Data) -> ExactBackgroundHandlerOutcome {
 /// decoding canonical `exact_plan::Value` replies fail-closed to `.retry`.
 func exactRunBundledCarrier(
   _ handlerName: String,
+  args: Data = Data([6, 0, 0, 0, 0]),
   plan: Data,
   ibc: Data,
   invoke: (
@@ -189,12 +190,11 @@ func exactRunBundledCarrier(
   }
   guard let handle else { return .retry }
   defer { exact_ibex_carrier_free(handle) }
-  let emptyArgs = Data([6, 0, 0, 0, 0])
   var outPtr: UnsafePointer<UInt8>?
   var outLen = 0
   var nameCopy = handlerName
   let ok = nameCopy.withUTF8 { src in
-    emptyArgs.withUnsafeBytes { argBuf in
+    args.withUnsafeBytes { argBuf in
       invoke(
         handle,
         src.baseAddress,

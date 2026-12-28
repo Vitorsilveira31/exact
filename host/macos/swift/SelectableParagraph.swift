@@ -8,6 +8,7 @@ import AppKit
   }
   override var inputContext: NSTextInputContext? { nil }
 
+  var reading = MacReadingOrder()
   private var acceptsPointer = true
   let selectionWatch = MacDocumentSelection()
   private var links: ParagraphLinks?
@@ -47,7 +48,8 @@ import AppKit
     _ pointerNone: Bool
   ) {
     let old = reader(view)
-    guard let row: ExactSceneText = snapshot.row(id, .text), row.selectable != 0 else {
+    let row: ExactSceneText? = snapshot.row(id, .text)
+    guard (row?.selectable ?? 0) != 0 else {
       guard let old else { return }
       old.removeFromSuperview()
       view.needsDisplay = true
@@ -70,6 +72,7 @@ import AppKit
       view.addSubview(text, positioned: .below, relativeTo: nil)
       view.needsDisplay = true
     }
+    text.reading = MacReadingOrder(host: host, id: id)
     text.acceptsPointer = !pointerNone
     if let label = view.label, let container = text.textContainer {
       let links = ParagraphLinks(snapshot, id, matching: label.text)

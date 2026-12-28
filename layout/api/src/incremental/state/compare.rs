@@ -31,6 +31,11 @@ impl LayoutJob {
         other: NodeKey,
     ) -> Result<usize, String> {
         finished!(fresh, "compare_observations", "turn");
+        // An edit of a box first writes what waits about it and the boxes around it.
+        let mut around = core::iter::successors(Some(node), |&at| self.tree.parent(at));
+        if around.any(|at| self.state.deferred.waits(at)) {
+            return Ok(0);
+        }
         let Some(obs) = self.state.caches.observation(&node) else {
             return Ok(0);
         };

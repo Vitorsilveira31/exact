@@ -1590,6 +1590,12 @@ expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
 
+### `syntax-route-restore`
+
+```text
+`restore=` on route `…` …, so name one unconditional local lookup with `restore=position`.
+```
+
 ### `syntax-sizing-default`
 
 ```text
@@ -4748,7 +4754,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -5437,6 +5443,12 @@ unknown component `…`; …
 
 ## Routes
 
+### `route-detent-target`
+
+```text
+Remove -exact-detent-change on … and display the requested stop or use responsive layout.
+```
+
 ### `route-detents`
 
 ```contract
@@ -5793,6 +5805,12 @@ component App:
 
 ```text
 3:74 [route-sheet-options] use a stop that occurs exactly once in each declared detent list for `undimmed` on a modal or modal-on-compact route (route `chooser`)
+```
+
+### `route-sheet-target`
+
+```text
+Omit `-exact-sheet-placement` on … to use the platform placement.
 ```
 
 ### `route-shell`
@@ -7608,7 +7626,7 @@ component App:
 ```
 
 ```text
-4:5 warning [lower-header-routeless] this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance="none"` on the header to keep it drawn as written (`contract vocab navigation-stack`)
+4:5 warning [lower-header-routeless] on iOS this `header` stays in the page. Declare `routes nav` with a home route. Make the first element a navigation root holding a separately keyed screen (both have `navigationKey`), with the header as the screen's first child. To keep the header in the page, set `appearance="none"` on it (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-unplaced`
@@ -8107,7 +8125,7 @@ component App:
 ```text
 A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
-`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
+Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
@@ -8914,7 +8932,7 @@ component App:
 ```
 
 ```text
-6:29 warning [lower-row-motion] this is the outermost element of a row in a `list virtualized=true`, and such a row does not slide: when the rows change order, it stands in its new place at once. To slide the rows, put the `for` in a `column` inside a `scroll`, which keeps every row mounted. For many rows, let the `for` read only the rows near the screen. To animate a part inside the row, put `-exact-layout-transition` on that part
+6:29 warning [lower-row-motion] in a `list virtualized=true`, iOS and macOS slide keyed rows of one loop that stay mounted and change order. On the web and Android the rows move immediately. For a short list that slides on all four platforms, put the `for` in a `column` inside a `scroll`
 ```
 
 ### `lower-row-own-list`
@@ -12368,6 +12386,10 @@ widget …: `accessoryCorner` is a family of the watch; move it to `watchFamilie
 
 ```text
 `…` on `…`: a snapshot handler cannot navigate or take input; make it a `link href=…` (button and toggle intents are stage 2)
+an activity runs no action of the app's page: use `link href=…` to open a page, or give the button a `name` and set `press` of the activity in app.json to an app source
+give the button a literal `name`, an identifier that its app source receives
+iOS runs no button in `…`: put it in `lockScreen` or in a region of `expanded`
+set `press` of activity … in app.json to the app source that a press runs
 ```
 
 ### `snapshot-image-size`

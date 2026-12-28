@@ -165,6 +165,16 @@ impl Session {
         true
     }
 
+    /// Report the pointers at hand: bit 0 a finger, bit 1 a mouse. Returns whether the owner must
+    /// drain.
+    #[cfg(any(test, exact_pointers))]
+    pub(crate) fn set_pointers(&mut self, kinds: u32, now_ms: u64) -> bool {
+        use exact_plan::pointers::{ALL, FINGER};
+        let preferences = self.engine.viewport_sample().preferences;
+        let next = preferences & !ALL | (kinds & 3) * FINGER;
+        next != preferences && self.update_preferences(next, "pointers", now_ms)
+    }
+
     /// Report the display's corner radius in dp, or that the display has none.
     #[cfg(any(test, exact_display_corner))]
     pub(crate) fn set_display_corner(&mut self, radius: Option<f32>, now_ms: u64) {

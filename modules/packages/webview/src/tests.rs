@@ -1204,7 +1204,7 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     assert_eq!(android.should_intercept_request(&android.document_url), 403);
 
     // 4. Mobile presentation & shared bridge: 0 live WebViews during chat list fling,
-    //    preview card -> detent sheet, Forma CSS var guard, resize clamp/debounce, gesture/4 KiB/rate limit.
+    //    preview card -> detent sheet, Forma CSS var guard, resize clamp/debounce.
     let mut ctl = ArtifactSessionController::new(1000.0, ["export_result".to_string()]);
     assert_eq!(ctl.live_in_row_webviews(), 0);
     assert_eq!(
@@ -1226,20 +1226,59 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
         Err(ArtifactJailError::ResizeLoopSuppressed)
     );
     assert_eq!(ctl.handle_resize_request(300.0, 1150), Ok(300.0));
-    assert_eq!(
-        ctl.receive_widget_event("export_result", "{}", false),
-        Err(ArtifactJailError::MissingUserGesture)
-    );
-    let oversized = "a".repeat(MAX_ARTIFACT_EVENT_BYTES + 1);
-    assert_eq!(
-        ctl.receive_widget_event("export_result", &oversized, true),
-        Err(ArtifactJailError::PayloadTooLarge)
-    );
-    assert!(ctl
-        .receive_widget_event("export_result", "{\"ok\":1}", true)
-        .is_ok());
     ctl.dismiss_sheet();
     assert!(ctl.active_sheet_artifact_id.is_none());
+}
+
+#[test]
+fn seeded_only_a_registered_event_after_a_gesture_leaves_an_artifact() {
+    use crate::artifact_jail::*;
+    let ctl = ArtifactSessionController::new(1000.0, ["export".to_string()]);
+    let event = r#"{"action":"export","payload":{"ok":1}}"#;
+    for text in [event, r#" { "payload": {}, "action": "export" } "#] {
+        assert_eq!(ctl.receive_widget_event(text, true), Ok(()), "{text}");
+        assert_eq!(
+            ctl.receive_widget_event(text, false),
+            Err(ArtifactJailError::MissingUserGesture)
+        );
+    }
+    for text in [
+        "",
+        "export",
+        r#""export""#,
+        "{'action':'export','payload':{}}",
+        r#"{"action":"export","payload":{}"#,
+        r#"{"action":"export","payload":{}} {}"#,
+        r#"["export",{}]"#,
+        r#"{"action":"export"}"#,
+        r#"{"payload":{}}"#,
+        r#"{"action":1,"payload":{}}"#,
+        r#"{"action":"export","payload":1}"#,
+        r#"{"action":"export","payload":null}"#,
+        r#"{"action":"export","payload":{},"more":1}"#,
+        r#"{"action":"other","action":"export","payload":{}}"#,
+    ] {
+        assert_eq!(
+            ctl.receive_widget_event(text, true),
+            Err(ArtifactJailError::MalformedEvent),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        ctl.receive_widget_event(r#"{"action":"other","payload":{}}"#, true),
+        Err(ArtifactJailError::DisallowedAction("other".into()))
+    );
+    // The limit counts bytes, not characters.
+    let sized = |fill: String| format!(r#"{{"action":"export","payload":{{"x":"{fill}"}}}}"#);
+    let room = MAX_ARTIFACT_EVENT_BYTES - sized(String::new()).len();
+    assert_eq!(
+        ctl.receive_widget_event(&sized("a".repeat(room)), true),
+        Ok(())
+    );
+    assert_eq!(
+        ctl.receive_widget_event(&sized("é".repeat(room / 2 + 1)), true),
+        Err(ArtifactJailError::PayloadTooLarge)
+    );
 }
 
 #[test]

@@ -1,0 +1,8 @@
+style Surface:
+  position="absolute"
+  inset=0
+  box-sizing="border-box"
+  padding-top="var(--exact-safe-area-inset-top)"
+  padding-right="var(--exact-safe-area-inset-right)"
+  padding-bottom="var(--exact-safe-area-inset-bottom)"
+  padding-left="var(--exact-safe-area-inset-left)"

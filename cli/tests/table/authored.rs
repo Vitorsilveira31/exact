@@ -525,6 +525,22 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
 }
 
 #[test]
+fn preview_offers_a_web_link_for_a_companion_query() {
+    let source = br#"component App:
+  action check:
+    canOpenURL("reader:1", "link")
+  view:
+    button "Check" id="link" press=check
+"#;
+    let (check, _) = run("exact check --strict", &[("app.contract", source)]);
+    let key = "command.canOpenURL";
+    assert_eq!(finding_sites(&check, key), [("app.contract", 3)]);
+    assert!(finding(&check, key)
+        .and_then(|d| d.expected.as_deref())
+        .is_some_and(|hint| hint.contains("web link")));
+}
+
+#[test]
 fn preview_locates_only_the_refused_literal_link_properties() {
     let source = b"component App:\n  view:\n    column:\n      link href=\"/\":\n        text \"Home\"\n      link href=\"settings\":\n        text \"Settings\"\n      link href=\"details\":\n        text \"Details\"\n";
     let (check, _) = run("exact check --strict", &[("app.contract", source)]);

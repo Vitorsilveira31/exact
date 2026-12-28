@@ -2,7 +2,12 @@ import AVFoundation
 import CoreImage
 import ExactAppModules
 import ExactModules
-import UIKit
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 /// Runs the scanner view over pictures from a file. The first failed check ends the run.
 private func check(_ ok: Bool, _ message: String) {
@@ -34,12 +39,29 @@ struct Scanning {
     let module = ExactBarcodeScannerModule(context: ExactModuleContext())
     let factory = ExactBarcodeScannerModule.views.values.first!
     let scanner = try factory.create(module: module, props: [:], events: sink)
-    let camera = ScannerCamera.last!
+    let camera = FileCamera.last!
     // The left code is centred at (80, 120) and the right one at (240, 120).
     let picture = CIImage(
       contentsOf: URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "tickets.png"))!
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+    let frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+    #if os(macOS)
+      let lenses = MacCameras(devices: [
+        ("webcam", .unspecified), ("external", .back), ("front", .front),
+      ])
+      check(lenses.id(.environment) == "external", "the scanner missed a non-default back camera")
+      check(lenses.id(.user) == "front", "a webcam hid the front camera")
+      let app = NSApplication.shared
+      app.setActivationPolicy(.accessory)
+      app.finishLaunching()
+      let panel = NSWindow(
+        contentRect: frame, styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+      panel.isReleasedWhenClosed = false
+      let window = panel.contentView!
+      panel.orderFront(nil)
+    #else
+      let window = UIWindow(frame: frame)
+    #endif
     scanner.view.frame = CGRect(x: 0, y: 0, width: 160, height: 240)
 
     try scanner.setProps([:])
@@ -69,6 +91,36 @@ struct Scanning {
       "the corners do not run clockwise from the top left")
     check(values() == ["ticket 42"], "the code has the wrong value")
 
+    #if os(macOS)
+      let view = scanner.view
+      let preview = view.layer as! AVCaptureVideoPreviewLayer
+      let original = preview.isGeometryFlipped
+      let rect = CGRect(x: 20, y: 42, width: 60, height: 35)
+      let outline = [
+        CGPoint(x: 20, y: 42), CGPoint(x: 20, y: 77),
+        CGPoint(x: 80, y: 77), CGPoint(x: 80, y: 42),
+      ]
+      for flipped in [false, true] {
+        preview.isGeometryFlipped = flipped
+        check(preview.bounds.size == CGSize(width: 160, height: 240), "wrong preview size")
+        let sighting = Sighting(
+          format: .qrCode, value: "layer-\(flipped)", box: view.convertToLayer(rect),
+          corners: outline.map { view.convertToLayer($0) })
+        camera.report?(camera.id, .found([sighting]))
+        check(events.count == 1, "the preview lost a code")
+        let detected = events.removeFirst().value
+        check(
+          detected["boundingBox"] as? [String: Double]
+            == ["x": 20, "y": 42, "width": 60, "height": 35],
+          "wrong preview bounds")
+        check(
+          detected["cornerPoints"] as? [[String: Double]]
+            == [0, 3, 2, 1].map { ["x": outline[$0].x, "y": outline[$0].y] },
+          "wrong preview corners")
+      }
+      preview.isGeometryFlipped = original
+    #endif
+
     scanner.view.frame.size.width = 320
     camera.show(picture)
     check(values() == ["ticket 43"], "a second code did not report itself alone")
@@ -84,26 +136,33 @@ struct Scanning {
 
     // The right code of the picture is on the left of its mirror.
     camera.calls = []
-    ScannerCamera.asking = true
+    FileCamera.asking = true
     try scanner.setProps(["facing": "user", "formats": #"["qr_code"]"#])
     check(camera.calls == [], "the switch asked something of the camera that goes")
     try await Task.sleep(for: .milliseconds(1100))
     camera.show(picture)
     check(values() == [], "the camera that goes reported a code")
-    ScannerCamera.asking = false
+    FileCamera.asking = false
     try await until("the camera did not switch") { camera.id == "user" }
     check(camera.calls == ["start user"], "the switch stopped the camera")
     camera.report?("environment", .started)
     camera.report?("environment", .failed("Late"))
     camera.report?("user", .started)
+    #if os(macOS)
+      let expected = ["start user", "mirror true", "follow user"]
+    #else
+      let expected = ["start user", "follow user"]
+    #endif
     check(
-      camera.calls == ["start user", "follow user"] && events.isEmpty,
+      camera.calls == expected && events.isEmpty,
       "a late report of the earlier camera counted")
     scanner.view.frame.size.width = 160
     camera.show(picture, mirrored: true)
     check(
       events.count == 1 && corners(events[0].value) == clockwise,
       "the corners of a mirrored code do not run clockwise from the top left")
+    let reflected = events[0].value["boundingBox"] as! [String: Double]
+    check(abs(reflected["x"]! + reflected["width"]! / 2 - 80) < 3, "wrong mirrored bounds")
     check(values() == ["ticket 43"], "the mirrored picture reported the wrong code")
     scanner.view.frame.size.width = 320
     try scanner.setProps([:])
@@ -147,7 +206,7 @@ struct Scanning {
     camera.tracksDirections = false
 
     for only in FacingMode.allCases {
-      ScannerCamera.cameras = [only]
+      FileCamera.cameras = [only]
       for wanted in FacingMode.allCases {
         camera.calls = []
         try scanner.setProps(["active": "false"])
@@ -157,7 +216,7 @@ struct Scanning {
         }
       }
     }
-    ScannerCamera.cameras = FacingMode.allCases
+    FileCamera.cameras = FacingMode.allCases
 
     let known = Array(ScannerFormats.names.keys)
     let context = CallContext(
@@ -214,20 +273,47 @@ struct Scanning {
 
     scanner.view.removeFromSuperview()
     check(!camera.running, "the camera ran after the view left its window")
-    ScannerCamera.allows = false
+    FileCamera.allows = false
     window.addSubview(scanner.view)
     try await until("a refused permission was silent") { !events.isEmpty }
     check(!camera.running && values() == ["denied"], "a refused permission ran the camera")
     scanner.view.removeFromSuperview()
-    (ScannerCamera.allows, ScannerCamera.cameras) = (true, [])
+    FileCamera.cameras = []
+    #if os(iOS)
+      FileCamera.allows = true
+    #endif
     window.addSubview(scanner.view)
     try await until("a missing camera was silent") { !events.isEmpty }
     check(values() == ["missing"], "a missing camera had the wrong reason")
 
-    ScannerCamera.cameras = FacingMode.allCases
+    FileCamera.allows = true
+    FileCamera.cameras = FacingMode.allCases
     scanner.view.removeFromSuperview()
     window.addSubview(scanner.view)
     try await until("the camera did not start before destroy") { camera.running }
+    #if os(macOS)
+      scanner.view.isHidden = true
+      check(!camera.running, "a hidden view kept scanning")
+      scanner.view.isHidden = false
+      try await until("showing the view did not resume scanning") { camera.running }
+      panel.orderOut(nil)
+      check(!camera.running, "a hidden window kept scanning")
+      panel.orderFront(nil)
+      try await until("showing the window did not resume scanning") { camera.running }
+      panel.miniaturize(nil)
+      try await until("the window did not minimize") { panel.isMiniaturized }
+      check(!camera.running, "a minimized window kept scanning")
+      panel.deminiaturize(nil)
+      try await until("restoring the window did not resume scanning") { camera.running }
+      app.hide(nil)
+      try await until("the app did not hide") { app.isHidden }
+      check(!camera.running, "a hidden app kept scanning")
+      app.unhideWithoutActivation()
+      try await until("showing the app did not resume scanning") { camera.running }
+      panel.close()
+      camera.show(picture)
+      check(!camera.running && events.isEmpty, "a closed window delivered a code")
+    #endif
     scanner.destroy()
     check(!camera.running, "destroy left the camera running")
     print("passed")

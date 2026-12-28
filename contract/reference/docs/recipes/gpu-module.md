@@ -9,7 +9,7 @@ macOS, Android, Windows, [Linux](#build-for-linux), [the web](#build-for-the-web
 support app surfaces.
 
 On Windows x64, build from an Exact checkout with Cargo, the Windows SDK and the
-C++ build tools. Put `spirv-val` from SPIRV-Tools 2025.1 on the path and run
+C++ build tools. Put `spirv-val` from SPIRV-Tools 2025.1 or later on the path and run
 `exact build windows`. Distribute `surface.dll` beside the program and `app.exact`.
 Each canvas needs a Vulkan driver even when the window paints in software.
 Use `error=` to tell the person when the device cannot open. Windows draws glyphs from
@@ -159,8 +159,8 @@ Add `context-menus` to the features if the app has `contextmenu` or `contextPopo
 An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
 links one.
 
-The build checks your shaders with `spirv-val` of SPIRV-Tools 2025.1. Put it on the `PATH` or its path in
-`EXACT_SPIRV_VAL`. On Ubuntu 24.04, this installs that version for one shell, from your Exact checkout:
+The build checks your shaders with `spirv-val` of SPIRV-Tools 2025.1 or later. Put it on the `PATH` or its path in
+`EXACT_SPIRV_VAL`. On Ubuntu 24.04, this installs 2025.1 for one shell, from your Exact checkout:
 
 ```sh
 eval "$(bun gpu/scripts/vulkan-environment.mjs)"
@@ -608,7 +608,9 @@ that `device` makes everything again.
 - Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate
   and checks the names and types of the arguments against `ARGS`.
-- The build needs SPIRV-Tools 2025.1. Set `EXACT_SPIRV_VAL` to its `spirv-val`.
+- The build needs `spirv-val` of SPIRV-Tools 2025.1 or later on the `PATH`, or its path in
+  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it. The one in the NDK is older, and
+  accepts some invalid shaders.
 
 ## When the build refuses
 

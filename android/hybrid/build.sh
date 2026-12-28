@@ -525,6 +525,7 @@ for option in \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
     "$has_screen_turn:--cfg exact_screen_turn" \
+    "$has_pointers:--cfg exact_pointers" \
     "$has_resize:--cfg exact_geometry_observers" \
     "$has_video_policy:--cfg exact_video_policy" \
     "$has_video_alpha:--cfg exact_video_alpha" \
@@ -549,6 +550,7 @@ for option in \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
+    "$has_point_reads:--cfg exact_point_reads" \
     "$has_page_scroll:--cfg exact_page_scroll" \
     "$has_interest:--cfg exact_interest" \
     "$has_invokers:--cfg exact_invokers" \
@@ -778,6 +780,7 @@ for option in \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_screen_turn:turn:Java_exact_android_ScreenTurnNative_set;" \
+    "$has_pointers:pointers:Java_exact_android_PointersNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
@@ -797,6 +800,10 @@ do
         jni_exports="$jni_exports ${option#*:}"
     fi
 done
+# A file name can have at most 255 bytes, and a development host has nearly every option.
+if [ ${#jni_map_file} -gt $((${#storage} + 200)) ]; then
+    jni_map_file="$storage/jni-$(printf '%s' "$jni_exports" | cksum | tr ' ' -).map"
+fi
 printf '{\n  global: %s\n  local: *;\n};\n' "$jni_exports" > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     jni_map_tmp=$(mktemp "$storage/.jni-map.XXXXXX")
@@ -939,7 +946,7 @@ if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$
     exit 2
 fi
 if [ -n "$drawn" ]; then
-    if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
+    if [ "$(uname -s)" = Linux ] && [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
     fi
     if [ "$has_surfaces" = 1 ]; then

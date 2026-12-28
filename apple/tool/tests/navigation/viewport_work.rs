@@ -913,14 +913,37 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         json!({"press":"Medium","wait-for-clock":"settle"}),
         json!({"sheet-orientation":"portrait"}),
         json!({"press":"Large","wait-for-clock":"settle"}),
-        json!({"press":"Medium","wait-for-clock":"settle"}),
+        json!({"sheet-drag":"0.37","page-drag":"yes"}),
         json!({"sheet-note":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Large","wait-for-clock":"settle"}),
         json!({"press":"Done","wait-for-clock":"settle"}),
     ];
     let states = duo_presentations("detents", route, &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
-    let typing = steps.len() - 1;
+    let typing = steps.len() - 2;
     let medium = 4..typing;
+    for (i, word) in [
+        (1, "300"),
+        (5, "medium"),
+        (typing - 2, "large"),
+        (typing - 1, "medium"),
+        (typing, "medium"),
+        (typing + 1, "large"),
+    ] {
+        let labels = states[i]["labels"].as_array().unwrap();
+        assert!(
+            labels
+                .iter()
+                .any(|l| l["text"] == format!("Current stop {word}")),
+            "step {i}"
+        );
+        if i >= typing - 2 {
+            assert!(labels
+                .iter()
+                .any(|l| l["testId"] == "sheet-detents-medium-selected" && l["text"] == "large"));
+            assert_eq!(states[i]["sheetIdentity"], states[5]["sheetIdentity"]);
+        }
+    }
     compact_sheet::check_medium(&states[medium.clone()]);
     for (index, state) in states.iter().enumerate() {
         let labels = compact_sheet::sheet_readings(state, "sheet-detents-");
@@ -928,8 +951,11 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {labels:?}"
         );
+        if index == typing + 1 {
+            continue;
+        }
         if index == typing {
-            compact_sheet::check_keyboard(&states[index - 1], state, &states[index + 1]);
+            compact_sheet::check_keyboard(&states[index - 1], state, &states[index + 2]);
             continue;
         }
         let custom = matches!(index, 1 | 2);
@@ -944,6 +970,9 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             assert_eq!(state["stopCount"], 2);
             assert_eq!(state["hasGrabber"], true);
             assert_eq!(state["edgeAttached"], true);
+            if let Some(trailing) = state["trailingSheet"].as_bool() {
+                assert_eq!(trailing, !custom, "step {index}");
+            }
             assert_eq!(state["scrollExpands"], !custom);
             assert_eq!(state["widthFollows"], custom);
             let content_height = state["sheetGuide"][3].as_f64().unwrap();

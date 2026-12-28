@@ -143,6 +143,7 @@ mod tests {
             [
                 "hasProbableWebURL",
                 "writeHtml",
+                "writeImage",
                 "writePng",
                 "writeText",
                 "writeUrl"

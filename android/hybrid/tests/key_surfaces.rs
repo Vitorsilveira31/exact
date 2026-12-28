@@ -374,3 +374,53 @@ fn the_field_of_an_open_alert_hears_a_press_and_its_release() {
         assert_eq!(key(&mut session, &mut scene, "name", sent), "a ");
     }
 }
+
+/// Android moves its focus first, so each event names the other element of the move.
+#[cfg(exact_focus_pairs)]
+#[test]
+fn a_canvas_and_a_box_hear_the_focus_like_a_field() {
+    let (mut session, mut scene) = open(
+        r#"component App:
+  state log = ""
+  action hear(key: string):
+    log = `${log}${key} `
+  action came(name: string, e: FocusEvent):
+    log = `${log}${name}<${match e.relatedTarget { case some(id) => id, case none => "none" }} `
+  action went(name: string, e: FocusEvent):
+    log = `${log}${name}>${match e.relatedTarget { case some(id) => id, case none => "none" }} `
+  action around:
+    log = `${log}in `
+  view:
+    column focusin=around:
+      canvas id="screen" testId="screen" tabindex=0 keydown=hear focus=came("screen") blur=went("screen") aria-label="Terminal" height=60
+      view id="box" testId="box" tabindex=0 autofocus=true keydown=hear focus=came("box") blur=went("box") role="group" aria-label="Box" height=20
+      view testId="plain" tabindex=0 keydown=hear role="group" aria-label="Plain" height=20
+      text log testId="log"
+"#,
+    );
+    const FOCUS: u32 = 4;
+    const BLUR: u32 = 5;
+    const LISTENS: u32 = 3 << 12;
+    let ids = ["screen", "box"].map(|name| scene.by_test_id(name).unwrap());
+    let [canvas, group] = ids;
+    assert_eq!(ids.map(|id| scene.nodes[&id].flags & LISTENS), [LISTENS; 2]);
+    let plain = scene.by_test_id("plain").unwrap();
+    // Only the column around it hears this one, and only its focus.
+    assert_eq!(scene.nodes[&plain].flags & LISTENS, 1 << 12);
+    assert_eq!(ids.map(|id| scene.nodes[&id].autofocus), [false, true]);
+    let named = |id: u32| format!("{id} {}", scene.nodes[&id].generation);
+    let (to_canvas, to_group) = (named(canvas), named(group));
+    for (node, kind, other) in [
+        (group, FOCUS, ""),
+        (group, BLUR, &to_canvas),
+        (canvas, FOCUS, &to_group),
+        (canvas, BLUR, ""),
+    ] {
+        let generation = scene.nodes[&node].generation;
+        let sent = session.native_event(scene.revision, node, generation, kind, other.into(), 1);
+        assert!(sent, "{node} {kind}");
+    }
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let log = &scene.nodes[&scene.by_test_id("log").unwrap()].text;
+    assert_eq!(log, "box<none in box>screen screen<box in screen>none ");
+}

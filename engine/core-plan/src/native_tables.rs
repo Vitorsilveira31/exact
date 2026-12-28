@@ -5,6 +5,14 @@ use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
+pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
+    plan.resources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| plan.str(row.name).ends_with("#restore").then_some(i))
+}
+
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
 pub fn plan_uses_transfers(p: &Plan) -> bool {
     use EventKind::*;
@@ -387,7 +395,7 @@ pub fn popover_anchor(plan: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::PositionAnchor))
 }
 
-/// UIKit owns menu placement. Only a panel can use a preferred side or a named anchor.
+/// Only a panel can request a side. UIKit chooses the side of a menu.
 fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);

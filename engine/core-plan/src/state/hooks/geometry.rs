@@ -25,6 +25,9 @@ pub struct Geometry {
     pub fields: BTreeMap<String, [u32; 2]>,
     #[cfg(any(exact_range_frames, not(exact_core_product)))]
     pub ranges: Option<RangeReader>,
+    /// The boxes that `elementFromPoint` finds.
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub points: Option<exact_scene::points::Points>,
 }
 
 impl Geometry {
@@ -55,6 +58,16 @@ impl Geometry {
                 let numbers = self.scrollers.get(id.as_str().ok_or(mismatch)?);
                 let record = |n: &[f64; 6]| Value::record(n.map(Value::Number).to_vec());
                 return Ok(Value::Option(numbers.map(|n| Rc::new(record(n)))));
+            }
+            #[cfg(any(exact_point_reads, not(exact_core_product)))]
+            (Stdlib::ElementFromPoint, &[Value::Number(x), Value::Number(y)]) => {
+                let front = self.points.as_ref().and_then(|p| p.front([x, y]));
+                return Ok(Value::Option(front.map(|id| Rc::new(Value::str(id)))));
+            }
+            #[cfg(any(exact_point_reads, not(exact_core_product)))]
+            (Stdlib::ElementsFromPoint, &[Value::Number(x), Value::Number(y)]) => {
+                let all = self.points.iter().flat_map(|p| p.all([x, y]));
+                return Ok(Value::list(all.map(Value::str).collect()));
             }
             #[cfg(any(exact_range_frames, not(exact_core_product)))]
             (Stdlib::RangeFrame, [id, Value::Number(start), Value::Number(end)]) => {

@@ -430,6 +430,20 @@ impl Simulator {
         Ok(simulator)
     }
 
+    /// Scene accessories require iPadOS 27 or later.
+    pub fn accessory_pad(session: &str) -> Result<Self> {
+        let mut simulator = Self::unbooted(
+            session,
+            false,
+            SimulatorPin {
+                device_type: "com.apple.CoreSimulator.SimDeviceType.iPad-A16",
+                runtime: "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+            },
+        )?;
+        simulator.fresh_boot(1, Self::boot)?;
+        Ok(simulator)
+    }
+
     /// Like `fresh_named`, with an iPad, which takes the pointer of a UI test.
     pub fn pad(session: &str) -> Result<Self> {
         let mut simulator = Self::unbooted(session, false, pin())?;

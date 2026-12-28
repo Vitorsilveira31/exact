@@ -22,7 +22,7 @@ func fontFeatures(_ numeric: UInt32) -> [[CFString: Int]] {
 
 /// Whether a line may draw its letters closer before it is cut, or nil for the platform's own rule.
 func tightens(_ numeric: UInt32) -> Bool? {
-  numeric >> 4 == 0 ? nil : numeric >> 4 == 2
+  (numeric >> 4) & 3 == 0 ? nil : (numeric >> 4) & 3 == 2
 }
 
 #if canImport(UIKit)

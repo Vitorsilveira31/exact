@@ -63,9 +63,11 @@ pub(crate) fn from_manifest(
             return Err(error("Remove dataActor or use runtime rendering. A session actor cannot run during render=build.".into()));
         }
         for name in actor {
-            if manifest.json["background_tasks"]
-                .as_array()
-                .is_some_and(|tasks| tasks.iter().any(|task| task["handler"] == name))
+            let runs_closed = |rows: &str, key: &str| {
+                let rows = manifest.json[rows].as_array();
+                rows.is_some_and(|rows| rows.iter().any(|row| row[key] == name))
+            };
+            if runs_closed("background_tasks", "handler") || runs_closed("live_activities", "press")
             {
                 return Err(error(format!(
                     "`{name}` needs a foreground session. Use a separate background handler."

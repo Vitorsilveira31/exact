@@ -42,7 +42,7 @@ The development copy keeps its data where the built app does, in `$HOME/Library/
 
 ## Window and system version
 
-In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`. In this example, each window leaves at least 320 by 420 points for content below the title bar.
+In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`, unless a named window's [entry in `named`](../windows.md#window-size-and-relaunch) sets its own. In this example, each window leaves at least 320 by 420 points for content below the title bar.
 
 Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
 

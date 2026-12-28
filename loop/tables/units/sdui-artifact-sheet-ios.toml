@@ -1,5 +1,4 @@
-check = """cargo test -p exact-sdui-server --test artifact_network -- --ignored --exact \
-    seeded_a_document_in_the_ios_sheet_reaches_no_network"""
+check = "cargo test -p exact-sdui-server --test artifact_network -- --ignored _ios_"
 
 exclusive = ["simulator"]
 
@@ -9,8 +8,8 @@ platform = "macos"
 
 package = "exact-sdui-server"
 
-paths = ["apple/tool/simulator-pin.json", "apple/vectors/swift", "host/macos/tests/NetworkRoads.swift", "sdui/apple", "sdui/include", "sdui/server/src/demo.rs", "sdui/server/tests/artifact_network.rs"]
+paths = ["apple/tool/simulator-pin.json", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apple/vectors/swift", "host/macos/tests/NetworkRoads.swift", "modules/packages/webview", "sdui/apple", "sdui/host", "sdui/include", "sdui/server/src/demo.rs", "sdui/server/tests/artifact_network.rs", "sdui/wire"]
 
 requires = ["xcrun --find simctl"]
 
-reason = "A document in the iOS artifact sheet reaches no server on this machine. Without each part of the jail it does."
+reason = "A document in the iOS artifact sheet reaches no server on this machine, and the app hears one event for each tap. Without each part of the jail it does."

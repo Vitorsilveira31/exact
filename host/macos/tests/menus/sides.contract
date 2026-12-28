@@ -25,3 +25,8 @@ component App:
       button "More" direction="ltr" popovertarget="more"
       column id="more" testId="default" popover="auto" width=220 height=140:
         text "More"
+      row width=360:
+        row testId="source" width=80 height=32:
+          text "Source"
+      column id="moving" testId="moving" popover="auto" position-area="top" width=220 height=100:
+        button "Mirror" testId="mirror" direction="ltr" press=flip

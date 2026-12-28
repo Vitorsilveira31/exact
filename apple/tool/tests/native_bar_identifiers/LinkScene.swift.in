@@ -9,7 +9,7 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
   return parameters
 }
 
-enum SceneTable { case invocation, authored, dialogpart, contextmenu, label, href, site }
+enum SceneTable { case buttonface, invocation, authored, dialogpart, contextmenu, label, href, site }
 enum SceneRole { case menuitemradio, menu, separator, group, list, none }
 struct ExactSceneSite { var grouped_edges: UInt32 }
 final class SceneButton: UIButton {
@@ -20,8 +20,9 @@ final class SceneButton: UIButton {
   }
 }
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2, nativeContextMenu: UInt32 = 4 }
-enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2, horizontalGroup: UInt32 = 4 }
+enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2, horizontalGroup: UInt32 = 4, hidden: UInt32 = 8 }
 enum Event { case activate, contextmenu }
+struct ExactSceneButtonFace { var image_placement: UInt32, flags: UInt32 = 0 }
 struct ExactSceneLabel {}
 struct ExactSceneHref {}
 let barMenuTap: UInt32 = 1 << 30
@@ -66,8 +67,13 @@ final class Snapshot {
   var tint: UInt32 = 0
   var detail: String?
   var symbol = "star"
+  var alternative: String?
+  var symbolHidden = false
+  /// The label of the row that opens the submenu.
+  var opener: String? = "Collections"
   /// The row that opens the submenu has a symbol and `detail` too.
   var decorated = false
+  var named = false
   var title: String?
   var order: UInt32 = 0
   var horizontal = true
@@ -90,7 +96,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 40 || id == 41 { return nil }
     let inert = id == 9 && previewInert || id == 2 && menuInert || id == 20 && sectionInert
-    let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
+    let flags: UInt32 = id == 18 ? SceneFlag.nativeContextMenu : inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
       flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
   }
@@ -125,7 +131,8 @@ final class Snapshot {
     }
     switch id {
     case 2, 4: return title
-    case 3: return "Collections"
+    case 3: return opener
+    case 14: return alternative
     case 20: return "Library"
     default: return authored
     }
@@ -135,11 +142,13 @@ final class Snapshot {
   }
   func inert(_ id: UInt32) -> Bool { covered || grouped && id == 5 && sectionInert }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    !inert(id) && node(id)?.generation == generation
+    id != 18 && !inert(id) && node(id)?.generation == generation
   }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
+  var face: ExactSceneButtonFace?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .buttonface: return face as? T
     case .invocation:
       if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
       if id == 3, let submenu { return ExactSceneInvocation(target: submenu) as? T }
@@ -150,15 +159,16 @@ final class Snapshot {
       guard parents[id] == 12 else { return nil }
       return ExactSceneSite(grouped_edges: 3) as? T
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
-    // Each context menu here belongs to a link.
-    case .href: return ExactSceneHref() as? T
+    case .href: return id == 18 ? nil : ExactSceneHref() as? T
     case .dialogpart:
+      if id == 4 && named { return ExactSceneDialogPart(owner: 29, part: 5) as? T }
       return id == 4 ? nil : ExactSceneDialogPart(
         owner: id == 3 || (preview && id == 9) ? 2 : 4,
         part: preview && id == 9 ? previewPart : (persistent && id == 5 ? 6 : 4),
         preferred: id == 9 && preview ? 1 : 0) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
+      if id == 14 && symbolHidden { return ExactSceneAuthored(state: SceneState.hidden) as? T }
       if horizontal && palette && id == 20 && !hidden.contains(id) { return ExactSceneAuthored(state: SceneState.horizontalGroup) as? T }
       if palette && id == (center ? 8 : 5) { return ExactSceneAuthored(state: SceneState.checked) as? T }
       let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
@@ -220,4 +230,30 @@ extension SessionView {
   func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
     UIImage(systemName: source)
   }
+}
+
+/// Records the request, which UIKit has a property for only from version 27.
+@MainActor func preferMenuImage(_ item: UIMenuElement) {
+  objc_setAssociatedObject(item, imageRequest, true, .OBJC_ASSOCIATION_RETAIN)
+  preferMenuImage(item, informative: true)
+}
+@MainActor func requestsImage(_ item: UIMenuElement) -> Bool {
+  objc_getAssociatedObject(item, imageRequest) != nil
+}
+private let imageRequest = unsafeBitCast(Snapshot.self, to: UnsafeRawPointer.self)
+
+struct ExactSceneDialog {}
+class AnchoredPanel: UIViewController {
+  func follow(_: UIPopoverPresentationController, _: UIView, _: UIView) {}
+}
+class SceneContent: UIView { weak var host: SessionView? }
+@MainActor class SheetOpener { func view(in _: SessionView) -> UIView? { nil } }
+extension SessionView {
+  func placement(_: UInt32) -> (UIView, CGRect)? { nil }
+}
+@MainActor final class DialogHost {
+  static func visibleRect(_ frame: CGRect, of view: UIView, in container: UIView) -> (CGRect, Bool)? {
+    (view.convert(frame, to: container), true)
+  }
+  static func centerPopover(_: UIPopoverPresentationController, in _: UIView) {}
 }

@@ -370,6 +370,7 @@ impl Host {
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
@@ -402,6 +403,7 @@ impl Host {
                 .collect(),
             required_cfgs: [
                 (commands.share_results, "exact_share_results"),
+                (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
@@ -485,7 +487,15 @@ impl Host {
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
-        captured_inputs::emit_installers(header, swift, carrier.prefix(), false, receivers);
+        let elapsed = !hooks.clock && exact_engine_origin::reads_elapsed_clock(plan);
+        captured_inputs::emit_session_installers(
+            header,
+            swift,
+            carrier.prefix(),
+            false,
+            receivers,
+            elapsed.then_some("session"),
+        );
         if hooks.test_identifiers {
             carrier.emit_identifiers(header, swift, false);
         }
@@ -506,7 +516,8 @@ impl Host {
         let answers = commands.reveal_results
             || commands.selection_results
             || commands.text_ranges
-            || commands.share_results;
+            || commands.share_results
+            || commands.url_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

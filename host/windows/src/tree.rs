@@ -18,6 +18,7 @@ pub struct Id {
     pub session: u64,
     pub node: u32,
     pub generation: u32,
+    pub(super) opening: u64,
 }
 
 impl Id {
@@ -27,6 +28,7 @@ impl Id {
             session: scene.header.session,
             node,
             generation: scene.item(node)?.node.generation,
+            opening: 0,
         })
     }
 }
@@ -99,6 +101,8 @@ pub struct Element {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree {
     pub items: Vec<Element>,
+    /// Covered dialogs remain open even while absent from the accessible tree.
+    pub(super) dialogs: Vec<Id>,
     index: HashMap<u32, u32>,
     /// Only elements with more than one painted rectangle need a finer hit test.
     fragments: HashMap<u32, Vec<Rect>>,
@@ -163,6 +167,7 @@ pub enum Movement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Press,
+    CloseDialog,
     Focus,
     Show,
     Write(String),
@@ -270,6 +275,7 @@ impl Viewport {
             Action::Show => host.show_node(node),
             _ if !host.usable(node) => (),
             Action::Press => host.press(node)?,
+            Action::CloseDialog => host.request_dialog_close(node, request.id.opening)?,
             Action::Scroll(moves) => {
                 // Resolve relative moves here so successive calls before a paint add up.
                 for axis in [Axis::Across, Axis::Down] {
@@ -340,6 +346,12 @@ fn build<C: Sources>(
     painted: &[Control],
 ) -> Tree {
     let mut tree = Tree::default();
+    for (name, opening) in host.dialog_openings() {
+        if let Some(mut id) = host.dialog_node(name).and_then(|node| Id::of(host, node)) {
+            id.opening = opening;
+            tree.dialogs.push(id);
+        }
+    }
     let mut places = HashMap::with_capacity(painted.len());
     for c in painted {
         let rect = grid.rect(c.rect.intersect(c.clip));
@@ -403,7 +415,12 @@ fn build<C: Sources>(
             .filter(|_| !part || companion.node(node).is_some_and(|m| m.tab_index.is_some()));
         if let Some((kind, name)) = place.and_then(|_| describe(host, node)) {
             let bounds = *place.unwrap();
-            let id = Id::of(host, node).unwrap();
+            let mut id = Id::of(host, node).unwrap();
+            if kind == Kind::Dialog {
+                if let Some(top) = tree.dialogs.last().filter(|top| top.node == node) {
+                    id = *top;
+                }
+            }
             let value = match kind {
                 Kind::Field { secure: false } => Some(written(node).unwrap_or_default()),
                 #[cfg(feature = "toggles")]

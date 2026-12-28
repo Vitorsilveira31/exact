@@ -90,6 +90,7 @@ PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
 PointerInputStubKt.class
+PointersStubKt.class
 PopoverAnchorStubKt.class
 PopoverStubKt.class
 PreferredLanguagesStubKt.class

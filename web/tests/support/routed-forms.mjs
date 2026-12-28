@@ -197,6 +197,25 @@ component SettingsSheet(routeKey: string, onOther: action(string)):
     });
   }
 
+  test('sheet placement follows direction and width on one visit', async () => {
+    const source = sheetSource.replace(' modal ', ' modal -exact-sheet-placement="trailing" ');
+    await open('sheet-placement',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:1200,height:823});
+      await page.goto(url.href);
+      await page.getByRole('link',{name:'Open settings'}).click();
+      const dialog = await page.waitForSelector('dialog:modal');
+      for (const [dir,x] of [['ltr',608],['rtl',32]]) {
+        await page.evaluate(dir => document.documentElement.dir=dir,dir);
+        expect((await dialog.boundingBox()).x).toBe(x);
+      }
+      await page.setViewportSize({width:412,height:823});
+      await page.getByRole('button',{name:'Resize'}).click();
+      expect((await dialog.boundingBox()).width).toBe(412);
+      await page.setViewportSize({width:1200,height:823});
+      expect((await dialog.boundingBox()).x).toBe(32);
+    });
+  });
+
   test('a text-only sheet keeps its contents when resized', async () => {
     await open('sheet-text',sheetApp + '    text "Details"\n',false,shell,async (page,url) => {
       await page.setViewportSize({width:412,height:823});

@@ -391,6 +391,7 @@ extension SessionView {
     let (spacing, dir, dec) = (
       CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0
     )
+    defer { presentNumber(label, (row?.numeric ?? 0) >> 6) }
     let hyphenate = row?.hyphens == SceneKernelHyphens.auto.rawValue
     let prewrap = white == SceneKernelWhiteSpace.prewrap.rawValue
     func styled(_ height: CGFloat?) -> NSAttributedString? {
@@ -461,6 +462,7 @@ extension SessionView {
   }
   func resetRecycledTypography(_ view: UIView) {
     guard let label = view as? UILabel else { return }
+    presentNumber(label, 0)
     applyTightening(label, 0)
     if let typo = label as? TypographyLabel {
       typo.contentInsets = .zero
@@ -546,3 +548,5 @@ func typographyFont(_ base: UIFont, _ slant: UInt32, _ numeric: UInt32) -> UIFon
   }
   return UIFont(descriptor: descriptor, size: base.pointSize)
 }
+
+private func presentNumber(_: some UIView, _: UInt32) {}

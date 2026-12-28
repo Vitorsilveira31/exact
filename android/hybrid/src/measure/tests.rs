@@ -79,6 +79,45 @@ fn one_natural_line_fits_each_offer_without_changing_normal_wraps() {
 }
 
 #[test]
+fn a_text_without_characters_takes_no_room() {
+    let cache = CachedMeasure::new(Calls::default());
+    let style = ResolvedStyle {
+        line_height: Some(24.0),
+        ..ResolvedStyle::initial()
+    };
+    let measure = |runs: &[TextRun<'_>], width, line_clamp| {
+        cache.measure(&Measurement {
+            runs,
+            paragraph: Paragraph {
+                line_clamp,
+                ..Paragraph::initial(style)
+            },
+            width,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        })
+    };
+    let empty = || TextRun::new("", style);
+    let widths = [
+        AxisOffer::Definite(80.0),
+        AxisOffer::MinContent,
+        AxisOffer::MaxContent,
+    ];
+    for runs in [&[][..], &[empty()], &[empty(), empty()]] {
+        for width in widths {
+            for line_clamp in [0, 1, 2] {
+                let size = measure(runs, width, line_clamp);
+                assert_eq!(size, Metrics::new(0.0, 0.0, 0.0));
+            }
+        }
+    }
+    assert_eq!(cache.inner.0.get(), 0);
+    let beside = measure(&[empty(), TextRun::new("a", style)], widths[0], 0);
+    assert_eq!(beside.height, 24.0);
+}
+
+#[test]
 fn keep_a_recurring_label_when_a_long_list_fills_the_cache() {
     let cache = CachedMeasure::new(Calls::default());
     let style = ResolvedStyle::initial();

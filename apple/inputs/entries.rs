@@ -147,6 +147,31 @@ pub(crate) fn project_deadline(d: Deadline, host_now: f64, base: f64) -> (f64, f
     )
 }
 
+extern "C" fn running_ms() -> f64 {
+    exact_apple_session::running_ms()
+}
+
+/// Lend the device clock to a session that reads elapsed time without scheduling wakes.
+///
+/// # Safety
+/// The caller exclusively owns the live session.
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_install_elapsed_clock(raw: *mut std::ffi::c_void) -> bool {
+    crate::captured::lend(
+        &mut *raw.cast::<exact_apple_session::Session>(),
+        running_ms,
+        |e| e.now_ms(),
+    )
+}
+
+/// # Safety
+/// The caller exclusively owns the live worker session.
+#[cfg(not(exact_apple_canvas))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_install_elapsed_clock(raw: *mut std::ffi::c_void) -> bool {
+    crate::worker::exact_worker_live_clock(raw, running_ms)
+}
+
 /// # Safety
 /// Session is live and exclusive; `now` stays callable until the session is freed. From here
 /// every turn reads the host's clock (a release host's; the development host keeps a seek clock).

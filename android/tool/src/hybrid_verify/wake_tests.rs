@@ -489,6 +489,15 @@ fn seeded_viewport_bridges_match_their_fields() {
             "ScreenTurnNative",
             &["orientationType: string", "orientationAngle: number"],
         ),
+        (
+            "PointersNative",
+            &[
+                "pointer: string",
+                "hover: string",
+                "anyPointer: string[]",
+                "anyHover: string",
+            ],
+        ),
     ] {
         let dex = [format!("exact.android.{class}")].into();
         let symbol = format!("00000100 T Java_exact_android_{class}_set");

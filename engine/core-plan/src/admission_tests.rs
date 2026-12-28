@@ -499,12 +499,19 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             ("command.scrollBy.page", "scrollBy(0, 200)"),
             ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
             ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+            ("stdlib.elementFromPoint", "let e = elementFromPoint(0, 0)"),
+            (
+                "stdlib.elementsFromPoint",
+                "let e = elementsFromPoint(0, 0)",
+            ),
             ("command.showPicker", "showPicker(\"docs\")"),
         ] {
             let missing = missing(host, call);
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
-                "command.scrollBy.page" => page,
+                "command.scrollBy.page"
+                | "stdlib.elementFromPoint"
+                | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
                     apple
                         || host == AdmissionHost::Gtk

@@ -149,11 +149,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard let screen = window?.rootViewController as? ScreenController else { return }
     refreshWallClock(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
+    resumeRestoration(screen, scene)
     observeLaunchForeground(screen)
     receiveSharedText(screen, foreground: true)
     askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
+    suspendRestoration(window?.rootViewController as? ScreenController)
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -603,6 +605,8 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 @inline(__always) private func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
+@MainActor private func resumeRestoration(_: some UIViewController, _: UIScene) {}
+@MainActor private func suspendRestoration<T: UIViewController>(_: T?) {}
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {

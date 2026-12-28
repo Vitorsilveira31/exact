@@ -275,6 +275,15 @@ impl NavPlace {
                 a.span,
             );
         }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-detent-change") {
+            if !self.is_route(attrs) {
+                return err(
+                    "lower-attr-value",
+                    "Put -exact-detent-change on the keyed root of a sheet route",
+                    a.span,
+                );
+            }
+        }
         let selection = attrs.iter().find(|a| a.name == "navigationSelectedDetent");
         if let Some(a) = attrs.iter().find(|a| a.name == "navigationDetentRequest") {
             if selection.is_none() {

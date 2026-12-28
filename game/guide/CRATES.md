@@ -491,8 +491,9 @@ Build on Linux or macOS with JDK 17 or later, `zip` and the
 `aarch64-linux-android` Rust target. Set `ANDROID_HOME` to an SDK with
 `platforms;android-36`, `build-tools;37.0.0` and `ndk;27.1.12297006`.
 
-The shader bake requires `spirv-val` from SPIRV-Tools 2025.1. Put it on
-`PATH` or set `EXACT_SPIRV_VAL` to its absolute path.
+The shader bake requires `spirv-val` from SPIRV-Tools 2025.1 or later. Put it on
+`PATH`, on a Mac with `brew install spirv-tools`, or set `EXACT_SPIRV_VAL` to its
+absolute path.
 
 From the root of an engine checkout, build and install the example package,
 then start Drift.

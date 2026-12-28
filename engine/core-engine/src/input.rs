@@ -287,6 +287,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // The file is ready after the app can have covered the canvas or made it inert.
             #[cfg(exact_canvas_capture)]
             E::Capture => native_kind(kind),
+            // A button can disable itself while waiting for the handoff.
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            E::UrlResult => native_kind(kind),
             _ => None,
         };
         // Which of its two handlers hears the end of a press is known at delivery.
@@ -863,6 +866,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let listener = |event| {
             let slot = if event == EventKind::Dragleave
                 || matches!(kind, NativeEvent::HoverLeave | NativeEvent::DragEnd)
+                || cfg!(any(not(exact_core_product), exact_url_results))
+                    && kind == NativeEvent::UrlResult
             {
                 session.shown_target(&self.view.numbers, target.node, target.generation)
             } else {
@@ -871,6 +876,62 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             slot.filter(|&id| session.handler(id, event).is_some())
         };
         match kind {
+            NativeEvent::DetentChange => {
+                let Some((root, _)) = self.view.entries.rows.get(&request) else {
+                    return Verdict::Dropped;
+                };
+                // The router projects visits before the scene assigns their mounted nodes.
+                let Some((mounted, _)) = self
+                    .view
+                    .scene
+                    .snapshot()
+                    .rows::<exact_scene::Entry>()
+                    .get(&request)
+                else {
+                    return Verdict::Dropped;
+                };
+                if mounted.node != target.node
+                    || mounted.route != root.route
+                    || mounted.modal_group != root.modal_group
+                    || root.modal_group == 0
+                    || self.view.entries.rows.values().any(|(r, _)| {
+                        r.modal_group == root.modal_group && r.stack_order() < root.stack_order()
+                    })
+                {
+                    return Verdict::Dropped;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let Some(route) = root
+                    .route
+                    .checked_sub(1)
+                    .and_then(|i| self.plan.routes.get(i as usize))
+                else {
+                    return Verdict::Dropped;
+                };
+                let Ok(index) = value.parse::<usize>() else {
+                    return Verdict::AppRefused;
+                };
+                let word = if self.plan.str(route.detents).is_empty() {
+                    session
+                        .core()
+                        .declaration(id)
+                        .and_then(|site| {
+                            exact_core_plan::native_tables::page_detents(
+                                &self.plan,
+                                &self.plan.node(exact_plan::NodesId(site)),
+                            )
+                        })
+                        .and_then(|s| s.split_ascii_whitespace().nth(index))
+                } else {
+                    self.plan.sheet_stops(&route).nth(index)
+                };
+                let Some(word) = word else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(Value::str(word)), writes)
+            }
             NativeEvent::Navigate => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
@@ -1169,6 +1230,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 }
                 self.cancel_file_pick(id, writes)
+            }
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            NativeEvent::UrlResult => {
+                if request != 0
+                    || !matches!(
+                        value.as_str(),
+                        "available" | "unavailable" | "opened" | "failed"
+                    )
+                {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(Value::str(value)), writes)
             }
             NativeEvent::Contextmenu | NativeEvent::ControlInput | NativeEvent::ControlChange => {
                 let Some(id) = self.live_native_slot(target, true) else {

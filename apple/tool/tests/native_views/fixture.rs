@@ -431,3 +431,27 @@ final class EntryModule: ExactModule {
 }
 
 pub const UNDO: &str = "native_views/undo/app.contract";
+
+#[allow(dead_code)]
+pub fn projector(app: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native_views/projector");
+    let swift = "modules/projector/ios/Projector.swift";
+    fs::create_dir_all(app.join("modules/projector/ios")).unwrap();
+    for file in [
+        "app.json",
+        "app.contract",
+        "modules/projector/module.contract",
+    ] {
+        fs::copy(source.join(file), app.join(file)).unwrap();
+    }
+    let provider = fs::read_to_string(source.join(swift)).unwrap();
+    let instrumented = provider.replace(
+        "self.controller = controller",
+        "self.controller = controller\n    probe()",
+    );
+    fs::write(
+        app.join(swift),
+        instrumented + include_str!("projector/Probe.swift"),
+    )
+    .unwrap();
+}

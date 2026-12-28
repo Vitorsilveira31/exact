@@ -448,6 +448,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
                     BlurField(id) => ("blur", text(&id)),
+                    #[cfg(any(not(exact_core_product), exact_url_results))]
+                    UrlResult { .. } => continue,
                     OpenUrl(url) => ("openURL", text(&url)),
                     SetScheme(scheme) => {
                         let name = match scheme {

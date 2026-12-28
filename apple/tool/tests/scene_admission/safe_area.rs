@@ -97,15 +97,15 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
         )?;
         device.install(&product)?;
         set_appearance(&device, "light")?;
-        let readings = read_rotation(&mut device, &product, "")?;
-        failures.extend(check_scroll_geometry(&readings, development, "light"));
-        if development {
-            check_inset_work(&readings)?;
-        }
-        let [portrait, landscape, plain, ..] = readings;
-        let first = &portrait["admission"];
-        let rotated = &landscape["admission"];
-        let frames = portrait["viewportFrames"].as_array().unwrap();
+        // A simulator can open in landscape. Asking for portrait publishes another frame.
+        let (cold, _) = launch(
+            &mut device,
+            &product,
+            "safe-area-cold",
+            &["--viewport-frames"],
+            None,
+        )?;
+        let frames = cold["viewportFrames"].as_array().unwrap();
         if frames.len() != 1 || frames[0]["revision"] != 1 {
             failures.push(format!(
                 "development={development} cold open published {frames:?}"
@@ -118,6 +118,14 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
                 ));
             }
         }
+        let readings = read_rotation(&mut device, &product, "")?;
+        failures.extend(check_scroll_geometry(&readings, development, "light"));
+        if development {
+            check_inset_work(&readings)?;
+        }
+        let [portrait, landscape, plain, ..] = readings;
+        let first = &portrait["admission"];
+        let rotated = &landscape["admission"];
         match check_rotation_frames(&portrait, &landscape) {
             Ok(count) => eprintln!("development={development}: {count} rotation revisions"),
             Err(error) => failures.push(format!("development={development}: {error}")),
@@ -168,6 +176,7 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
                 .expect_err("refuse mixed rotation geometry");
             eprintln!("safe-area-mixed-rotation refused: {error}");
         }
+        device.uninstall(&product.identifier, 0)?;
 
         let fixture = include_str!("safe_area.contract");
         assert_eq!(fixture.matches("viewport-fit=\"cover\"").count(), 1);
@@ -238,6 +247,7 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
                 )),
             }
         }
+        device.uninstall(&product.identifier, 0)?;
     }
     device.delete()?;
     if failures.is_empty() {

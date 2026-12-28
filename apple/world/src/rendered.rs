@@ -84,6 +84,10 @@ impl RenderedWorld {
                 *sides.audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
                 (sides.wake)();
             }
+            let mut sides = sides;
+            if let Some(turns) = &mut sides.turns {
+                turns.changed(inner.session().sim().expect("mounted simulation"));
+            }
             let mut rendered = Self {
                 inner,
                 sides,
@@ -229,6 +233,18 @@ impl World<AppleDeviceEvent> for RenderedWorld {
 
     fn frame(&mut self, clock: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
         let answer = self.inner.frame(clock, out)?;
+        if let Some(turns) = &mut self.sides.turns {
+            if self
+                .inner
+                .session()
+                .sim()
+                .is_some_and(|sim| turns.changed(sim))
+            {
+                turns
+                    .status
+                    .foreground(self.inner.capture(turns.clocks.wall()), &self.sides.wake);
+            }
+        }
         self.refresh_surface();
         Ok(answer)
     }

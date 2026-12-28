@@ -8,7 +8,10 @@ use screen::compile_and_run;
 const APP: &str = include_str!("../swift/App.swift");
 const HOOK: &str = include_str!("../native-views/ModuleLaunch.swift");
 const HOST: &str = include_str!("../native-views/NativeProviders.swift");
-const TASKS: &str = include_str!("../background/ModuleTasks.swift");
+const TASKS: &str = concat!(
+    include_str!("../background/ModuleTasks.swift"),
+    include_str!("../background/BackgroundWake.swift"),
+);
 const WAKES: &str =
     include_str!("../../modules/packages/background/swift/ExactBackgroundStore.swift");
 
@@ -215,8 +218,11 @@ final class Seen: @unchecked Sendable {
 "#;
 
 fn run_tasks(tag: &str, tasks: &str) -> std::process::Output {
-    let (_, tasks) = tasks.split_once("import UIKit\n").unwrap();
-    let tasks = tasks.replacen("moduleTaskSeconds = 30.0", "moduleTaskSeconds = 0.5", 1);
+    let tasks: String = tasks
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("import "))
+        .collect();
+    let tasks = tasks.replacen("wakeSeconds = 30.0", "wakeSeconds = 0.5", 1);
     let at = WAKES.find("/// Implicit invocation authority").unwrap();
     let source = format!("{RUNS}{}{tasks}", &WAKES[at..]);
     compile_and_run(tag, &[("Runs.swift", &source)], &["-parse-as-library"])

@@ -61,6 +61,19 @@ pub struct WgpuShaderSource {
     pub reflection: ShaderReflection,
 }
 
+const EXTENDED_STORAGE_FORMATS: [Format; 2] = [Format::R8Unorm, Format::Rg16Float];
+
+fn check_storage_recovery(previous: [bool; 2], next: [bool; 2]) -> Result<(), String> {
+    for (i, format) in EXTENDED_STORAGE_FORMATS.iter().enumerate() {
+        if previous[i] && !next[i] {
+            return Err(format!(
+                "recovered device lacks {format:?} storage writes; fix: retry recovery or open a new session"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Executes validated frames; poll uses PollType::Poll and never waits for GPU completion.
 /// Requests fail if any requested capability is unavailable. Recovery is explicit.
 /// On wasm32, poll drives creation scopes and queued submissions on later browser turns.
@@ -71,6 +84,7 @@ pub struct WgpuDevice {
     raw: wgpu::Device,
     queue: wgpu::Queue,
     adapter: wgpu::AdapterInfo,
+    extended_storage: [bool; 2],
     table: ResourceTable,
     #[cfg(not(target_arch = "wasm32"))]
     shader_sources: Option<BTreeMap<ShaderKey, String>>,
@@ -138,6 +152,16 @@ impl WgpuDevice {
     pub async fn new(requested: Capabilities) -> Result<Self, String> {
         Self::on(wgpu::Instance::default(), None, requested, false).await
     }
+    /// Query before selecting the shader and its matching storage texture.
+    pub fn supports_storage_write(&self, format: Format) -> bool {
+        match format {
+            Format::R8Unorm => self.extended_storage[0],
+            Format::Rg16Float => self.extended_storage[1],
+            Format::Rgba8Unorm | Format::Rgba16Float | Format::R32Uint | Format::R32Float => true,
+            _ => false,
+        }
+    }
+
     /// Opens the offscreen comparison executor with the experimental wire choices enabled.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn new_native_comparison(requested: Capabilities) -> Result<Self, String> {
@@ -165,6 +189,32 @@ impl WgpuDevice {
         };
         #[cfg(target_arch = "wasm32")]
         let features = convert::features(requested, adapter.features())?;
+        // wgpu's browser backend cannot request tier-one texture formats yet.
+        #[cfg(target_arch = "wasm32")]
+        let extended_storage = [false; 2];
+        #[cfg(not(target_arch = "wasm32"))]
+        let (features, extended_storage) = {
+            let extra = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+            let supported = EXTENDED_STORAGE_FORMATS.map(|format| {
+                if !adapter.features().contains(extra) {
+                    return false;
+                }
+                let info = adapter.get_texture_format_features(convert::format(format));
+                info.allowed_usages
+                    .contains(wgpu::TextureUsages::STORAGE_BINDING)
+                    && info
+                        .flags
+                        .contains(wgpu::TextureFormatFeatureFlags::STORAGE_WRITE_ONLY)
+            });
+            (
+                if supported.contains(&true) {
+                    features | extra
+                } else {
+                    features
+                },
+                supported,
+            )
+        };
         let (raw, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: features,
@@ -193,6 +243,7 @@ impl WgpuDevice {
             raw,
             queue,
             adapter: adapter.get_info(),
+            extended_storage,
             table: ResourceTable::new(1, requested),
             #[cfg(not(target_arch = "wasm32"))]
             shader_sources: _native_comparison.then(BTreeMap::new),
@@ -471,6 +522,7 @@ impl WgpuDevice {
             native_comparison,
         )
         .await?;
+        check_storage_recovery(self.extended_storage, next.extended_storage)?;
         #[cfg(debug_assertions)]
         if std::mem::take(&mut self.fail_recovery) {
             return Err("forced recovery failure; fix: retry recovery on this session".into());

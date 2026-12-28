@@ -131,6 +131,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::RevealEnd
             | NativeEvent::RangeCommit
             | NativeEvent::ShareEnd
+            | NativeEvent::UrlResult
             | NativeEvent::Submit
             | NativeEvent::Paste
             | NativeEvent::PointerDown
@@ -151,6 +152,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::ScrollDragEnd
             | NativeEvent::DocumentScroll
             | NativeEvent::ScrollSnapChange
+            | NativeEvent::DetentChange
             | NativeEvent::AccessibilityFocus
             | NativeEvent::Play
             | NativeEvent::Pause
@@ -1347,4 +1349,130 @@ fn captured_submit_checks_construction_and_target_in_imaged_fifo() {
     );
     assert_eq!(imaged.engine.state(&["count".into()]).unwrap(), ["1"]);
     assert_eq!(imaged.run(), Verdict::Idle);
+}
+
+#[test]
+fn a_url_reply_reaches_a_disabled_button() {
+    url_reply("disabled=busy", "");
+}
+
+#[test]
+fn a_url_reply_reaches_an_inert_button() {
+    url_reply("inert=busy", "");
+}
+
+#[test]
+fn a_url_reply_reaches_a_button_behind_a_sheet() {
+    url_reply("", r#"nav = push(nav, "/sheet")"#);
+}
+
+fn url_reply(attribute: &str, cover: &str) {
+    use exact_core_engine::HostCommand::UrlResult;
+    use exact_core_plan::{AdmissionHost, StyleColumn::Ios};
+    if matches!(
+        AdmissionHost::CURRENT,
+        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::AndroidHybrid
+    ) {
+        return;
+    }
+    let source = format!(
+        r#"routes nav:
+  home "/"
+    sheet "/sheet" modal
+component App:
+  state busy = false
+  state status = ""
+  action check:
+    canOpenURL("reader:1", "link")
+    openURL("reader:2", "link")
+  action result(value: string):
+    status = value
+    if value == "available":
+      busy = true
+      {cover}
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          if e.name == "home":
+            button "Check" id="link" testId="link" change=result press=check {attribute}
+          else:
+            text "Working"
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut e = CoreEngine::product(
+        plan,
+        7,
+        exact_core_engine::HostInputs {
+            column: Ios,
+            ..host()
+        },
+        exact_core_link::dynamic_images(Ios),
+    )
+    .unwrap();
+    e.set_captured_mode(false, true);
+    e.open("/").unwrap();
+    let h = e.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+    let id = node(&mut e, "link");
+    let mut target = Target::new(h.revision, id, 1);
+    let dispatch = |e: &mut CoreEngine, target: Target, kind, value: &str| {
+        let identity = e.shown_identity();
+        let event = Event::Native {
+            target,
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        if kind == NativeEvent::UrlResult {
+            assert_eq!(e.person_behind(&event), None);
+        }
+        assert_eq!(
+            e.post_shown(identity, target.revision, target.generation, event),
+            Verdict::Queued
+        );
+        e.run()
+    };
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::Activate, ""),
+        Verdict::Accepted
+    );
+    assert_eq!(
+        e.take_host_commands(),
+        [
+            UrlResult {
+                id,
+                url: "reader:1".into(),
+                query: true
+            },
+            UrlResult {
+                id,
+                url: "reader:2".into(),
+                query: false
+            }
+        ]
+    );
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "available"),
+        Verdict::Accepted
+    );
+    let h = e.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::Activate, ""),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "failed"),
+        Verdict::Accepted
+    );
+    target.generation += 1;
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "opened"),
+        Verdict::Dropped
+    );
+    assert_eq!(e.state(&["status".into()]).unwrap(), [r#""failed""#]);
 }

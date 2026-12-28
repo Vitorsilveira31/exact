@@ -21,6 +21,8 @@ keyframes grow:
   from scale=0.25
 keyframes unfold:
   from scale="0.25 0.5" rotate="-30deg"
+keyframes turning:
+  from scale=0.25 rotate="-30deg"
 keyframes fold:
   to scale="0.4 0.55" opacity=0
 
@@ -133,6 +135,9 @@ component Cards:
             view position="absolute" top=0 right=0 width=30 height=14 background-color="red" testId="stripe"
             button "Remove" press=fade testId="removeBadge" width=40 height=35
         if visible:
+          view testId="disc" position="absolute" left=50 top=20 width=32 height=16 rotate="20deg" background-color="blue"
+            animation=(still ? "none" : "turning 400ms linear both")
+            -exact-exit-animation=(still ? "none" : "vanish 200ms linear both")
           view testId="pill" position="absolute" left=95 top=20 width=60 height=30 background-color="#ff00ff" rotate="20deg"
             animation=(still ? "none" : "unfold 400ms linear both")
             -exact-exit-animation=(still ? "none" : "fold 200ms linear both")

@@ -204,6 +204,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // `motion(transition="none")`: the update that this action makes shows its new
     // values without playing a transition.
     "motion",
+    "canOpenURL",
     "openURL",
     "openWindow",
     // `showPane("library")`, `hidePane("library")`: the list of a declared

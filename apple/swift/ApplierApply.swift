@@ -3,6 +3,7 @@ import UIKit
 extension SessionView {
   typealias HiddenProjection = (UInt32, ((UInt32) -> Bool)?) -> Void
 
+  @inline(__always) private func cameraCommandAvailable<T>(_: T, _: UIView) -> Bool { true }
   func applyInputGates(
     _ gates: Set<UInt32>, _ snapshot: Snapshot, _ effectiveInert: (UInt32) -> Bool,
     _ inputInert: (UInt32) -> Bool, _ projectHidden: HiddenProjection? = nil
@@ -16,7 +17,7 @@ extension SessionView {
       if gateSearchTokens(self, id, view) { continue }
       applyScrollIndicators(view, n)
       worked("gates", id)
-      let available = n.flags & SceneFlag.disabled == 0
+      let available = n.flags & SceneFlag.disabled == 0 && cameraCommandAvailable(id, view)
       let enabled = available && !inputInert(id)
       applyPointer(self, snapshot, view, id, enabled)
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
@@ -61,6 +62,7 @@ extension SessionView {
     }
   }
 
+  @inline(__always) private func includeScanButtons<T>(_ gates: inout T, _: Snapshot) {}
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -293,6 +295,8 @@ extension SessionView {
     #else
       let (entryNodes, navChanged) = (Set<UInt32>(), false)
     #endif
+    let landLabels = captureLabels(self, snapshot, prevAnim && !whole && !navChanged)
+    defer { landLabels?() }
     let writes = ScrollPositionWrites(revision, snapshot, replacing: replaced)
     let removed = removedNodes(.node)
     let recycle = prepareRowRecycle(snapshot, revision, removed)
@@ -362,6 +366,7 @@ extension SessionView {
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
     captureListPlacementsHook(self, revision)
+    let rowMoves = captureRowMoves(self, revision, whole: whole)
     let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
@@ -770,7 +775,7 @@ extension SessionView {
     #else
       let (inertNodes, effectiveInert, inputInert) = ([UInt32](), snapshot.inert, snapshot.inert)
     #endif
-    if whole { gates = Set(snapshot.all) }
+    if whole { gates = Set(snapshot.all) } else { includeScanButtons(&gates, snapshot) }
     #if NAVIGATION
       if !navigation.isEmpty {
         let navContainer =
@@ -914,6 +919,7 @@ extension SessionView {
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    slideRows(self, rowMoves)
     refreshNativeFrames(self, whole, displayChanges, movedSubtrees)
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
@@ -985,6 +991,10 @@ private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
+@inline(__always) private func captureRowMoves<T: UIView, R>(_: T, _: R, whole _: Bool)
+  -> [Never]
+{ [] }
+@inline(__always) private func slideRows<T: UIView, M>(_: T, _: M) {}
 private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 @inline(__always) func reapplyMotionTransformsHook<T: UIView>(_: T, _: SceneRevision) {}
@@ -1030,4 +1040,8 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func refreshSuggestions<T>(_: T) {}
 @inline(__always) private func syncStatusBarPorts(_: some UIView, _: @autoclosure () -> Bool) {}
 
+@inline(__always) private func captureLabels(_: some UIView, _: Snapshot, _: Bool) -> (() -> Void)?
+{
+  nil
+}
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}

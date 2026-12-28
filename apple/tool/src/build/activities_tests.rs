@@ -147,6 +147,7 @@ fn the_app_s_half_compiles_for_the_oldest_ios() {
     let (_, registry, _) = linked(TOKEN.0, TOKEN.1, true, true);
     let app = r#"
 import UIKit
+func pressActivity(_ kind: String, _ args: [String]) async {}
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer?
   func take() {}
@@ -170,7 +171,7 @@ func exact_session_activity_answer(
         "arm64-apple-ios16.0-simulator",
         &["-typecheck"],
         &dir.path().join("App.swift"),
-        &(registry + app),
+        &(registry + app + include_str!("../../../activities/Press.swift")),
     );
 }
 
@@ -266,4 +267,37 @@ component App:
         .replace("startActivity(\"fast\"", "startActivity(kind");
     std::fs::write(&path, computed).unwrap();
     contract::compile_path(&path).unwrap();
+}
+
+#[test]
+fn only_a_reachable_activity_selects_the_press_host() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let manifest = contract::Manifest {
+        json: json!({"live_activities": [{"kind":"fast", "press":"answer"}]}),
+        ..Default::default()
+    };
+    let reader = contract::compile(
+        r#"type Facts = { linked: bool }
+component App:
+  resource facts = exactActivities() as shape Facts
+  view:
+    text `${facts.linked}`
+"#,
+    )
+    .unwrap();
+    let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    for (plan, origin, active) in [
+        (&plain, false, false),
+        (&reader, true, false),
+        (&reader, false, true),
+    ] {
+        let mut own = Selected::of(&BuildAction::Link);
+        let manifest = for_plan(&manifest, plan, origin);
+        own.activity_presses = pressed(&manifest);
+        own.configure_plan_providers(plan, &manifest.json, (false, false, origin))
+            .unwrap();
+        assert_eq!(own.activity_presses, active);
+        assert_eq!(own.background_tasks, active);
+        assert_eq!(own.is_core(), active);
+    }
 }

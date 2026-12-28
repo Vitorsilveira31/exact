@@ -53,6 +53,7 @@ pub(super) fn afresh(
             (*stage, module.raw, name.clone())
         };
         let job = Prepared {
+            coarse: p.job.coarse,
             constants: p.job.constants.clone(),
             desc: p.job.desc.clone(),
             stages: p.job.stages.iter().zip(&modules).map(fresh).collect(),

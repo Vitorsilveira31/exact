@@ -45,6 +45,7 @@ impl VulkanDevice {
         self.run(
             id,
             frame,
+            None,
             Some(Target {
                 image,
                 format,

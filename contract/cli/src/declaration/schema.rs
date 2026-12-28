@@ -44,10 +44,37 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         .iter()
         .map(|(name, members)| (name.as_str(), members.as_slice()))
         .collect();
+    let network = |grants: &Value| {
+        grants.as_array().is_some_and(|rows| {
+            rows.iter().any(|g| {
+                let name = g["name"]
+                    .as_str()
+                    .or_else(|| g["capability"].as_str())
+                    .unwrap_or_default();
+                name.starts_with("net.")
+                    || name == "device.local-network"
+                    || g["kind"] == "url-origin"
+            })
+        })
+    };
+    let local_provider = local
+        && !["slices", "views", "streams"]
+            .iter()
+            .flat_map(|group| super::object(&json[*group]).values())
+            .any(|row| network(&row["grants"]))
+        && !json["operations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|op| network(&op["grants"]));
     let mut add = |entry: &Value, slice: &str| -> Result<(), String> {
         let mut module = super::module(entry, package, json, span)?;
         if local {
             module.extension = package.to_owned();
+            module.local_read = local_provider
+                && module.kind == ModuleKind::Source
+                && !module.live
+                && entry["substitute"]["publishedValue"] != true;
         }
         module.request = format!("schema:{slice}:{digest}");
         let command = &entry["substitute"]["viewCommand"];
@@ -146,4 +173,21 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         }
     }
     Ok(())
+}
+
+#[test]
+fn restoration_checks_network_grants_on_the_whole_provider() {
+    for group in ["slices", "views", "streams"] {
+        let mut schema = json!({
+            "schemaVersion": 1, "name": "local/reader",
+            "operations": [{"name":"lookup", "slice":"reader", "options":{}, "answers":"number", "readOnly":true}],
+        });
+        schema[group]["other"] = json!({
+            "slice":"reader", "item":{"kind":"float"}, "contract":{"kind":"latest-value"},
+            "grants":[{"kind":"capability","name":"net.fetch"}]
+        });
+        let mut file = File::default();
+        read(&schema, "", Span::at(1, 0, 0, 0), &mut file).unwrap();
+        assert!(!file.modules[0].local_read, "{group}");
+    }
 }

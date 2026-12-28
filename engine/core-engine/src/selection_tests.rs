@@ -512,3 +512,35 @@ fn passive_text_publication_never_looks_up_a_selection_binding() {
         assert_eq!(row.selectable, u32::from(selectable));
     }
 }
+
+#[cfg(not(exact_android_canvas))]
+#[test]
+fn selectable_articles_publish_the_reading_scope() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    article user-select="text" testId="story":
+      text "First"
+      text "Last"
+"#,
+    )
+    .unwrap();
+    let mut inputs = crate::failure_tests::test_host(crate::DEFAULT_VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut host = Host {
+        engine: crate::CoreEngine::new(plan, 7, inputs).unwrap(),
+        scene: Default::default(),
+        last: None,
+    };
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let story = host.node("story");
+    assert_eq!(
+        host.scene
+            .row::<exact_scene::TextSelection>(story)
+            .map(|(row, _)| row.enabled),
+        Some(2)
+    );
+    assert_ne!(host.scene.role(story), Some(exact_scene::Role::Article));
+}

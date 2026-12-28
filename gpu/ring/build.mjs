@@ -11,11 +11,17 @@ import { testSource } from './tests/access.mjs';
 import { fix2Seeds } from './tests/fix2-build.mjs';
 const development=process.argv.includes('--development');
 const dist=resolve('gpu/ring/dist',development?'development':'.');
-export function compactScript(source) {
+export async function compactScript() {
   assert.equal(`bun@${Bun.version}`, manifest.packageManager, `build ring.mjs with ${manifest.packageManager}`);
-  return new Bun.Transpiler({ loader: 'js', target: 'browser', minifyWhitespace: true }).transformSync(source);
+  // Keep the generated reader and reply schema as shared imports.
+  const build = await Bun.build({
+    entrypoints: [resolve(import.meta.dir, 'ring.mjs')],
+    external: ['*'], target: 'browser', minify: true,
+  });
+  assert.equal(build.outputs.length, 1);
+  return build.outputs[0].text();
 }
-export function releaseScript(source, compact = compactScript(source)) {
+export function releaseScript(source, compact) {
   return gzipSync(compact).length < gzipSync(source).length ? compact : source;
 }
 async function build() {
@@ -37,7 +43,7 @@ const wasm=await WebAssembly.compile(await readFile(`${dist}/fixture.wasm`));
 assert.deepEqual(WebAssembly.Module.imports(wasm),[],'fixture has no binding imports');
 if(process.argv.includes('--seed-bindings'))await run(['wasm-bindgen']);
 const runtime = await readFile('gpu/ring/ring.mjs', 'utf8');
-const shipped = development ? runtime : releaseScript(runtime);
+const shipped = development ? runtime : releaseScript(runtime, await compactScript());
 await writeFile(`${dist}/ring.mjs`, shipped);
 for(const name of ['frame-schema.mjs','command-reader.mjs','page.mjs','worker.mjs'])await copyFile(`gpu/ring/${name}`,`${dist}/${name}`);
 await writeFile(`${dist}/tests/ring-test.mjs`,testSource(runtime).replaceAll("from './","from '../").replace("new URL('./fixture.wasm'", "new URL('../fixture.wasm'"));

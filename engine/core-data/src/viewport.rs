@@ -2,6 +2,7 @@
 use super::{Plan, TypeKind, TypesId, Value};
 use alloc::vec::Vec;
 use exact_core::layout_seam::{LayoutEnv, SegmentRect, ViewportFold};
+use exact_plan::pointers::{keywords, Pointers};
 use exact_plan::Items;
 
 /// Complete host viewport sample observed synchronously by `exactViewport()`.
@@ -155,15 +156,6 @@ fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Optio
     Some(Value::List(Items::from(&stack[..active.len()])))
 }
 
-/// The pointer and hover of a touch screen (`touch`), or of a mouse.
-pub const fn any_input(touch: bool) -> (&'static str, &'static str) {
-    if touch {
-        ("coarse", "none")
-    } else {
-        ("fine", "hover")
-    }
-}
-
 pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     let record = plan.type_(ty);
     if record.kind != TypeKind::Record {
@@ -179,9 +171,9 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     };
     // Only a test sets the pointer bits of plan analysis's Preferences.
     let finger = cfg!(not(exact_core_product)) && prefs & 32 != 0;
-    let (pointer, hover) = any_input(finger);
-    let phone = cfg!(any(target_os = "ios", target_os = "android"));
-    let (any_pointer, any_hover) = any_input(finger || phone);
+    let phone = finger || cfg!(any(target_os = "ios", target_os = "android"));
+    let pointers = Pointers::read(sample.preferences, phone);
+    let (pointer, hover) = keywords(pointers.touch);
     // The display-mode bits of plan analysis's Preferences.
     let fullscreen = (prefs >> 11) & 7 == 2;
     let display = if fullscreen {
@@ -232,8 +224,13 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "verticalViewportSegments" => Value::Number(f64::from(sample.fold.rows.max(1))),
             "pointer" => Value::str(pointer),
             "hover" => Value::str(hover),
-            "anyPointer" => Value::List(Items::from(&[Value::str(any_pointer)][..])),
-            "anyHover" => Value::str(any_hover),
+            "anyPointer" => {
+                let kinds = [Value::str("coarse"), Value::str("fine")];
+                let from = usize::from(!pointers.coarse);
+                let to = 1 + usize::from(pointers.fine);
+                Value::List(Items::from(&kinds[from..to]))
+            }
+            "anyHover" => Value::str(keywords(!pointers.fine).1),
             "update" => Value::str("fast"),
             "accessibilityTextSize" => match plan.type_(field.ty).kind {
                 TypeKind::Bool => Value::Bool(sample.ios_accessibility_text_size.unwrap_or(false)),

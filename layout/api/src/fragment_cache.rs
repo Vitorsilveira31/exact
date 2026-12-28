@@ -662,10 +662,34 @@ impl crate::pages::Pages<NodeCache> {
     pub(crate) fn cache_for(&mut self, arena: &FragmentArena, node: NodeKey) -> &mut NodeCache {
         self.near_or_insert_with(node, || NodeCache::new(arena, node))
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn observation(&self, node: &NodeKey) -> Option<&crate::incremental::ObservedNode> {
+        let observed = self.last_observation(node);
+        #[cfg(debug_assertions)]
+        assert!(
+            !observed.is_some_and(|obs| obs.waits()),
+            "the record of {node:?} is read before the newer one that waits is written"
+        );
+        observed
+    }
+    /// The same, for a caller to which an older record does no harm while a newer one waits.
+    #[inline(always)]
+    pub(crate) fn last_observation(
+        &self,
+        node: &NodeKey,
+    ) -> Option<&crate::incremental::ObservedNode> {
         match self.near(node) {
             Some(cache) => cache.observed.as_deref(),
             None => self.search_observation(node),
+        }
+    }
+    #[cfg(debug_assertions)]
+    pub(crate) fn mark_waiting(&mut self, node: &NodeKey, waits: bool) {
+        if let Some(obs) = self
+            .get_mut(node)
+            .and_then(|cache| cache.observed.as_deref_mut())
+        {
+            obs.mark_waiting(waits);
         }
     }
     #[inline(never)]

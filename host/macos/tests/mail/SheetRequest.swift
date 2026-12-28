@@ -50,7 +50,7 @@ extension ExactMacAppDelegate {
     let draft = view("draft")
     press("change")
     sheet("the page became a sheet", "Note true 0")
-    say("same field \(view("draft") === draft)")
+    precondition(view("draft") === draft && draft != nil)
     press("tap")
     sheet("the sheet takes a press", "Note true 1")
     press("change")
@@ -69,6 +69,25 @@ extension ExactMacAppDelegate {
     }
     press("open")
     sheet("a visit that opens as a sheet", "Note true 2")
+    func visit(_ mode: ScenePresentation) -> UInt64 {
+      guard let entry = host.snapshot?.entries.first(where: { $0.node == find("note") }),
+        entry.presentation == mode.rawValue, entry.modal_group != 0
+      else { fatalError(state()) }
+      return entry.visit
+    }
+    let first = visit(.sheet)
+    press("expand")
+    page("the sheet fills the window", "Note false 2")
+    precondition(visit(.fullscreen) == first)
+    press("close")
+    until("one Back closes fullscreen") { find("note") == nil && text("home-state") == "Home 2" }
+    press("open")
+    page("a visit that opens fullscreen", "Note false 2")
+    let second = visit(.fullscreen)
+    precondition(first != second)
+    press("shrink")
+    sheet("fullscreen became a sheet", "Note true 2")
+    precondition(visit(.sheet) == second)
     press("change")
     page("that sheet became a page", "Note false 2")
     press("close")

@@ -212,6 +212,8 @@ clipboard = ["providers", "dep:exact-pkg-clipboard"]
 clipboard-read = ["providers", "exact-core-engine/clipboard-order", "exact-engine-origin?/clipboard-order"]
 # `writeHtml` and `writeUrl`, with the sanitizer.
 clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
+# `writeImage`, with the pictures below `assets/`.
+clipboard-image = ["clipboard-rich", "exact-linux-api/photos"]
 notifications = ["providers"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]

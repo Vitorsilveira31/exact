@@ -756,6 +756,32 @@ fn text_field(row: &Row) -> bool {
     row.tag == "input" && literal(&row.attrs, "type").is_none_or(|t| TYPES.contains(&t))
 }
 
+pub(super) fn editor_placement(attr: &Attr) -> Result<bool, LowerError> {
+    let placement = match attr.name.as_str() {
+        "toolbarPlacement" => "keyboard",
+        "command" => "capture-text-from-camera",
+        _ => return Ok(false),
+    };
+    if let Expr::Str(value, _) = &attr.value {
+        return Ok(value == placement);
+    }
+    // Other commands, including dynamic dialog commands, keep their own host checks.
+    let mut choices = Vec::new();
+    crate::values::string_leaves(&attr.value, &mut choices);
+    if !choices.iter().any(|(value, _)| *value == placement) {
+        return Ok(false);
+    }
+    err(
+        "lower-menu-placement",
+        r#"Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor."#,
+        attr.span,
+    )
+}
+
+pub(super) fn scan_text(attrs: &[Attr]) -> bool {
+    literal(attrs, "command") == Some("capture-text-from-camera")
+}
+
 pub(super) fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
         Expr::Str(v, _) => Some(v),

@@ -105,7 +105,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
     endPanel(id)
-    actionSheetOpeners[id] = nil
+    let opener = actionSheetOpeners.removeValue(forKey: id)
+    if !retiring { restoreBarFocus(opener, item.seq) }
     dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
     if retiring { noteRetiredPresentation() }
@@ -566,6 +567,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     container: UIView
   ) {
     guard let popover = controller.popoverPresentationController else { return }
+    if let item = opener?.barItem(in: host) {
+      popover.sourceItem = item
+      return
+    }
     if let anchor = popoverAnchor(self, controller, opener, container) ?? opener?.view(in: host),
       Self.attachPopover(popover, to: anchor, in: container)
     {
@@ -922,6 +927,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       queueShow()
     }
   }
+  private func restoreBarFocus(_ opener: SheetOpener?, _ seq: UInt64) {
+    guard let opener, let host, opener.barItem(in: host) != nil else { return }
+    // Give a dialog requested by the same action the first chance to take focus.
+    DispatchQueue.main.async { [weak self, weak host] in
+      guard let self, let host, self.host === host, seq == self.nextSeq,
+        self.pendingShows.isEmpty, let item = opener.barItem(in: host)
+      else { return }
+      self.returnFocus(item)
+    }
+  }
   func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
   private func focusSheet(_ phase: String, _ target: NSObject?) {
     UIAccessibility.post(notification: .screenChanged, argument: target)
@@ -1052,7 +1067,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
     let target = presented.removeValue(forKey: id)
-    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)
+    let opener = actionSheetOpeners.removeValue(forKey: id)
+    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil) {
+      [weak self] _ in
+      if let target { self?.restoreBarFocus(opener, target.seq) }
+    }
     if let target {
       endPanel(id)
       dialogMenuChanged(self)
@@ -1236,7 +1255,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let vc = presentation.presentedViewController
     guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),
       vc.transitionCoordinator?.isInteractive != true,
-      let id = controllerIDs[ObjectIdentifier(vc)], pending?.1 != id, let target = detach(id)
+      let id = controllerIDs[ObjectIdentifier(vc)], actionSheetOpeners[id] == nil,
+      pending?.1 != id, let target = detach(id)
     else { return }
     reportStack()
     retire(target)
@@ -1292,9 +1312,21 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   _: some UIView, _: DialogHost.ContentController, _: UInt32
 ) {}
 
+extension SessionView {
+  @inline(__always) fileprivate func sharingBarItem<T>(_: T, in _: UIWindow) -> (
+    UIViewController, UIBarButtonItem
+  )? { nil }
+}
+
 @MainActor class SheetOpener {
   let mount: ExactSceneTarget
   init(_ mount: ExactSceneTarget) { self.mount = mount }
+  // A projected button has no page view. Resolve its current item after menu dismissal.
+  func barItem(in host: SessionView) -> UIBarButtonItem? {
+    guard let window = host.window, host.snapshot?.node(mount.node)?.generation == mount.generation
+    else { return nil }
+    return host.sharingBarItem(mount.node, in: window)?.1
+  }
   func view(in host: SessionView) -> UIView? {
     guard host.snapshot?.node(mount.node)?.generation == mount.generation else { return nil }
     guard let view = host.views[mount.node], view.window != nil else { return nil }
@@ -1302,7 +1334,7 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   }
   func dismissing(_: UIView) {}
   func restore(_ dialogs: DialogHost, superseded: Bool = false) {
-    dialogs.returnFocus(dialogs.host.flatMap(view))
+    dialogs.returnFocus(dialogs.host.flatMap(barItem) ?? dialogs.host.flatMap(view))
   }
 }
 

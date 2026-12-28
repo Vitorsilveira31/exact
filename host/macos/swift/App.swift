@@ -205,7 +205,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     refuseMacFlags()
     installSigtermHandler()
     guard launchParts.start() else { refuseLaunch() }
-    if !macAccessory {
+    if macAutomatic && !ExactWindow.headless { watchMacActivation() }
+    if !macAccessory || macAutomatic {
       installStandardMenuBar()
       installMacDocumentCommands()
     }
@@ -231,7 +232,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // The store can open while AppKit builds the window. The engine needs
     // the attached view's backing scale and safe area before it can open.
     let earlyView = macOpensStore ? makeView() : nil
-    if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch() }
+    if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch(view: earlyView) }
     let win = ExactWindow(
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
@@ -257,7 +258,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// `NSApp.terminate` would report success.
-  @MainActor private func refuseLaunch(_ reason: String = "") -> Never {
+  @MainActor func refuseLaunch(_ reason: String = "", view: SessionView? = nil) -> Never {
+    view?.teardownForTermination()
     launchParts.stop()
     macDeliveryRefused()
     fputs(reason, stderr)
@@ -377,11 +379,17 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 }
 @inline(__always) private func addMacSidebarCommand<T>(to _: T) {}
 
+@MainActor func showMacDocument(_ document: NSDocument) {
+  document.showWindows()
+  if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
+}
+
 @MainActor func showMacWindow(_ window: ExactWindow) {
   clearMacReopen(window)
   guard !ExactWindow.headless else { return }
   if window.isMiniaturized { window.deminiaturize(nil) }
   window.makeKeyAndOrderFront(nil)
+  if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
 

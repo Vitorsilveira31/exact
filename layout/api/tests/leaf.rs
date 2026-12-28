@@ -844,3 +844,20 @@ fn width_reuse_preserves_the_uncapped_baseline_and_intrinsic_width() {
     assert_eq!(measure(Some(88), None, 2).3, Some(px(12)));
     assert_eq!(label.0.get(), 5);
 }
+
+/// An image that has not loaded is empty but for the size that its style gives. Another source
+/// without a ratio, or with a baseline, is left to the general solver.
+#[test]
+fn an_empty_source_measures_as_an_image_that_has_not_loaded() {
+    let style = BoxStyle::default();
+    let measure = |source: LeafMetrics, known| measure_image(&style, &source, known);
+    let empty = LeafMetrics::fixed([px(0); 2]);
+    assert_eq!(measure(empty, [None; 2]), Some([px(0); 2]));
+    assert_eq!(measure(empty, [Some(px(30)), None]), Some([px(30), px(0)]));
+    assert_eq!(measure(empty, [None, Some(px(30))]), Some([px(0), px(30)]));
+    let mut aligned = empty;
+    aligned.baseline = Some(px(0));
+    for other in [aligned, LeafMetrics::fixed([px(300), px(150)])] {
+        assert_eq!(measure(other, [Some(px(30)), None]), None);
+    }
+}

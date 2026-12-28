@@ -205,8 +205,12 @@ fn oklch_forma_tokens_keep_both_inks_and_alpha() {
 
 #[test]
 fn wide_gradient_keeps_interior_colours_and_hard_stops() {
-    let parse =
-        |css| paint_values::gradient(&exact_kernel_style::gradient::BackgroundImage::parse(css)?);
+    let parse = |css| {
+        paint_values::gradient(
+            &exact_kernel_style::gradient::BackgroundImage::parse(css)?,
+            || 0,
+        )
+    };
     let css = "linear-gradient(oklch(0 0 0), white 19%, red 50%, blue 50%, black)";
     let g = parse(css).unwrap().unwrap();
     let max = exact_scene::GradientRamp::default().stops.len();

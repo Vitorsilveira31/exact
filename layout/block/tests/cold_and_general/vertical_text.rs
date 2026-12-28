@@ -369,28 +369,37 @@ fn a_grid_at_its_maximum_wraps_vertical_text_in_its_items() {
     }
 }
 
-/// It does so too where the rows are not higher than the maximum, if a percentage makes the item
-/// lower than its row. The boxes are Chromium's.
+/// A percentage can make an item lower than what is in it. Its text wraps in that height, whether
+/// the grid has a maximum, a height or neither. The boxes are Chromium's.
 #[test]
-fn a_percentage_height_wraps_vertical_text_below_a_maximum_height() {
-    let mut item = style(Display::Block);
-    item.size[1] = LengthValue::Percent(0.5);
-    let mut grid = style(Display::Grid);
-    grid.max_size[1] = px(300.);
-    grid.grid.columns = vec![GridTrackSize::Fr(1.), GridTrackSize::Auto].into();
-    let boxes = [
-        [0., 0., 320., 200.],
-        [0., 0., 320., 200.],
-        [0., 0., 272., 200.],
-        [272., 0., 48., 100.],
-        [0., 0., 48., 100.],
-    ];
-    let page = node(
-        grid,
-        vec![
-            node(style(Display::Block), vec![]),
-            node(item, vec![vertical(|_| {})]),
-        ],
-    );
-    assert_boxes(node(column(), vec![page]), &boxes);
+fn a_percentage_height_wraps_vertical_text_in_an_item() {
+    let (auto, half) = (LengthValue::Auto, LengthValue::Percent(0.5));
+    let halves: [[LengthValue; 3]; 2] = [[half, auto, auto], [auto, auto, half]];
+    let least = [[auto, half, auto]];
+    let tall = [[auto; 3], [auto, auto, px(300.)]];
+    let cases = tall.map(|grid| (grid, 200., &halves[..]));
+    for (heights, height, items) in
+        cases
+            .into_iter()
+            .chain([([px(100.), auto, auto], 100., &least[..])])
+    {
+        let mut grid = style(Display::Grid);
+        [grid.size[1], grid.min_size[1], grid.max_size[1]] = heights;
+        grid.grid.columns = vec![GridTrackSize::Fr(1.), GridTrackSize::Auto];
+        for sizes in items {
+            let mut item = style(Display::Block);
+            [item.size[1], item.min_size[1], item.max_size[1]] = *sizes;
+            let empty = node(style(Display::Block), vec![]);
+            let words = node(item, vec![vertical(|_| {})]);
+            let page = node(column(), vec![node(grid.clone(), vec![empty, words])]);
+            let boxes = [
+                [0., 0., 320., height],
+                [0., 0., 320., height],
+                [0., 0., 272., height],
+                [272., 0., 48., 100.],
+                [0., 0., 48., 100.],
+            ];
+            assert_boxes(page, &boxes);
+        }
+    }
 }

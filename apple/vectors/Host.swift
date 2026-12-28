@@ -230,7 +230,7 @@ extension SessionView {
       } else {
         view.paints[index] = paint
       }
-      vector.setRow(index, color: paint.0 == 0 ? .label : vectorColour(paint.1, paint.2))
+      vector.setRow(index, color: VectorView.paintColour(paint.0, paint.1, paint.2))
     }
     #if VECTOR_LOOPS
       guard record.hasLoops || !record.rows.isEmpty else { return }
@@ -245,7 +245,8 @@ extension SessionView {
         let none = (UInt32.max, UInt32.max, UInt32.max)
         while view.paints.count <= supply.row { view.paints.append(none) }
         if supply.isNew { view.paints[supply.row] = none }
-        set(supply.row, supply.what, supply.shape, values[supply.part]!)
+        guard let value = values[supply.part] else { return }
+        set(supply.row, supply.what, supply.shape, value)
       }
     #else
       guard !record.rows.isEmpty else { return }
@@ -303,12 +304,7 @@ extension SessionView {
     }
   }
   func vectorColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
-    UIColor { traits in
-      let value = traits.userInterfaceStyle == .dark ? dark : light
-      return UIColor(
-        red: CGFloat(value >> 24 & 255) / 255, green: CGFloat(value >> 16 & 255) / 255,
-        blue: CGFloat(value >> 8 & 255) / 255, alpha: CGFloat(value & 255) / 255)
-    }
+    VectorView.paintColour(1, light, dark)
   }
 }
 #if VECTOR_ACCEPTANCE

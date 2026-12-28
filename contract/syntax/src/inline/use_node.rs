@@ -704,8 +704,19 @@ fn prepare_use<'a>(
             .filter(|(name, _)| value_names.contains(*name) || name.starts_with("./"))
             .map(|(name, value)| (name.clone(), subst_expr(value, &mut rename)))
             .collect();
+        let restore = route
+            .filter(|(_, v, _)| v.parent_instance == ctx.instance)
+            .and_then(|(routes, _, i)| routes.rows[i].fields.iter().find(|f| f.name == "restore"));
+        let visit_name = |name: &str| {
+            let mut id = lifted(name, n);
+            if matches!(restore.map(|f| &f.value), Some(Expr::Ident(selected, _)) if selected == name)
+            {
+                id.push_str("#restore");
+            }
+            id
+        };
         for r in &data_resources {
-            visit_subst.insert(r.name.clone(), Expr::Ident(lifted(&r.name, n), r.span));
+            visit_subst.insert(r.name.clone(), Expr::Ident(visit_name(&r.name), r.span));
         }
         for (d, dexpr) in derives.iter() {
             let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
@@ -735,7 +746,7 @@ fn prepare_use<'a>(
                 );
                 continue;
             }
-            let lifted_name = lifted(&r.name, n);
+            let lifted_name = visit_name(&r.name);
             let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
             let r_args: Vec<_> = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
             let r_gate = r.gate.as_ref().map(|g| subst_expr(g, &mut vs));

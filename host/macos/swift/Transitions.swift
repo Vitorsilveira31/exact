@@ -50,6 +50,9 @@
     let size: CGSize
     let position: CGPoint
     let parent: NSView?
+    var wrapperShift = CGPoint.zero
+    /// The content of the list around a row that trades places, and where it stood.
+    var content: (view: NSView, origin: CGPoint)?
     let correction: CGPoint
     let keyframe: MacScaleSample
   }
@@ -74,6 +77,7 @@
       }
       guard hasTransform else { return }
       for row in revision.effects { capture(host, snapshot, row.node) }
+      if MacLayoutViewport.enabled { captureRows(host, snapshot, revision) }
       for removal in revision.removals
       where removal.table == SceneTable.transform.rawValue
         || removal.table == SceneTable.effect.rawValue
@@ -81,6 +85,58 @@
         capture(host, snapshot, UInt32(truncatingIfNeeded: removal.key))
       }
     }
+  }
+
+  private mutating func captureRows(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision)
+  {
+    var crossed = Set<UInt32>()
+    for list in revision.nodes where list.flags & SceneFlag.scrolls != 0 {
+      let next = revision.children.dropFirst(Int(list.children_offset)).prefix(
+        Int(list.children_count))
+      crossed.formUnion(
+        crossingRows(snapshot.children(list.node), next) { snapshot.role($0) == .listitem })
+    }
+
+    // A layout-only wrapper already contributes its movement to the child's
+    // frame. Remove that part on a correction. A mounted wrapper needs the
+    // converse adjustment when two rows trade places.
+    for row in revision.nodes where row.children_count > 0 {
+      let id = row.node
+      guard let old = snapshot.node(id), old.generation == row.generation,
+        old.x != row.x || old.y != row.y, snapshot.role(id) == .listitem,
+        let owner = UInt32(exactly: snapshot.parent(id)), snapshot.role(owner) == .list
+      else { continue }
+      let mounted = host.views[id] != nil
+      guard mounted == crossed.contains(id) else { continue }
+      let sign: CGFloat = mounted ? 1 : -1
+      for child in snapshot.children(id) {
+        capture(host, snapshot, child, layoutOnly: true)
+        guard prior[child] != nil else { continue }
+        // The child stands on the pixel grid, so its wrapper moved it by whole pixels.
+        let (_, _, origin, grid) = host.placement(child, in: snapshot)
+        let x = origin.x + CGFloat(row.x - old.x)
+        let y = origin.y + CGFloat(row.y - old.y)
+        prior[child]?.wrapperShift = CGPoint(
+          x: sign * (grid.snap(origin.x) - grid.snap(x)),
+          y: sign * (grid.snap(origin.y) - grid.snap(y)))
+      }
+    }
+
+    // The list can keep the rows on screen in place by moving its content.
+    for id in crossed {
+      for child in snapshot.children(id) {
+        capture(host, snapshot, child, layoutOnly: true)
+        guard let content = (host.views[id] ?? host.views[child])?.superview else { continue }
+        prior[child]?.content = (content, Self.scrolled(content))
+      }
+    }
+  }
+
+  /// Where the content of a scroll view starts in its visible part.
+  private static func scrolled(_ content: NSView) -> CGPoint {
+    guard let clip = content.enclosingScrollView?.contentView else { return .zero }
+    let start = content.convert(NSPoint.zero, to: clip)
+    return CGPoint(x: start.x - clip.bounds.minX, y: start.y - clip.bounds.minY)
   }
 
   // Placement includes descendants carried by a layout-only parent.
@@ -144,7 +200,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
-    MacPose.key,
+    "exact.label", "exact.label.front", MacPose.key,
   ])
 
   /// A change of one factor animates only its own axis. A held scale can
@@ -292,9 +348,16 @@
       // One pose holds an angle, a scale and a size that change together.
       let poses = row.transitions & 128 != 0 || row.transitions & 9 == 9
       let boxClock = MacLayoutViewport.enabled ? row.boxTiming : nil
+      var shift = row.transitions & 16 != 0 ? old.wrapperShift : .zero
+      if row.transitions & 16 != 0, let (content, origin) = old.content {
+        let now = Self.scrolled(content)
+        shift.x += origin.x - now.x
+        shift.y += origin.y - now.y
+      }
+      let start = old.shown.offsetBy(dx: shift.x, dy: shift.y)
       let movingBox =
         boxClock.map { $0.duration + $0.delay > 0 } == true && !hidden && !viewportChanged
-        && view.superview === old.parent && showsPlacement(view, from: old.shown, in: snapshot)
+        && view.superview === old.parent && showsPlacement(view, from: start, in: snapshot)
       if let timing = boxClock {
         let whole = row.transitions & 16 != 0
         if !movingBox {
@@ -308,8 +371,8 @@
           // that moves with the size takes the clock of the size.
           let pivots = row.transitions & 32 != 0 && old.row.factors == row.factors
           let after = poses ? row.offset(size) : pivots ? before : row.offset(old.size)
-          let x = old.position.x - layer.position.x - before.x + after.x
-          let y = old.position.y - layer.position.y - before.y + after.y
+          let x = shift.x + old.position.x - layer.position.x - before.x + after.x
+          let y = shift.y + old.position.y - layer.position.y - before.y + after.y
           update(
             "position.y", y, 0, timing, relativeTo: old.position.y + old.correction.y, layout: true)
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)

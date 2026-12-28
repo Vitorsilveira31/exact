@@ -30,6 +30,7 @@ for f in "$host_dir"/*.kt; do
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         DisplayCornerStub.kt) [ "$has_display_corner" = 0 ] || f="$host_dir/window/DisplayCorner.kt" ;;
+        PointersStub.kt) [ "$has_pointers" = 0 ] || f="$host_dir/window/Pointers.kt" ;;
         ScreenTurnStub.kt) [ "$has_screen_turn" = 0 ] || f="$host_dir/window/ScreenTurn.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;

@@ -724,8 +724,8 @@ pub(super) fn check_command(
     if name == "requestPermission" {
         return permission::args(args, scope, shapes, span);
     }
-    if name == "openURL" {
-        return open_url::args(args, scope, shapes, span);
+    if matches!(name, "openURL" | "canOpenURL") {
+        return open_url::args(name, args, scope, shapes, span);
     }
     if name.starts_with("show") && name.ends_with("Picker") && name != "showPicker" {
         return picker_args(name, args, scope, shapes, span);

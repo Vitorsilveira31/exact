@@ -1,6 +1,24 @@
 @preconcurrency import AVFoundation
-import AVKit
-import UIKit
+import ExactAppModules
+
+#if os(iOS)
+  import AVKit
+  import UIKit
+#endif
+
+#if os(macOS)
+  struct MacCameras {
+    let devices: [(id: String, position: AVCaptureDevice.Position)]
+
+    func id(_ facing: FacingMode) -> String? {
+      let wanted: AVCaptureDevice.Position = facing == .user ? .front : .back
+      if let match = devices.first(where: { $0.position == wanted }) { return match.id }
+      // A webcam without a reported direction usually faces the viewer.
+      guard facing == .user else { return nil }
+      return devices.first { $0.position == .unspecified }?.id
+    }
+  }
+#endif
 
 /// The cameras of the device, by their unique IDs. Only `queue` starts, stops or configures the
 /// session.
@@ -26,6 +44,26 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
       self, selector: #selector(stopped), name: .AVCaptureSessionRuntimeError, object: session)
   }
 
+  #if os(macOS)
+    static func discover() -> MacCameras {
+      var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+      if #available(macOS 14, *) {
+        types += [.external, .continuityCamera]
+      } else {
+        types.append(.externalUnknown)
+      }
+      let cameras = AVCaptureDevice.DiscoverySession(
+        deviceTypes: types, mediaType: .video, position: .unspecified)
+      return MacCameras(devices: cameras.devices.map { ($0.uniqueID, $0.position) })
+    }
+  #else
+    static func id(_ facing: FacingMode) -> String? {
+      let position: AVCaptureDevice.Position = facing == .user ? .front : .back
+      return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)?
+        .uniqueID
+    }
+  #endif
+
   /// Asks the first time, then answers at once.
   static func allowed() async -> Bool { await AVCaptureDevice.requestAccess(for: .video) }
 
@@ -41,10 +79,10 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
   }
 
   @MainActor func observeDirections(
-    in view: UIView, change: @escaping @MainActor ([String], [String]) -> Void
+    in view: ExactNativeView, change: @escaping @MainActor ([String], [String]) -> Void
   ) -> NSObject? {
     // The iOS 27.0 and 27.1 SDKs share a compiler. AVKit 1360.76 adds direction maps.
-    #if canImport(AVKit, _version: 1360.76)
+    #if os(iOS) && canImport(AVKit, _version: 1360.76)
       if #available(iOS 27.1, *) {
         // The direction map excludes the virtual front camera.
         return AVCaptureDeviceDirectionCoordinator(
@@ -66,12 +104,6 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
     guard let connection = preview.connection, connection.isVideoMirroringSupported else { return }
     connection.automaticallyAdjustsVideoMirroring = false
     connection.isVideoMirrored = enabled
-  }
-
-  static func id(_ facing: FacingMode) -> String? {
-    let position: AVCaptureDevice.Position = facing == .user ? .front : .back
-    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)?
-      .uniqueID
   }
 
   /// Takes the place of the camera that runs.
@@ -142,19 +174,18 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
     let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError ?? AVError(.unknown)
     queue.async { [self] in
       guard wanted, let device else { return }
-      // After the media services restart, the session keeps its configuration.
-      if error.code == .mediaServicesWereReset {
-        run()
-      } else {
-        fail(device.uniqueID, error.localizedDescription)
-      }
+      #if os(iOS)
+        // After the media services restart, the session keeps its configuration.
+        if error.code == .mediaServicesWereReset { return run() }
+      #endif
+      fail(device.uniqueID, error.localizedDescription)
     }
   }
 
   /// Keeps the picture upright, also when the device turns by 180 degrees without a layout.
   /// The view does it on iOS 16.
   @MainActor func follow(_ id: String) {
-    guard #available(iOS 17, *) else { return preview.setNeedsLayout() }
+    guard #available(iOS 17, macOS 14, *) else { return preview.setNeedsLayout() }
     guard let camera = AVCaptureDevice(uniqueID: id) else { return }
     let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: preview)
     level = coordinator.observe(

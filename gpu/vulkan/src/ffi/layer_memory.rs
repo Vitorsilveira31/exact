@@ -154,7 +154,10 @@ impl Context {
             self.raw.bind_image_memory(handle.raw, raw, 0)?;
             Ok(Image {
                 handle,
-                _memory: Backing::Layer(memory),
+                backing: Backing::Layer(memory),
+                shareable: None,
+                reused: false,
+                pages: None,
             })
         }
     }

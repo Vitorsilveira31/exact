@@ -30,6 +30,8 @@ pub(crate) struct Deferred {
     pub(crate) settling: Option<NodeKey>,
     /// Resizes not recorded yet: one a root, and one more that the open turn made.
     pub(crate) waiting: Vec<Resize>,
+    /// Which records of the last of them an edit left waiting, until the next resize.
+    unwritten: Option<Box<Unwritten>>,
 }
 
 /// The turns with an edit since the last resize, and those between that resize and one before.
@@ -69,6 +71,69 @@ pub(crate) struct Resize {
     pub(crate) measured: Option<Vec<MeasuredBy>>,
     /// A rollback drops it.
     pub(crate) of_turn: bool,
+    /// Whether an edit has written some of the records.
+    edited: bool,
+    /// The resize before this one, if an edit has written only some of its records. The next edit
+    /// takes from it what `replace_records` keeps.
+    earlier: Option<Box<Resize>>,
+}
+
+/// The records of a resize that still wait, by the box that asked.
+#[derive(Default)]
+struct Unwritten {
+    /// The last record of a box, by its index, and of each record the one before it of the same
+    /// box: a place in `Resize::records()` counted from one.
+    last: Vec<u32>,
+    before: Vec<u32>,
+    /// How many records wait about a box, by its index.
+    about: Vec<u32>,
+    left: usize,
+}
+
+impl Unwritten {
+    fn new(resize: &Resize) -> Self {
+        let [mut last, mut about] = [Vec::new(), Vec::new()];
+        let mut before = Vec::with_capacity(resize.below.len() + resize.records.len());
+        let mut left = 0;
+        for list in [&resize.below, &resize.records] {
+            for rec in list {
+                if rec.is_written() {
+                    before.push(0);
+                    continue;
+                }
+                let [asker, child] = [rec.parent, rec.child].map(|node| node.index as usize);
+                let boxes = asker.max(child) + 1;
+                if last.len() < boxes {
+                    last.resize(boxes, 0);
+                    about.resize(boxes, 0);
+                }
+                before.push(last[asker]);
+                last[asker] = before.len() as u32;
+                about[child] += 1;
+                left += 1;
+            }
+        }
+        Self {
+            last,
+            before,
+            about,
+            left,
+        }
+    }
+
+    /// Takes out the records that `asker` asked, in order.
+    fn take(&mut self, asker: NodeKey, taken: &mut Vec<u32>) {
+        let Some(last) = self.last.get_mut(asker.index as usize) else {
+            return;
+        };
+        let from = taken.len();
+        let mut at = core::mem::take(last);
+        while at != 0 {
+            taken.push(at - 1);
+            at = self.before[at as usize - 1];
+        }
+        taken[from..].reverse();
+    }
 }
 
 impl Resize {
@@ -84,6 +149,7 @@ impl Resize {
     }
 
     pub(super) fn release(&self, arena: &FragmentArena) {
+        debug_assert!(self.earlier.is_none());
         arena.release(self.layout);
         for rec in self.records().filter(|rec| rec.held) {
             arena.release(rec.fragment);
@@ -128,7 +194,29 @@ impl Deferred {
     /// Whether this pass follows one of its root with no edit between. It starts from the
     /// last pass's layout, which holds nothing that a boundary replaced.
     pub(crate) fn follows(&self) -> bool {
-        (self.collecting).is_some_and(|root| self.waiting.iter().any(|r| r.root == root))
+        (self.collecting).is_some_and(|root| {
+            let last = self.waiting.iter().find(|r| r.root == root);
+            last.is_some_and(|last| !last.edited)
+        })
+    }
+
+    /// Whether an edit has written some records of a resize and left others.
+    #[inline]
+    pub(crate) fn part_written(&self) -> bool {
+        self.unwritten.is_some()
+    }
+
+    /// Whether the record of `node` is older than one that an edit has left waiting.
+    #[inline]
+    pub(crate) fn waits(&self, node: NodeKey) -> bool {
+        let left = |u: &Unwritten| u.about.get(node.index as usize).is_some_and(|&n| n != 0);
+        self.unwritten.as_deref().is_some_and(left)
+    }
+
+    /// Every resize whose records are held.
+    pub(super) fn held(&self) -> impl Iterator<Item = &Resize> {
+        let waiting = self.waiting.iter();
+        waiting.flat_map(|resize| core::iter::once(resize).chain(resize.earlier.as_deref()))
     }
 
     /// Drops one waiting record, or a resize that has none left. Returns whether one waited.
@@ -142,13 +230,27 @@ impl Deferred {
             }
         } else {
             arena.release(resize.layout);
-            self.waiting.pop();
+            self.unwritten = None;
+            let earlier = self.waiting.pop().and_then(|resize| resize.earlier);
+            self.waiting.extend(earlier.map(|earlier| *earlier));
         }
         true
     }
 }
 
 impl JobState {
+    /// Before a resize. It records every box anew, so the marks of what waits are not needed.
+    pub(super) fn end_part_written(&mut self) {
+        if self.deferred.unwritten.take().is_some() {
+            #[cfg(debug_assertions)]
+            for resize in &self.deferred.waiting {
+                for rec in resize.records().filter(|rec| !rec.is_written()) {
+                    self.caches.mark_waiting(&rec.child, false);
+                }
+            }
+        }
+    }
+
     /// Drops the resizes of a turn that rolls back, and the layouts that their passes left in
     /// caches. An edit that keeps a text's size changes no epoch above it, so these would stand.
     pub(super) fn drop_resizes_of_turn(&mut self) {
@@ -184,11 +286,19 @@ impl JobState {
     fn replace_records(&self, older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
         let made = older.records().filter(|rec| rec.child_run.is_some());
         let first = made.map(|rec| rec.fragment).min();
+        let mut runs = HashSet::new();
         // The records in `newer` of layouts that `older` can have made, by the layout.
         let mut reused = Vec::new();
         for (i, rec) in newer.records().enumerate() {
             if rec.child_run.is_none() && first.is_some_and(|first| rec.fragment >= first) {
                 reused.push((rec.fragment, i));
+                if older.edited {
+                    // What an edit has recorded names its run in the record of the box only.
+                    let obs = self.caches.observation(&rec.child);
+                    let same =
+                        |obs: &&ObservedNode| obs.accepted() == Some(rec.fragment) && !obs.mixed();
+                    runs.extend(obs.filter(same).map(|obs| obs.run_serial));
+                }
             }
         }
         if reused.is_empty() {
@@ -210,7 +320,6 @@ impl JobState {
             Some(entry.1)
         };
         self.arena.release(older.layout);
-        let mut runs = HashSet::new();
         // The run of the last record, and whether it is kept.
         let mut last = (0, false);
         // A box's answer is recorded after what it asked.
@@ -259,6 +368,13 @@ impl JobState {
         older.records
     }
 
+    /// Before the records of `resize` are read or replaced.
+    fn take_earlier(&self, resize: &mut Resize) {
+        if let Some(earlier) = resize.earlier.take() {
+            self.replace_records(*earlier, resize);
+        }
+    }
+
     /// Keeps the records of a resize the turn made as the turn commits; whether there
     /// was one.
     pub(crate) fn keep_resize_of_turn(&mut self) -> bool {
@@ -268,11 +384,16 @@ impl JobState {
         };
         let mut resize = waiting.swap_remove(i);
         if let Some(i) = waiting.iter().position(|r| r.root == resize.root) {
-            let older = waiting.swap_remove(i);
-            let mut room = self.replace_records(older, &mut resize);
-            if let Some(work) = self.spare_work.as_mut().filter(|_| room.capacity() <= 64) {
-                room.clear();
-                work.cold_obs.records = room;
+            let mut older = waiting.swap_remove(i);
+            self.take_earlier(&mut older);
+            if older.edited {
+                resize.earlier = Some(Box::new(older));
+            } else {
+                let mut room = self.replace_records(older, &mut resize);
+                if let Some(work) = self.spare_work.as_mut().filter(|_| room.capacity() <= 64) {
+                    room.clear();
+                    work.cold_obs.records = room;
+                }
             }
         }
         resize.of_turn = false;
@@ -332,6 +453,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             runs: base..state.pass_serial,
             measured,
             of_turn: true,
+            edited: false,
+            earlier: None,
         };
         let waiting = &mut self.state.deferred.waiting;
         let same = |r: &Resize| r.of_turn && r.root == root;
@@ -343,13 +466,116 @@ impl<T: LayoutTree> Asking<'_, T> {
         self.state.deferred.waiting.push(resize);
     }
 
+    /// Before an edit of `node`: records what the boxes around it asked in a resize that waits. The
+    /// records about other boxes wait on, for `write_asked_by`.
+    pub(crate) fn write_around(&mut self, node: NodeKey) {
+        // With fewer records than this, or half of them to write, writing all is cheaper.
+        const FEW: usize = 64;
+        let tree = self.tree;
+        let around = || core::iter::successors(Some(node), |&at| tree.parent(at));
+        let state = &mut *self.state;
+        if !state.deferred.part_written() {
+            let [resize] = &state.deferred.waiting[..] else {
+                return self.apply_waiting();
+            };
+            let waits = resize.below.len() + resize.records.len();
+            let mut asked = 0;
+            // What stands since before a resize is forgotten from the root down.
+            if resize.of_turn
+                || state.txn.framed
+                || state.stands_anew
+                || resize.measured.is_some()
+                || waits < FEW
+                || around().any(|at| {
+                    asked += tree.children(at).len();
+                    asked * 2 >= waits
+                })
+            {
+                return self.apply_waiting();
+            }
+            let mut resize = state.deferred.waiting.pop().unwrap();
+            state.take_earlier(&mut resize);
+            state.deferred.unwritten = Some(Box::new(Unwritten::new(&resize)));
+            resize.edited = true;
+            #[cfg(debug_assertions)]
+            for rec in resize.records().filter(|rec| !rec.is_written()) {
+                state.caches.mark_waiting(&rec.child, true);
+            }
+            state.deferred.waiting.push(resize);
+        }
+        self.write_asked_by(around());
+    }
+
+    /// Out of line, for the questions of an edit with nothing waiting.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn write_asked_of(&mut self, asker: NodeKey) {
+        self.write_asked_by([asker].into_iter());
+    }
+
+    /// Records what `askers` asked in a resize that an edit has recorded in part. An asker comes
+    /// before the boxes around it: where both asked the same box, the outer one's record holds.
+    /// A rollback of the open turn keeps these records, which are of an earlier one.
+    pub(crate) fn write_asked_by(&mut self, askers: impl Iterator<Item = NodeKey>) {
+        let state = &mut *self.state;
+        let resize = state.deferred.waiting.last_mut().unwrap();
+        let unwritten = state.deferred.unwritten.as_mut().unwrap();
+        let mut taken = Vec::new();
+        askers.for_each(|asker| unwritten.take(asker, &mut taken));
+        if taken.is_empty() {
+            return;
+        }
+        unwritten.left -= taken.len();
+        let all_written = unwritten.left == 0;
+        let earlier = resize.below.len();
+        let [mut below, mut records] = [Vec::new(), Vec::with_capacity(taken.len())];
+        for at in taken {
+            let at = at as usize;
+            let (rec, list) = match at.checked_sub(earlier) {
+                Some(at) => (&mut resize.records[at], &mut records),
+                None => (&mut resize.below[at], &mut below),
+            };
+            unwritten.about[rec.child.index as usize] -= 1;
+            #[cfg(debug_assertions)]
+            state.caches.mark_waiting(&rec.child, false);
+            list.push(rec.take_written());
+        }
+        let Range { start, end } = resize.runs;
+        let active = core::mem::replace(&mut state.txn.active, false);
+        let before = core::mem::replace(&mut state.txn.run_before, start);
+        state.deferred.known = Some(start);
+        self.apply_records(&below, Shared(0, &[], &Default::default()), None);
+        self.state.deferred.known = Some(end);
+        self.apply_records(&records, Shared(start, &[], &Default::default()), None);
+        let state = &mut *self.state;
+        state.deferred.known = None;
+        (state.txn.active, state.txn.run_before) = (active, before);
+        for rec in below.iter().chain(&records).filter(|rec| rec.held) {
+            state.arena.release(rec.fragment);
+        }
+        if all_written {
+            state.deferred.unwritten = None;
+            let resize = state.deferred.waiting.pop().unwrap();
+            state.arena.release(resize.layout);
+        }
+    }
+
     /// Records the resizes that wait. Those of earlier turns are not the open turn's to
     /// undo, unless its frames have recorded already: a rollback then takes both back.
     pub(crate) fn apply_waiting(&mut self) {
         if self.state.deferred.waiting.is_empty() {
             return;
         }
+        self.state.end_part_written();
         let mut waiting = core::mem::take(&mut self.state.deferred.waiting);
+        for resize in &mut waiting {
+            self.state.take_earlier(resize);
+            if !resize.edited {
+                continue;
+            }
+            resize.below.retain(|rec| !rec.is_written());
+            resize.records.retain(|rec| !rec.is_written());
+        }
         waiting.small_sort_by_key(|resize| resize.of_turn);
         let active = self.state.txn.active;
         let framed = active && self.state.txn.framed;

@@ -51,7 +51,7 @@ const actions={
   DrawIndirect:"s.pass.drawIndirect(@Buffer:buffer,$offset)",
   DrawIndexedIndirect:"s.pass.drawIndexedIndirect(@Buffer:buffer,$offset)",
 };
-const optional={CreateMipTexture:'mipCommands',WriteTextureMip:'mipCommands',CreateComputePipeline:'computeCommands',BeginComputePass:'computeCommands',SetComputePipeline:'computeCommands',SetComputeBindGroup:'computeCommands',DispatchWorkgroups:'computeCommands',DispatchWorkgroupsIndirect:'computeCommands',EndComputePass:'computeCommands',ReadBuffer:'computeCommands',CreateTextureViewMip:'computeCommands'};
+const optional={CreateMipTexture:'mipCommands',WriteTextureMip:'mipCommands',CreateComputePipeline:'computeCommands',BeginComputePass:'computeCommands',SetComputePipeline:'computeCommands',SetComputeBindGroup:'computeCommands',DispatchWorkgroups:'computeCommands',DispatchWorkgroupsIndirect:'computeCommands',EndComputePass:'computeCommands',ReadBuffer:'computeCommands',CreateTextureViewMip:'computeCommands',CopyBlocks:'computeCommands',CopyBlockRegion:'computeCommands'};
 const functions=rows.map(([tag,name,fields])=>{
   let body;
   if(actions[name]) {

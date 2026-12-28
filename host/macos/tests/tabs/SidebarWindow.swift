@@ -4,6 +4,7 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView,
       let sidebar = window.contentViewController as? MacTabSidebar
     else { fatalError("missing window or sidebar") }
+    precondition(macCoreOffMain == expectsWorker)
     let test = SidebarChecks(window: window, host: host, sidebar: sidebar)
     let list = test.list
     // AppKit gives a click to the list of the key window on the screen alone.
@@ -43,11 +44,58 @@ extension ExactMacAppDelegate {
     expect(
       host.bounds.height == ExactWindow.openingRect.height, "the page opens at \(host.bounds)")
     let frame = window.frame
+    func checkMinimum(restore: Bool = true) {
+      var small = window.frame
+      small.origin.y = small.maxY - window.minSize.height
+      small.size.height = window.minSize.height
+      window.setFrame(small, display: true)
+      window.layoutIfNeeded()
+      expect(
+        host.frame.height == 360, "minimum page height \(host.frame.height) in \(small.height)")
+      guard restore else { return }
+      window.setFrame(frame, display: true)
+      window.layoutIfNeeded()
+    }
+    checkMinimum()
     let bar: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
     expect(test.items == bar, "\(test.items)")
     expect(
       test.buttons().count == 1 && test.buttons()[0].x < test.edge, "\(test.buttons())")
 
+    func checkTransitions() {
+      test.press("fit")
+      expect(window.minSize.height == 360, "cover minimum \(window.minSize)")
+      checkMinimum(restore: false)
+      let covered = window.frame
+      // The next layout pass can repair a short frame. Check the frame as soon as fit returns.
+      _ = sidebar.fit(window, cover: false)
+      let raised = window.frame
+      expect(
+        raised.height == window.minSize.height && raised.maxY == covered.maxY,
+        "fit left \(raised) at a minimum of \(window.minSize)")
+      _ = sidebar.fit(window, cover: true)
+      checkMinimum(restore: false)
+      test.press("fit")
+      expect(
+        window.minSize.height > 360 && test.items == bar && host.frame.height == 360
+          && window.frame.maxY == covered.maxY,
+        "leaving cover at \(covered) gave page \(host.frame) in \(window.frame)")
+      test.press("change")
+      expect(
+        window.toolbar == nil && window.frame.height == window.minSize.height
+          && host.frame.height == 360 && window.frame.maxY == covered.maxY,
+        "removing the toolbar gave page \(host.frame) in \(window.frame)")
+      let row = window.frame
+      test.press("change")
+      expect(
+        test.items == bar && host.frame.height == 360 && window.frame.maxY == row.maxY,
+        "adding the toolbar at \(row) gave page \(host.frame) in \(window.frame)")
+    }
+    if macCoreOffMain {
+      checkTransitions()
+      window.close()
+      exit(0)
+    }
     // A bundled image has the size and the colours of a symbol.
     func mark(_ row: Int) -> NSImageView {
       (list.view(atColumn: 0, row: row, makeIfNecessary: true) as! NSTableCellView).imageView!
@@ -204,7 +252,12 @@ extension ExactMacAppDelegate {
     }.first
     guard let command else { fatalError("no menu command") }
 
+    checkTransitions()
+    window.setFrame(frame, display: true)
+    window.layoutIfNeeded()
+
     // Without the word the tabs are the row of the page, and the sidebar is gone.
+    test.press("fit")
     test.press("change")
     test.shows(-1, "library", full, "the row of the page")
     expect(
@@ -212,11 +265,14 @@ extension ExactMacAppDelegate {
       "the row does not show")
     expect(!sidebar.validateUserInterfaceItem(command), "an empty sidebar can open")
     expect(window.toolbar == nil, "a window without a sidebar has \(test.items)")
+    checkMinimum()
     expect(top(host) == window.frame.height, "the page does not reach below the title bar")
     test.press("change")
+    test.press("fit")
     expect(top(host) == window.contentLayoutRect.maxY, "the page stays below the title bar")
     expect(window.frame == frame, "the window went from \(frame) to \(window.frame)")
     expect(test.items == bar, "\(test.items)")
+    checkMinimum()
     test.shows(0, "library", narrow, "the sidebar after the row")
 
     // The menu hides the sidebar. The page takes its room and keeps its tab.

@@ -16,7 +16,7 @@ pub use refresh::{bake_app, bake_app_with_warnings, check_refreshes, entries, so
 pub const PROPS_SLOT: &str = "snapshot_props";
 /// Find an activity's typed state slot by this name.
 pub const STATE_SLOT: &str = "snapshot_state";
-pub use activities::{compile_activity, payload_bytes, shape_digest, state_schema};
+pub use activities::{compile_activity, payload_bytes, shape_digest, state_schema, PRESS};
 #[cfg(test)]
 mod activity_tests;
 #[cfg(all(test, unix))]

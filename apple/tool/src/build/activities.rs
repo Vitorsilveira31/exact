@@ -15,7 +15,7 @@ bool exact_session_activity_answer(void *, uint64_t, bool, const uint8_t *, size
 
 /// Admission checks every declaration. Only the entries the app can use reach the
 /// linker, the asset copier and the list of capabilities for signed updates.
-pub(super) fn for_plan<'a>(
+pub(crate) fn for_plan<'a>(
     manifest: &'a contract::Manifest,
     plan: &exact_plan::Plan,
     origin: bool,
@@ -33,6 +33,12 @@ pub(super) fn for_plan<'a>(
         .unwrap()
         .remove("live_activities");
     Cow::Owned(selected)
+}
+
+/// Whether an activity of app.json has buttons.
+pub(super) fn pressed(manifest: &contract::Manifest) -> bool {
+    let rows = manifest.json["live_activities"].as_array();
+    rows.is_some_and(|rows| rows.iter().any(|row| row.get("press").is_some()))
 }
 
 /// What starts an activity of each entry, and whether a push may start it.

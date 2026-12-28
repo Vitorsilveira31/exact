@@ -164,9 +164,11 @@ extension SessionView: UITextViewDelegate {
     return !replaceVerticalBreaks(area, range, text) && !editWhole(area, range, text)
       && textInputPermitsEdit(area, replacing: (range, text))
   }
+  @inline(__always) private func beginKeyboardActions<T>(_ input: T) {}
   func textViewDidBeginEditing(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
     area.setEditingActive(true)
+    beginKeyboardActions(area as UIView)
     textInputDidBegin(area)
   }
   func textViewDidChange(_ textView: UITextView) {
@@ -184,6 +186,7 @@ extension SessionView: UITextViewDelegate {
   func textViewDidEndEditing(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
     area.setEditingActive(false)
+    endEditorActions(area as UIView)
     textInputDidEnd(area)
   }
 }

@@ -1,6 +1,8 @@
 //! The scene rows of a field, a press and a presentation.
 use super::*;
 
+mod gradient;
+
 pub(in super::super) fn field(
     sides: &mut Sides,
     node: u32,
@@ -73,39 +75,6 @@ pub(in super::super) fn press_feedback(
     }
 }
 
-/// The start, the end and the light and dark stops of a layer, as fractions of its box.
-/// A radial layer starts at its centre and ends at the corner of the box its shape fills.
-#[inline]
-fn gradient_layer(
-    fill: &exact_core_plan::paint::LinearFill,
-    [w, h]: [f32; 2],
-) -> ([f32; 4], [exact_scene::GradientRamp; 2]) {
-    #[allow(unused_mut)]
-    let mut line = exact_schema::gradient::line([w, h], fill.axis.map(f32::from_bits), fill.corner);
-    #[cfg(exact_background_layers)]
-    if let Some(shape) = fill.shape() {
-        let [(x, y), radii] = shape.place([w, h], f32::hypot);
-        // A shape without an area paints its last colour (CSS Images 3 §3.2.3).
-        let (rx, ry) = match radii {
-            (rx, ry) if rx > 0. && ry > 0. => (rx, ry),
-            _ => (1e-3, 1e-3),
-        };
-        line = [(x, y), (x + rx, y + ry)];
-    }
-    let [(x, y), (u, v)] = line;
-    let ramps = fill.ramps.each_ref().map(|stops| {
-        let mut ramp = exact_scene::GradientRamp {
-            count: stops.len() as u32,
-            ..Default::default()
-        };
-        for (dest, [pos, c]) in ramp.stops.iter_mut().zip(stops.iter().copied()) {
-            *dest = exact_scene::GradientStop::new(f32::from_bits(pos), c);
-        }
-        ramp
-    });
-    ([x / w, y / h, u / w, v / h], ramps)
-}
-
 pub(in super::super) fn present<const SELECT: u32>(
     core: &exact_core_plan::paint::Reader<'_>,
     sides: &mut Sides,
@@ -117,6 +86,12 @@ pub(in super::super) fn present<const SELECT: u32>(
     paint: Option<&PaintInputs<'_>>,
     presentation: Presentation,
 ) -> Result<(), String> {
+    #[cfg(exact_shared_labels)]
+    if let Some(name) =
+        crate::carried::owned_text(&row.properties, PropId::SharedElement).filter(|s| !s.is_empty())
+    {
+        insert(sides, exact_scene::SharedLabel::new(node), name);
+    }
     // An `iframe` opens its document there.
     if kind == Kind::Scroll || cfg!(exact_reader_place) && kind == Kind::WebView {
         use exact_core_plan::lists::scroll_offset;
@@ -163,7 +138,19 @@ pub(in super::super) fn present<const SELECT: u32>(
         );
     }
     if let Some(enabled) = presentation.selection {
-        side(sides, exact_scene::TextSelection::new(node, enabled.into()));
+        // A reading scope changes selection ownership without adding an accessibility element.
+        let selection = if enabled
+            && !cfg!(exact_android_canvas)
+            && row
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "article")
+        {
+            2
+        } else {
+            enabled.into()
+        };
+        side(sides, exact_scene::TextSelection::new(node, selection));
     }
     // AppKit shares a gesture bridge for swipes and pans.
     if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
@@ -181,18 +168,26 @@ pub(in super::super) fn present<const SELECT: u32>(
     }
     if let Some(fill) = paint.and_then(|p| p.gradient.as_ref()) {
         if w > 0. && h > 0. {
-            let ([x, y, u, v], [light, dark]) = gradient_layer(fill, [w, h]);
+            let border = style.map_or([0.; 4], |s| s.layout_border());
+            let bottom = gradient::layer(fill, [w, h], border);
+            let ([x, y, u, v], [light, dark]) = (bottom.ends, bottom.ramps);
             #[cfg_attr(not(exact_background_layers), allow(unused_mut))]
             let mut row = exact_scene::LinearGradient::new(node, x, y, u, v, light, dark);
             #[cfg(exact_background_layers)]
             {
                 let above = fill.above();
-                row.radial = u32::from(fill.shape().is_some());
                 row.above_count = above.len() as u32;
+                row.stop_source[0] = fill.stop_source();
+                [row.radial, row.conic, row.repeating] = bottom.forms;
                 for (i, (dest, fill)) in row.above.iter_mut().zip(above).enumerate() {
-                    let ([x, y, u, v], [light, dark]) = gradient_layer(fill, [w, h]);
+                    row.stop_source[i + 1] = fill.stop_source();
+                    let layer = gradient::layer(fill, [w, h], border);
+                    let ([x, y, u, v], [light, dark]) = (layer.ends, layer.ramps);
                     *dest = exact_scene::GradientLayer::new(x, y, u, v, light, dark);
-                    row.radial |= u32::from(fill.shape().is_some()) << (i + 1);
+                    let [radial, conic, repeating] = layer.forms.map(|set| set << (i + 1));
+                    row.radial |= radial;
+                    row.conic |= conic;
+                    row.repeating |= repeating;
                 }
             }
             side(sides, row);

@@ -65,6 +65,19 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
+// Only UIKit reads a system role in a bound SVG paint. Tint roles still
+// resolve against the nearest accent and a design override still wins.
+fn vector_roles(plan: &Plan, b: &BindingsRow, column: Column, fallback: Roles) -> Roles {
+    if column == Column::Ios
+        && matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke))
+        && b.direct_text(plan).is_none()
+    {
+        Roles::Vector
+    } else {
+        fallback
+    }
+}
+
 // A class can omit a list's padding on one arm, and a conditional label can choose
 // a section margin. The product parses each arm instead of using the literal metric link.
 pub(super) fn product_literal(
@@ -82,6 +95,7 @@ pub(super) fn product_literal(
     } else {
         Roles::read(None)
     };
+    let allow_roles = vector_roles(plan, b, column, allow_roles);
     // A Mac session opens in the web column.
     let session = if column == Column::Mac {
         Column::Web
@@ -143,6 +157,7 @@ pub(super) fn appkit_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Opt
     let ink = || appkit_metric(plan, b, value, Column::Web);
     product_literal(plan, b, value, Column::Mac, true)
         .or_else(|| grouped_ink(b).then(ink).flatten())
+        .filter(|d| !follows_view(d))
 }
 
 // A bound disabled state can select a grouped colour metric as well as a role.
@@ -268,9 +283,12 @@ pub(super) fn in_column(
 pub(crate) enum Roles {
     /// The scene names every role.
     Scene,
+    Vector,
     /// The scene carries pairs. The engine resolves a role that follows `accent-color`, in a plan
     /// that sets one (LLP 1172.023.000).
-    Accent { macos: bool },
+    Accent {
+        macos: bool,
+    },
 }
 
 impl Roles {
@@ -294,6 +312,11 @@ impl Roles {
     fn keeps(self, plan: &Plan, id: u8) -> bool {
         match self {
             Self::Scene => true,
+            Self::Vector => {
+                Self::pairs(false).keeps(plan, id)
+                    || (!recoloured(plan, id)
+                        && roles::role_of(id).is_some_and(|role| !role.ios.starts_with('@')))
+            }
             Self::Accent { macos } => {
                 accent_use(id, macos).is_some() && !recoloured(plan, id) && has_accent_scope(plan)
             }
@@ -607,7 +630,13 @@ fn set(
         let mut patch = StyleProps::default();
         set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
-            return paint_values::gradient(&patch.background_image).map(Declaration::Gradient);
+            return paint_values::gradient(&patch.background_image, || {
+                value
+                    .as_str()
+                    .and_then(|text| plan.strings.iter().position(|s| s == text))
+                    .map_or(0, |i| i as u32 + 1)
+            })
+            .map(Declaration::Gradient);
         }
         if !patch.mask.has(id) {
             return None;
@@ -721,6 +750,7 @@ fn set(
         K::TextWrapStyle => Some(|p| p.text_wrap_style as u16),
         K::WritingMode => Some(|p| p.writing_mode as u16),
         K::FieldSizing => Some(|p| p.field_sizing as u16),
+        K::ContentTransition => Some(|p| p.content_transition as u16),
         K::TextBoxTrim => Some(|p| p.text_box_trim as u16),
         K::TextBoxEdge => Some(|p| p.text_box_edge as u16),
         K::FontStyle => Some(|p| p.font_style as u16),
@@ -1022,7 +1052,7 @@ pub(super) fn parse_in_column(
     if b.is_style(StyleId::SafeArea) {
         return safe_area(value, column);
     }
-    let allow_roles = Roles::read(Some(column));
+    let allow_roles = vector_roles(plan, b, column, Roles::read(Some(column)));
     // Terminal cells take pairs. The engine resolves the accent under the implied root scope.
     #[cfg(exact_dials)]
     let allow_roles = match column {

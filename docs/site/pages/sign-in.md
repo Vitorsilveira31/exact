@@ -702,7 +702,7 @@ Keep private APIs behind the account server. The server checks the session and a
 
 Declare an account operation such as `exactAccount()` in Contract to enable the cookie session. Configuring `auth.web` alone leaves API requests anonymous.
 
-All visits in one live document share an account. Direct entry waits for confirmation before starting API reads. The publisher refuses snapshots, embedding, fragments, `keep`, `event_streams` and a source that declares the reserved `Exact-Login` header. If it refuses split regions, [set `web_routes.client_shell` to `true`](../../@main/web/REFERENCE.md#loading-client-routes). Routed account pages also refuse `persist`.
+All visits in one live document share an account. Direct entry waits for confirmation before starting API reads. The publisher refuses snapshots, embedding, fragments, `keep`, `event_streams` and a source that declares the reserved `Exact-Login` header. If it refuses split regions, [set `web_routes.client_shell` to `true`](../../@main/web/REFERENCE.md#loading-client-routes). Routed account pages also refuse `persist` and [`restore`](data.md#keep-a-value-with-its-window), so use an ordinary state there.
 
 The same [cookie session protocol](../../@main/contract/reference/APP-JSON.md#web-cookie-sessions) applies with and without routes. Update existing backends before publishing.
 

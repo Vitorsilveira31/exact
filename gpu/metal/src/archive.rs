@@ -279,10 +279,10 @@ fn key_for(
     sha256(&record)
 }
 
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn create(parent: &Path) -> std::io::Result<Self> {
+    pub(super) fn create(parent: &Path) -> std::io::Result<Self> {
         for suffix in 0.. {
             let dir = parent.join(format!(".metal-archive-{}-{suffix}", std::process::id()));
             match fs::create_dir(&dir) {

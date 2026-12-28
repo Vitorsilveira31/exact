@@ -604,3 +604,32 @@ fn losing_focus_cancels_each_queued_contact_at_its_last_position() {
     );
     assert!(w.sim.contact_cancellations().is_empty());
 }
+
+#[test]
+fn foreground_capture_keeps_live_holds_and_replays_posts_once_after_release() {
+    let mut live = world(Seed::None);
+    frame(&mut live, T0);
+    live.admit(key("jump", true, T0 + MS)).unwrap();
+    live.admit(down(T0 + 2 * MS)).unwrap();
+    assert_eq!(frame(&mut live, T0 + 17 * MS).next, Next::Rest);
+    let tick = live.sim.tick();
+    for text in ["inc", "inc"] {
+        live.admit(Input::Post {
+            at: HostTime(T0 + 18 * MS),
+            text,
+        })
+        .unwrap();
+    }
+    let saved = live.capture(Some(WallTime(5 * MS))).unwrap();
+    assert_eq!(live.sim.tick(), tick);
+    let mut cold = ready(made_as(&saved, ID, WallTime(65 * MS), Seed::None));
+    frame(&mut live, T0 + 34 * MS);
+    frame(cold.as_mut(), T0 + 34 * MS);
+    let a = tally(&live.sim);
+    let b = saved_tally(cold.as_mut());
+    assert_eq!((a.jump_held, a.cancels, a.value, a.away), (true, 0, 2, 0));
+    assert_eq!((b.jump_held, b.cancels, b.value, b.away), (false, 1, 2, 60));
+    assert_eq!(a.ticks, b.ticks);
+    assert_eq!(frame(cold.as_mut(), T0 + 51 * MS).next, Next::Rest);
+    assert_eq!(saved_tally(cold.as_mut()), b);
+}

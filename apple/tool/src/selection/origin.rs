@@ -39,6 +39,7 @@ pub(crate) struct OriginArchive {
     pub conditional_pan: bool,
     pub slider_limits: bool,
     pub keyboard_context: bool,
+    pub shared_labels: bool,
     pub suggestions: bool,
 }
 
@@ -56,6 +57,7 @@ impl OriginArchive {
             conditional_pan: exact_core_plan::presentation::conditional_pan(opened.plan()),
             slider_limits: exact_core_plan::slider_limits(opened.plan()),
             keyboard_context: super::keyboard_context(opened.plan()),
+            shared_labels: super::shared_labels(opened.plan()),
             suggestions: super::suggestions(opened.plan()),
             text_language: exact_core_plan::text_language(opened.plan()),
             box_edges: super::box_edges(opened.plan()),

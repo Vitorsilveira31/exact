@@ -33,11 +33,11 @@ use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
     block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
-    fill_minimum, held_max_content_width, is_fit_content, leaf_widths, measure_item_leaf,
-    ratio_minimum, ratio_transfer, root_container_is_simple, row_item_content_width, sides_along,
-    stands_at_its_size, validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox,
-    SimpleItem, SimpleLine, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, ALLOW_ORDER, MAX_INLINE_ITEMS,
-    MAX_VEC_INLINE_ITEMS,
+    fill_minimum, height_sets_width, held_max_content_width, is_fit_content, leaf_widths,
+    measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
+    row_item_content_width, sides_along, stands_at_its_size, validate_flex_children,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK,
+    ALLOW_GRID, ALLOW_LEAF, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -768,6 +768,7 @@ fn solve_simple_flex_items(
                             // Its height, now definite, can give it another width.
                             if stretches_a_ratio(tree, ctx.arena, it.node, true)
                                 || it.prebuilt_proof == HeightProof::Unproved
+                                || height_sets_width(m, ctx, cold, it.node)
                             {
                                 return None;
                             }

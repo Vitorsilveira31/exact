@@ -90,6 +90,11 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
+        ("canOpenURL" | "openURL", _) => {
+            return Err(format!(
+                "The browser cannot report a result for `{name}`. Use `openURL(url)` with the web link."
+            ))
+        }
         ("share", args) => return crate::outbound::share(plan, args),
         ("showFile", [path, title]) => return crate::outbound::show_file(plan, path, title),
         ("copyText", [text]) if plan.facts.modules.copies => {
@@ -204,6 +209,7 @@ pub(crate) fn lower(
         ("motion", [_]) => return Ok("browserCommands.still??=beginStill();".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
+        ("removeAllRanges", []) => return Ok("browserCommands.push([clearSelection]);".into()),
         ("focus" | "selectText", _) => {
             return Err(format!("browser Command {name} needs one element id"))
         }

@@ -14,7 +14,8 @@ use refused::{guards_around, not_refused};
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
-    route_resource_lookup_expr, route_visits_expr, visit_inputs, zero_expr_for_type,
+    restoration_errors, route_resource_lookup_expr, route_visits_expr, visit_inputs,
+    zero_expr_for_type,
 };
 
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.

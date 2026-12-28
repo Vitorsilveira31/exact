@@ -44,7 +44,9 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "panes",
     "pointer",
     "press",
+    "quick-actions",
     "reader",
+    "restoration",
     "reveal",
     "scroll",
     "search",
@@ -53,6 +55,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "sheet-stops",
     "spotlight",
     "title",
+    "url-result",
 ];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
@@ -1136,4 +1139,60 @@ fn swift_reads_sparse_tables_only_through_accessors() {
             );
         }
     }
+}
+
+#[test]
+fn reader_restoration_checks_the_fence_and_waits_for_placement() {
+    let app = include_str!("../swift/App.swift");
+    let host = include_str!("../restoration/RestoringWindowHost.swift");
+    let take = include_str!("../swift/ApplierTake.swift");
+    let ordered = |source: &str, steps: &[&str]| {
+        let mut rest = source;
+        for step in steps {
+            rest = rest
+                .split_once(step)
+                .unwrap_or_else(|| panic!("missing or early {step}"))
+                .1;
+        }
+    };
+    ordered(
+        part(
+            app,
+            "func sceneWillEnterForeground",
+            "func sceneDidDisconnect",
+        ),
+        &["syncWindowAuthFence()", "resumeRestoration(screen, scene)"],
+    );
+    ordered(
+        host,
+        &[
+            "guard super.restoreActivity(view, activity)",
+            "interval.prepareForReturn()",
+            "screen.restorationActivity != nil",
+            "screen.view.layoutIfNeeded()",
+            "syncWindowAuthFence()",
+            "host.interval.enter(",
+            "exact_session_restoration_ticket(session)",
+            "scene.extendStateRestoration()",
+            "scene.completeStateRestoration()",
+        ],
+    );
+    ordered(
+        take,
+        &[
+            "guard let raw = taken else",
+            "settleRestoration(self)",
+            "try apply(revision)",
+            "refuse(message)",
+            "if retry",
+            "else {",
+            "settleRestoration(self)",
+            "self.layoutIfNeeded()",
+            "applyListPlacementsHook(self)",
+            "self.acknowledgement = nil",
+            "if !tookOwnerLayout && !flushedButtonFaces",
+            "else if self.acknowledgement == nil",
+            "settleRestoration(self)",
+        ],
+    );
 }

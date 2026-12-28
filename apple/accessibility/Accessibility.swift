@@ -142,7 +142,7 @@ import UIKit
       let previous = presentedStates.updateValue(state, forKey: id) ?? 0
       var traits = role.access?.traits ?? role.traits(for: n.kind)
       traits.formUnion(stateTraits(state))
-      if n.flags & SceneFlag.disabled != 0 {
+      if n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view) {
         traits.insert(.notEnabled)
       }
       if role == .option,
@@ -830,6 +830,7 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
+@inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
 @MainActor private func authoredValue(_: some UIView, _: UInt32) -> String? { nil }
 private func refreshAccessDetails(_: some UIView) {}

@@ -7,6 +7,10 @@ const MARKDOWN: &str = "          text block.body markup=\"markdown\"\n";
 const FIX: &str = "; read an ungated baked resource's list field directly or use constant Markdown";
 
 fn refuses(program: &str, cause: &str) {
+    refuses_markup(program, &format!("Row Markdown {cause}{FIX}"));
+}
+
+fn refuses_markup(program: &str, message: &str) {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
@@ -26,11 +30,10 @@ fn refuses(program: &str, cause: &str) {
             development,
             fragment: None,
         });
-        let message = format!("Row Markdown {cause}{FIX}");
         assert_eq!(result.exit_code, 1, "{:?}", result.findings);
         assert_eq!(result.findings.len(), 1, "{:?}", result.findings);
         let finding = &result.findings[0];
-        assert_eq!(finding.id, "web.static-required", "{cause}: {finding:?}");
+        assert_eq!(finding.id, "web.static-required", "{finding:?}");
         assert_eq!(finding.message, message);
         let range = finding.range.as_ref().unwrap();
         let line = program
@@ -55,6 +58,43 @@ fn refuses(program: &str, cause: &str) {
         );
         assert!(!out.exists());
     }
+}
+
+#[test]
+fn a_row_dependent_markup_mode_explains_how_to_use_fixed_modes() {
+    const ROW: &str = "text entry.body markup=(entry.formatted ? \"markdown\" : \"none\")";
+    let entry = "type Entry = { id: number, body: string, formatted: bool }\n";
+    let view = "  view:\n    column:\n      for entry in";
+    let message = concat!(
+        "The web needs literal `markup=\"markdown\"` on the Markdown element. ",
+        "Use separate `if` branches and omit `markup` in the plain text branch. ",
+        "In a list row, the branches need a live resource and ",
+        "`\"web_live_markdown\": true` in app.json."
+    );
+    let state = format!("{entry}component Reader:\n  state entries: Entry[] = [Entry(id=1, body=\"**Answer**\", formatted=true)]\n{view} entries key=entry.id:\n        {ROW}\n");
+    refuses_markup(&state, message);
+
+    let live = format!("{entry}type Reply = {{ entries: Entry[] }}\nsource chat() -> Reply:\n  url \"https://reader.example/chat\"\n  live\ncomponent Reader:\n  resource reply = chat() as shape Reply\n{view} reply.entries key=entry.id:\n        ");
+    refuses_markup(&format!("{live}{ROW}\n"), message);
+
+    // The spelling that the message gives.
+    let app = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/hello/app.json")).unwrap();
+    manifest["web_live_markdown"] = true.into();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        format!("{live}if entry.formatted:\n          text entry.body markup=\"markdown\"\n        else:\n          text entry.body\n"),
+    )
+    .unwrap();
+    let result = build(&Build {
+        app: app.path().into(),
+        out: app.path().join("out"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
 
 fn refuses_bound_motion(name: &str) {

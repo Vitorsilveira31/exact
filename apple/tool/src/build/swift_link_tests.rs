@@ -1152,6 +1152,10 @@ component App:
             linked("tabs/TabBarHost.swift")
         );
         assert_eq!(
+            linked("tabs/SidebarSections.swift"),
+            dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
+        );
+        assert_eq!(
             linked("tabs/SeparateTab.swift"),
             dynamic_core || source.contains("tabPlacement")
         );
@@ -1170,6 +1174,8 @@ component App:
                 ),
         )
     };
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    assert!(selects(favorites, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
     assert_eq!(selects(&page(""), true), (true, true, true));
     let plain = page("");
@@ -1470,4 +1476,15 @@ fn device_push_entitlement_tracks_the_signing_environment() {
             .plist(false)
             .contains(&format!("<string>{expected}</string>")));
     }
+}
+
+#[test]
+fn activity_press_parameters_keep_reflection_in_release() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let mut own = Selected::of(&BuildAction::Link);
+    own.activity_presses = true;
+    let flags = super::macos_release_swift_flags(own.has_intent_parameters());
+    assert!(!flags
+        .iter()
+        .any(|flag| flag == "-disable-reflection-metadata"));
 }

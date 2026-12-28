@@ -401,7 +401,9 @@ internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
 
 internal fun SceneState.beginFieldMounts(whole: Boolean): Map<Int, Int>? {
     autofocusRequests = null
-    // A theme refresh replaces the scene objects without remounting the editors.
+    if (KEY_SURFACES) newKeys.clear()
+    // A theme refresh replaces the scene objects without remounting the elements.
+    if (whole && KEY_SURFACES) return nodes.mapValues { it.value.generation }
     if (!whole || editableIds.isEmpty()) return null
     return editableIds.associateWith { nodes.getValue(it).generation }
 }

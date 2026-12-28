@@ -145,9 +145,15 @@ fn gesture_samples_and_motion_channels_link_only_together() {
         SwiftHooks {
             gestures,
             motion,
+            scroll_timelines: motion,
             ..SwiftHooks::default()
         }
         .emit(&mut links);
+        assert_eq!(links.contains("func gestureDragOffset("), motion);
+        assert_eq!(
+            links.contains("GestureSessionHost.photo("),
+            gestures && motion
+        );
         assert_eq!(links.contains("func gestureMotionPose("), motion);
         assert_eq!(links.contains("func gestureMotionTarget("), motion);
         assert_eq!(links.contains("func gestureMotionVisual("), gestures);
@@ -764,5 +770,25 @@ fn inset_clip_shares_one_activation_per_control_with_press_detail() {
         }
         assert_eq!(links.contains("guard hasLeafClip(self)"), !press_activation);
         assert!(links.contains("leafClipContains(self, point)"));
+    }
+}
+
+#[test]
+fn a_button_with_a_menu_has_one_activation_that_opens_it_first() {
+    let menu = include_str!("../../../swift/ButtonMenu.swift");
+    assert!(!menu.contains("override func accessibilityActivate"));
+    for (inset_clip, press_activation) in [(false, false), (true, false), (false, true)] {
+        let hooks = SwiftHooks {
+            button: true,
+            button_menus: true,
+            inset_clip,
+            press_activation,
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let method = "extension SceneButton {\n  override func accessibilityActivate() -> Bool {\n    if opensButtonMenu(self) { return true }\n";
+        assert_eq!(links.matches(method).count(), 1);
+        assert_eq!(links.matches("opensButtonMenu").count(), 1);
     }
 }

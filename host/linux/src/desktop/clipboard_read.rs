@@ -1,5 +1,7 @@
 //! Answer the clipboard package in the window that sent the call (LLP 1172.008 E3).
 use crate::providers::{Json, Notice, Package, Sender};
+#[cfg(feature = "clipboard-image")]
+use exact_module_schema::local::clipboard::WRITE_IMAGE;
 use exact_module_schema::local::clipboard::{CHANGES, MAX_READ_BYTES, READ_TEXT};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::{
@@ -10,6 +12,8 @@ use gtk4::{gdk, glib, prelude::*, Window};
 use serde_json::json;
 use std::time::Duration;
 
+#[cfg(feature = "clipboard-image")]
+pub(super) mod image;
 #[cfg(feature = "clipboard-rich")]
 mod rich;
 
@@ -26,22 +30,35 @@ impl Package {
 pub(super) struct Reads {
     pub requests: UnboundedReceiver<Notice>,
     pub wait: Duration,
+    #[cfg(feature = "clipboard-image")]
+    pub pictures: image::Pictures,
 }
 
 impl Reads {
     pub fn new(requests: UnboundedReceiver<Notice>) -> Self {
         let wait = WAIT;
-        Self { requests, wait }
+        Self {
+            requests,
+            wait,
+            #[cfg(feature = "clipboard-image")]
+            pictures: Default::default(),
+        }
     }
 
     /// Starts the calls in their order, and answers each read when its text arrives, whatever
     /// the window shows meanwhile. `write` does the calls that have no operation here.
     pub async fn serve(self, parent: &Window, write: impl Fn(Notice)) {
         let (wait, write) = (self.wait, &write);
+        #[cfg(feature = "clipboard-image")]
+        let pictures = &self.pictures;
         let answer = |notice| async move {
             let mut request = match notice {
                 Notice::Read(request) => request,
-                notice => return write(notice),
+                notice => {
+                    #[cfg(feature = "clipboard-image")]
+                    pictures.supersede();
+                    return write(notice);
+                }
             };
             if request.operation == CHANGES {
                 if let Some(page) = request.sender().filter(|_| request.live()) {
@@ -55,6 +72,13 @@ impl Reads {
             } else if request.operation == READ_TEXT {
                 text(parent, wait).await.map(|text| json!({ "text": text }))
             } else {
+                #[cfg(feature = "clipboard-image")]
+                if request.operation == WRITE_IMAGE {
+                    let result = pictures.write(parent, &request).await;
+                    return request.finish(result);
+                }
+                #[cfg(feature = "clipboard-image")]
+                pictures.supersede();
                 #[cfg(feature = "clipboard-rich")]
                 let result = rich::write(parent, &request.operation, &request.arguments);
                 #[cfg(not(feature = "clipboard-rich"))]
@@ -357,7 +381,13 @@ mod tests {
         }
         until("the owner", || !clipboard.formats().mime_types().is_empty());
         let mut kinds = serde_json::Map::new();
-        for kind in ["text/uri-list", "text/html", "text/plain;charset=utf-8"] {
+        let kinds_read = [
+            "text/uri-list",
+            "text/html",
+            "text/plain;charset=utf-8",
+            "image/png",
+        ];
+        for kind in kinds_read {
             if !clipboard.formats().contain_mime_type(kind) {
                 continue;
             }
@@ -370,8 +400,11 @@ mod tests {
                     .await
             };
             let bytes = glib::MainContext::default().block_on(read).unwrap();
-            let text = String::from_utf8(bytes.to_vec()).unwrap();
-            kinds.insert(kind.into(), text.into());
+            let held = match String::from_utf8(bytes.to_vec()) {
+                Ok(text) => text.into(),
+                Err(_) => json!(&bytes[..]),
+            };
+            kinds.insert(kind.into(), held);
         }
         std::fs::write(file, Json::Object(kinds).to_string()).unwrap();
     }
@@ -414,7 +447,13 @@ mod tests {
             let mut calls =
                 Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
             let registry = views::Registry::bind(&plan, &calls, &[]).unwrap();
-            let inbox = editor::Inbox::connect(&mut calls, &[], &registry).unwrap();
+            #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
+            let mut inbox = editor::Inbox::connect(&mut calls, &[], &registry).unwrap();
+            #[cfg(feature = "clipboard-image")]
+            if app == "image" {
+                let reads = inbox.as_mut().unwrap().reads.as_mut().unwrap();
+                reads.pictures = image::tests::pictures(&plan);
+            }
             let foreground = calls.foreground.clone();
             let window = Window::new();
             focus(&window);
@@ -531,6 +570,47 @@ mod tests {
         clipboard.set_texture(&picture);
         page.shows("offered", "image");
         assert!(!page.has("paste"));
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display with xdotool"]
+    #[cfg(feature = "clipboard-image")]
+    fn another_app_reads_a_copied_picture_without_its_metadata() {
+        if let Some(file) = std::env::var_os(READER) {
+            return read_as_another_app(&file);
+        }
+        let page = Page::open("image");
+        let clipboard = page.window.clipboard();
+        let name = "desktop::clipboard_read::tests::another_app_reads_a_copied_picture_without_its_metadata";
+        // The photo is stored on its side, 32 by 16 pixels, with red to the left of blue.
+        for (button, size, first, last) in [
+            ("photo", (16, 32), [255, 0, 0], [0, 0, 255]),
+            ("badge", (2, 1), [255, 0, 0], [0, 255, 0]),
+        ] {
+            clipboard.set_text("Tea");
+            page.press(button);
+            until(button, || {
+                clipboard.formats().contain_mime_type("image/png")
+            });
+            let held = found(name);
+            let kinds: Vec<_> = held.as_object().unwrap().keys().collect();
+            assert_eq!(kinds, ["image/png"]);
+            let png: Vec<u8> = serde_json::from_value(held["image/png"].clone()).unwrap();
+            let text = String::from_utf8_lossy(&png);
+            for private in ["taken at home", "private note", "eXIf", "tEXt"] {
+                assert!(!text.contains(private), "{button} holds {private}");
+            }
+            let mut picture = png::Decoder::new(std::io::Cursor::new(&png))
+                .read_info()
+                .unwrap();
+            assert_eq!(picture.info().size(), size, "{button}");
+            let mut pixels = vec![0; picture.output_buffer_size().unwrap()];
+            picture.next_frame(&mut pixels).unwrap();
+            for (corner, wanted) in [(&pixels[..3], first), (&pixels[pixels.len() - 3..], last)] {
+                let near = corner.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) < 8);
+                assert!(near, "{button}: {corner:?} is not {wanted:?}");
+            }
+        }
     }
 
     #[gtk4::test]

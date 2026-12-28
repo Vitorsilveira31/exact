@@ -2,13 +2,18 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+func imageDataHeader(_ name: String) -> (String, Substring.UTF8View)? {
+  let bytes = name.utf8.drop(while: { $0 == UInt8(ascii: " ") })
+  let header = String(decoding: bytes.prefix(ImagePixels.headerLimit), as: UTF8.self).lowercased()
+  guard header.hasPrefix("data:") else { return nil }
+  return (header, bytes)
+}
+
 // Only ordinary asset names fall through to bundle lookup. Keep the payload out of errors.
 func imageDataURL(_ name: String, limit: Int, capture: (Data) -> Void = { _ in }) throws
   -> CGImageSource?
 {
-  let bytes = name.utf8.drop(while: { $0 == UInt8(ascii: " ") })
-  let header = String(decoding: bytes.prefix(ImagePixels.headerLimit), as: UTF8.self).lowercased()
-  guard header.hasPrefix("data:") else { return nil }
+  guard let (header, bytes) = imageDataHeader(name) else { return nil }
   guard let prefix = ImagePixels.dataHeaders.first(where: { header.hasPrefix($0) }) else {
     throw URLError(.unsupportedURL)
   }

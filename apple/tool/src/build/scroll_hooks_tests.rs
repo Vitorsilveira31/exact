@@ -87,6 +87,10 @@ component App:
         assert!(source.contains(text));
         refused(&source.replace(text, with))
     };
+    let handles = include_str!("../../tests/gestures/gesture-timing/app.contract");
+    assert_eq!(refused(handles), "");
+    let unrelated = handles.replace(r#"id="image""#, r#"id="other""#);
+    assert!(refused(&unrelated).contains("would stand still"));
     assert_eq!(refused(source), "");
     assert_eq!(without("0px 64px", "0px -64px"), "");
     assert_eq!(

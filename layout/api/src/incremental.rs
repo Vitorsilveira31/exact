@@ -667,6 +667,13 @@ impl LayoutJob {
         self.ensure_txn_turn();
     }
 
+    /// The same, where the edit changes what `node` holds and no other box.
+    fn begin_edit_in(&mut self, node: NodeKey) {
+        self.state.placed.get_mut().clear();
+        self.asking().write_around(node);
+        self.ensure_txn_turn();
+    }
+
     /// Begin a transactional turn. All `txn_*` mutations and `txn_revalidate_roots`
     /// calls until `commit_txn` or `rollback_txn` can be undone in O(touched).
     pub fn begin_txn(&mut self) {
@@ -908,7 +915,7 @@ impl LayoutJob {
         if !self.tree.has_source(key, source.as_ref()) {
             in_turn!(self, "txn_set_leaf");
         }
-        self.begin_edit();
+        self.begin_edit_in(key);
         self.state.bookmarks.remove(&self.state.arena, &key);
         // Its epoch tells it from the memo of the new source: see `keeps_widths`.
         if self.tree.epoch(key) == self.tree.turn() {
@@ -951,7 +958,7 @@ impl LayoutJob {
             return;
         }
         in_turn!(self, "txn_set_text_style");
-        self.begin_edit();
+        self.begin_edit_in(key);
         self.use_calculations(|tree, count| {
             count(Use::Attached, Lengths::Text(&style));
             count(Use::Detached, Lengths::Text(tree.text_style(key)));
@@ -981,7 +988,7 @@ impl LayoutJob {
             return;
         }
         in_turn!(self, "txn_set_paragraph_limit");
-        self.begin_edit();
+        self.begin_edit_in(key);
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         if self.state.txn.active && !self.state.txn.inserted(key) {
@@ -1001,7 +1008,7 @@ impl LayoutJob {
             return;
         }
         in_turn!(self, "txn_set_text");
-        self.begin_edit();
+        self.begin_edit_in(key);
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         if self.state.txn.saves_fields(key) {

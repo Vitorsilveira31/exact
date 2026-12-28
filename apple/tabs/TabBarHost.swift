@@ -3,13 +3,41 @@ import UIKit
 
 @inline(__always) private func nativeViewsShown(_: some UIView) {}
 
-@MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
+@MainActor func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
 
 // Apps with `toolbarPlacement="sidebar-adaptable"` link SidebarTabs.swift.
 @available(iOS 18.0, *)
 @MainActor @inline(__always) private func placeTabs(_ tabs: UITabBarController, _: some Any) {
   if tabs.mode != .tabBar { tabs.mode = .tabBar }
 }
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func sidebarRoots(_: some UIViewController, _ tabs: [UITab])
+  -> [UITab]
+{ tabs }
+
+@MainActor @inline(__always) private func sidebarPage(_: some UIView, _ slot: UIViewController)
+  -> UIViewController
+{ slot }
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func sidebarDestination(
+  _: some NSObject, _: UITabBarController, _ root: UITab
+)
+  -> UITab
+{ root }
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func followSidebar(_: some NSObject, _: UITab) {}
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func restoreSidebarSlot(
+  _: some NSObject, _: UITab, _: UIViewController
+) {}
+
+@MainActor @inline(__always) private func tabSlot(
+  _: some NSObject, _ page: UIViewController?
+) -> UIViewController? { page }
 
 @MainActor @inline(__always) private func keepsTabs(_: some Any) -> Bool { false }
 
@@ -310,10 +338,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     // Keep the last rendered frame on the outgoing slot until UIKit retires it.
     if let previous, previous !== destination, !entered,
       let transition = tbc.transitionCoordinator, transition.isAnimated,
-      transition.viewController(forKey: .from) === previous,
-      transition.viewController(forKey: .to) === destination,
-      let source = previous.viewIfLoaded, source.window != nil,
-      let preview = preview(of: source, in: source)
+      let preview = crossfadePreview(
+        from: transition.viewController(forKey: .from), to: transition.viewController(forKey: .to),
+        previous: previous, destination: destination)
     {
       transition.animate(alongsideTransition: nil) { _ in preview.removeFromSuperview() }
     }
@@ -359,7 +386,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   // so the inner controller never inherits clearance for both bars.
   private func syncMore(_ slot: UIViewController, detail: Bool) {
     guard let more = slot.navigationController, more === tabController?.moreNavigationController,
-      more.topViewController === slot, more.isNavigationBarHidden != detail
+      tabSlot(self, more.topViewController) === slot, more.isNavigationBarHidden != detail
     else { return }
     more.setNavigationBarHidden(detail, animated: false)
     if detail { more.viewIfLoaded?.layoutIfNeeded() }
@@ -582,7 +609,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     animated: Bool
   ) {
     guard !updating, let tbc = tabController, navigationController === tbc.moreNavigationController,
-      let idx = slotControllers.firstIndex(where: { $0 === viewController }),
+      let slot = tabSlot(self, viewController),
+      let idx = slotControllers.firstIndex(of: slot),
       idx != selectedTabIndex
     else { return }
     _ = sendTabPress(at: idx)
@@ -594,17 +622,23 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool
   {
     if updating { return true }
+    if tab.parent != nil {
+      followSidebar(self, tab)
+      return false
+    }
     guard let idx = tabBarController.tabs.firstIndex(where: { $0 === tab }),
       idx < currentItems.count
     else { return false }
-    return dispatchTabPress(at: idx, in: tabBarController)
+    guard dispatchTabPress(at: idx, in: tabBarController) else { return false }
+    restoreSidebarSlot(self, tab, slotControllers[idx])
+    return true
   }
 
   func tabBarController(
     _ tabBarController: UITabBarController, shouldSelect viewController: UIViewController
   ) -> Bool {
     if updating { return true }
-    guard let idx = slotControllers.firstIndex(where: { $0 === viewController }),
+    guard let slot = tabSlot(self, viewController), let idx = slotControllers.firstIndex(of: slot),
       idx < currentItems.count
     else { return false }
     return dispatchTabPress(at: idx, in: tabBarController)
@@ -700,7 +734,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     return nil
   }
 
-  private func decodeTabBarItemSpec(_ raw: String) -> (String, String, String) {
+  func decodeTabBarItemSpec(_ raw: String) -> (String, String, String) {
     let bytes = Array(raw.utf8)
     var pos = 0
     func readField() -> String {
@@ -764,7 +798,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     return specs
   }
 
-  private func tabTestIdentifier(_ session: SessionView, _ id: UInt32) -> String? {
+  func tabTestIdentifier(_ session: SessionView, _ id: UInt32) -> String? {
     #if TEST_IDENTIFIERS
       let raw = session.testIdentifier(id)
       return (raw?.isEmpty == false) ? raw : nil
@@ -928,7 +962,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         }
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
           if let index = former[idx] { return tbc.tabs[index] }
-          let vc = slotControllers[idx]
+          let vc = sidebarPage(session, slotControllers[idx])
           let img = tabImage(spec.symbol)
           let title = spec.barTitle(for: img)
           let tab: UITab
@@ -954,7 +988,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           vc.tabBarItem.accessibilityIdentifier = spec.identifier
           return tab
         }
-        tbc.tabs = uiTabs
+        tbc.tabs = sidebarRoots(tbc, uiTabs)
         if let scene = session.snapshot { separateSearchTab(tbc, scene, items) }
         if let barItems = authoredItems(in: tbc) {
           for (idx, spec) in items.enumerated() where idx < barItems.count {
@@ -1043,8 +1077,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let select: () -> Void
     if #available(iOS 18.0, *) {
       guard tbc.tabs.indices.contains(index) else { return }
-      let tab = tbc.tabs[index]
-      guard tbc.selectedViewController !== slotControllers[index] else { return }
+      let tab = sidebarDestination(self, tbc, tbc.tabs[index])
+      guard tbc.selectedTab !== tab else { return }
       select = { tbc.selectedTab = tab }
     } else {
       guard tbc.selectedIndex != index else { return }
@@ -1066,10 +1100,20 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
   }
 
+  func crossfadePreview(
+    from: UIViewController?, to: UIViewController?, previous: UIViewController,
+    destination: UIViewController
+  ) -> UIView? {
+    guard tabSlot(self, from) === previous, tabSlot(self, to) === destination,
+      let source = previous.viewIfLoaded, source.window != nil
+    else { return nil }
+    return preview(of: source, in: source)
+  }
+
   private func activeContainerController(in tbc: UITabBarController) -> UIViewController? {
-    if let visible = tbc.selectedViewController { return visible }
+    if let visible = tbc.selectedViewController { return tabSlot(self, visible) }
     if #available(iOS 18.0, *) {
-      if let vc = tbc.selectedTab?.viewController { return vc }
+      if let vc = tbc.selectedTab?.viewController { return tabSlot(self, vc) }
       if let selected = tbc.selectedTab,
         let idx = tbc.tabs.firstIndex(where: { $0 === selected }),
         idx < slotControllers.count

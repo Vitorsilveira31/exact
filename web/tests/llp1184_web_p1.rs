@@ -708,7 +708,7 @@ component App:
         "stamp() must still compare against live routeAddress(), not initUrl"
     );
     assert!(
-        html.contains("routeURL(initUrl,true)"),
+        html.contains("const d=routeURL(initUrl.replace("),
         "routeOpen() must be pinned to initUrl"
     );
 }

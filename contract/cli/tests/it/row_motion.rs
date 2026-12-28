@@ -1,4 +1,4 @@
-//! `lower-row-motion`: a layout transition on a row that a virtualized list places at once.
+//! `lower-row-motion`: a layout transition on a virtualized row has a platform fallback.
 
 fn said(view: &str) -> Vec<(u32, u32)> {
     let source = format!(
@@ -19,7 +19,13 @@ component Row(name: string):
     let (result, warnings) = contract::compile_warned(&source);
     result.unwrap_or_else(|e| panic!("{e}\n{source}"));
     let named = warnings.iter().filter(|w| w.id == "lower-row-motion");
-    named.map(|w| (w.span.line, w.span.col)).collect()
+    named
+        .map(|w| {
+            assert!(w.message.contains("iOS and macOS slide keyed rows"));
+            assert!(w.message.contains("web and Android"));
+            (w.span.line, w.span.col)
+        })
+        .collect()
 }
 
 fn list(row: &str) -> String {

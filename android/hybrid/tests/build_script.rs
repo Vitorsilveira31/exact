@@ -1228,6 +1228,7 @@ echo "$f"
             "has_pointer_events",
             "press/PointerInput.kt",
         ),
+        ("PointersStub.kt", "has_pointers", "window/Pointers.kt"),
         (
             "TileReorderStub.kt",
             "has_tile_reorder",

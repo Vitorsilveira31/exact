@@ -87,7 +87,13 @@ impl SwiftHooks {
         self.field_selection = self.field && enabled(selection::field_selection);
         config.selection_events = self.field_selection;
         self.selection_actions = self.field && enabled(selection::selection_actions);
-        sources.swift(self.selection_actions, "scene/ActionButtons");
+        self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
+        let actions = self.selection_actions || self.keyboard_actions;
+        let scan = self.field && enabled(selection::scan_text);
+        sources.swift(scan, "keyboard/ScanText");
+        sources.swift(actions || scan, "scene/ActionButtons");
+        sources.swift(actions && config.text_ranges, "selection/PressRange");
+        sources.swift(self.keyboard_actions, "keyboard/KeyboardActions");
         sources.swift(self.selection_actions, "selection/SelectionActions");
         config.writing_suggestions = self.select_typing(plan, reloadable);
         config.composition =
@@ -107,7 +113,10 @@ fn field_sources(
     reloadable: bool,
 ) -> (CoreArchivePlan, Vec<PathBuf>, SwiftHooks) {
     let commands = super::super::sharing::select(plan, canvas, false, reloadable).unwrap();
-    let mut config = CoreArchivePlan::default();
+    let mut config = CoreArchivePlan {
+        text_ranges: commands.text_ranges,
+        ..Default::default()
+    };
     let mut sources = Vec::new();
     let mut hooks = SwiftHooks {
         field: commands.field,
@@ -232,5 +241,46 @@ fn keyboard_context_emits_the_override_and_reader_together() {
             swift.contains("override var textInputContextIdentifier"),
             selected
         );
+    }
+}
+
+#[test]
+fn keyboard_actions_link_without_selection_or_command_menus() {
+    let source = include_str!("../../tests/fields/field-actions.contract");
+    for (attribute, keyboard, menu) in [
+        (r#"toolbarPlacement="keyboard""#, true, false),
+        (r#"-exact-menu="selection""#, false, true),
+    ] {
+        let plan = contract::compile(&source.replace(r#"toolbarPlacement="keyboard""#, attribute))
+            .unwrap();
+        let (_, sources, hooks) = field_sources(&plan, false, false);
+        assert_eq!(hooks.selection_actions, menu);
+        assert!(sources.iter().any(|p| p.ends_with("PressRange.swift")));
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("KeyboardActions.swift")),
+            keyboard
+        );
+        assert!(!selection::menu_commands(&plan));
+        assert!(selection::native_hints(&plan));
+    }
+}
+
+#[test]
+fn scan_text_links_only_the_camera_recipient_and_field_binding() {
+    let scan = include_str!("../../tests/fields/scan-text.contract");
+    let plain = scan
+        .lines()
+        .filter(|s| !s.contains("commandfor"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (source, enabled) in [(scan, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let (_, sources, _) = field_sources(&plan, false, false);
+        let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(linked("ScanText.swift"), enabled);
+        assert_eq!(linked("ActionButtons.swift"), enabled);
+        assert!(!linked("KeyboardActions.swift") && !linked("SelectionActions.swift"));
+        assert!(!selection::menu_commands(&plan));
+        assert!(exact_core_link::admit_ios(&plan, false).is_ok());
     }
 }

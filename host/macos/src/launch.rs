@@ -45,7 +45,7 @@ pub(crate) fn sources(app: &Path, names: &[String]) -> Result<Vec<PathBuf>, Stri
     Ok(sources)
 }
 
-pub(crate) fn emit(names: &[String], swift: &mut String) {
+pub(crate) fn emit(names: &[String], modules: bool, swift: &mut String) {
     const STUB: &str = r#"
 struct MacLaunchParts {
   @inline(__always) static func registerDefaults() {}
@@ -54,13 +54,31 @@ struct MacLaunchParts {
   @inline(__always) func stop() {}
 }
 "#;
-    if names.is_empty() {
+    if names.is_empty() && !modules {
         return swift.push_str(STUB);
     }
     swift.push_str(include_str!("../swift/Launch.swift"));
+    if modules {
+        swift.push_str(
+            r#"
+private enum MacModuleLaunchPart: ExactLaunchPart {
+  static func launch() throws -> () -> Void {
+    guard let app = NSApp.delegate else { throw CocoaError(.executableLoad) }
+    launchAppModules(AppModuleHost.owned(by: app))
+    return { [weak app] in
+      if let app { AppModuleHost.detach(from: app) }
+    }
+  }
+}
+"#,
+        );
+    }
     swift.push_str("\nprivate let macLaunchParts: [ExactLaunchPart.Type] = [\n");
     for name in names {
         swift.push_str(&format!("  {}Launch.self,\n", pascal_slug(name)));
+    }
+    if modules {
+        swift.push_str("  MacModuleLaunchPart.self,\n");
     }
     swift.push_str("]\n");
 }

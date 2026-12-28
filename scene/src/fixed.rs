@@ -1,6 +1,7 @@
 //! Where a host draws a `position="fixed"` box, which the scene keeps under the box it is
 //! written in.
-use crate::{PaintOrder, Snapshot};
+use crate::{PaintOrder, Side, Sides, Snapshot};
+use std::borrow::Cow;
 
 /// `PaintOrder.policy`: bit 0 says that only the host makes the node a stacking context.
 /// Bit 1 says that the node stays in place while the box that draws it scrolls. The bits
@@ -43,10 +44,33 @@ impl Fixed {
     }
 }
 
+/// The children that `id` draws: its own, without the fixed boxes that another box draws,
+/// and the fixed boxes that it holds, each after the child that it is written in.
+pub fn drawn<'a>(fixed: &[Fixed], id: u32, own: &'a [u32]) -> Cow<'a, [u32]> {
+    let involved = |f: &Fixed| f.path.first() == Some(&id) || f.holder() == Some(id);
+    if !fixed.iter().any(involved) {
+        return own.into();
+    }
+    let mut children = Vec::with_capacity(own.len() + fixed.len());
+    for &child in own {
+        let moved = |f: &Fixed| f.node == child && f.under().is_some();
+        if !fixed.iter().any(moved) {
+            children.push(child);
+        }
+        let held = fixed.iter().filter(|f| f.holder() == Some(id) && f.under() == Some(child));
+        children.extend(held.map(|f| f.node));
+    }
+    children.into()
+}
+
 impl Snapshot {
     /// The fixed boxes, in tree order.
     pub fn fixed(&self) -> Vec<Fixed> {
-        let placed = self.rows::<PaintOrder>().values().map(|(row, _)| row);
+        self.fixed_in(&self.sides)
+    }
+
+    pub(crate) fn fixed_in(&self, sides: &Sides) -> Vec<Fixed> {
+        let placed = PaintOrder::of(sides).values().map(|(row, _)| row);
         let mut fixed: Vec<_> = placed
             .filter(|row| row.policy > 1)
             .map(|row| Fixed {

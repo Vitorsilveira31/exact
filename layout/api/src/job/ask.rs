@@ -209,6 +209,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         caller: Option<Caller>,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
+        if self.state.deferred.part_written() {
+            self.write_asked_of(q.node);
+        }
         let leaf_source = if self.tree.has_leaf_storage()
             && matches!(q.solver, Solver::Block | Solver::Flex | Solver::Grid)
         {
@@ -301,7 +304,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         // Frames read the records of the layout before.
         if work.record_observations && !work.nested {
             self.state.deferred.collecting = None;
-            self.apply_waiting();
+            if !self.state.deferred.part_written() {
+                self.apply_waiting();
+            }
         }
         work.stack.push(ActiveFrame {
             poolable,

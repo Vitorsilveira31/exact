@@ -1,0 +1,25 @@
+use quiz-projector from "local/projector"
+
+// The test opens two windows. Only `window=new` makes the build declare multiple scenes.
+routes nav:
+  quiz "/":
+    practice "/practice" window=new
+  notfound render=build
+
+component App:
+  state second = false
+  state revealed = false
+  derive question = second ? "Three plus four?" : "Two plus three?"
+  derive answer = second ? "Seven" : "Five"
+  action reveal:
+    revealed = true
+  action advance:
+    revealed = false
+    second = !second
+  view:
+    column:
+      text question
+      text answer
+      button "Reveal" press=reveal
+      button "Grade and advance" press=advance
+      quiz-projector question=question answer=(revealed ? answer : "") width=1 height=1

@@ -27,10 +27,10 @@ const refuse = message => {
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-/** spirv-val's version line, read from the bake's own check of it: the one pin of that version. */
+/** The version line of the oldest spirv-val that the bake takes, which the checks here pin. */
 export function validatorLine(bake = readFileSync(new URL('../bake/src/vulkan.rs', import.meta.url), 'utf8')) {
-  const line = bake.match(/starts_with\(b"(SPIRV-Tools v[^"]+)"\)/)?.[1];
-  return line ?? refuse('gpu/bake/src/vulkan.rs states no spirv-val version line; fix: keep the version check in SpirvValidator::open');
+  const [, year, number] = bake.match(/OLDEST: \(u32, u32\) = \((\d+), (\d+)\);/) ?? refuse('gpu/bake/src/vulkan.rs states no spirv-val version; fix: keep OLDEST beside SpirvValidator');
+  return `SPIRV-Tools v${year}.${number} `;
 }
 
 // A platform's row is the packages its archive publishes, with the size and SHA-256 its

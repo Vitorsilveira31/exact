@@ -25,7 +25,7 @@ canvas surface=meter(level=level) message=heard error=failed width=320 height=48
 ```
 
 Build on Windows x64 with Cargo, the Windows SDK and the C++ build tools. For shaders put
-`spirv-val` from SPIRV-Tools 2025.1 on the path or set `EXACT_SPIRV_VAL` to its location.
+`spirv-val` from SPIRV-Tools 2025.1 or later on the path or set `EXACT_SPIRV_VAL` to its location.
 Ship `surface.dll` with the program and `app.exact`. Each canvas draws on a Vulkan device,
 including when the window uses software painting. Use `error=` to show the reason if the
 device cannot open. A press puts the keyboard on that canvas. Wheel turns go to it unless

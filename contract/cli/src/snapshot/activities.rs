@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{manifest::Activity, CompileError};
 use contract_lower::CaptureSites;
-use contract_syntax::{Attr, Expr, File, Node, Span};
+use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
 use exact_plan::{ActivitySlotsRow, NodesId, Plan, TypeKind, TypesId, ACTIVITY_PLACEMENTS};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -69,6 +69,97 @@ pub fn compile_activity(src: &str, activity: &Activity) -> Result<Plan, Vec<Comp
     compile_file(file, activity, None, CaptureSites::None).map(|(plan, _)| plan)
 }
 
+/// A unit separator puts the button payload outside the space of app paths.
+pub const PRESS: &str = "/\u{1f}press/";
+
+/// The placements in which the system runs a button.
+fn pressable(placement: &str) -> bool {
+    placement == "lockScreen" || placement.starts_with("expanded.")
+}
+
+/// The first button that `node` or a component in it draws, after [`buttons`].
+fn first_button(file: &File, node: &Node) -> Option<Span> {
+    let button = |node: &Node| match node {
+        Node::Element { attrs, span, .. } => attrs
+            .iter()
+            .any(|a| {
+                !a.written
+                    && a.name == "href"
+                    && matches!(&a.value, Expr::Template(parts, _)
+                    if matches!(parts.first(), Some(TemplatePart::Text(s)) if s.starts_with(PRESS)))
+            })
+            .then_some(*span),
+        _ => None,
+    };
+    Node::walk(std::slice::from_ref(node)).find_map(|inner| match inner {
+        Node::Use { name, span, .. } => {
+            let drawn = super::entry::reached(file, name);
+            let mut parts = file.components.iter().filter(|c| drawn.contains(&c.name));
+            parts
+                .any(|c| Node::walk(&c.view).any(|n| button(n).is_some()))
+                .then_some(*span)
+        }
+        _ => button(inner),
+    })
+}
+
+/// Turn each `button name=… value=…` that `root` draws into a link that carries both.
+fn buttons(file: &mut File, activity: &Activity) -> Result<(), CompileError> {
+    fn rewrite(nodes: &mut [Node], activity: &Activity) -> Result<(), CompileError> {
+        for node in nodes {
+            if let Node::Element {
+                tag, attrs, span, ..
+            } = node
+            {
+                if tag == "button" {
+                    if let Some(handler) = attrs.iter().find(|a| a.name == "press") {
+                        return Err(refusal("snapshot-handler", "an activity runs no action of the app's page: use `link href=…` to open a page, or give the button a `name` and set `press` of the activity in app.json to an app source", handler.span));
+                    }
+                    if activity.press.is_none() {
+                        return Err(refusal("snapshot-handler", format!("set `press` of activity {} in app.json to the app source that a press runs", activity.kind), *span));
+                    }
+                    let name = match attrs.iter().find(|a| a.name == "name").map(|a| &a.value) {
+                        Some(Expr::Str(name, _)) if exact_plan::entry_identifier(name) => name.clone(),
+                        _ => return Err(refusal("snapshot-handler", "give the button a literal `name`, an identifier that its app source receives", *span)),
+                    };
+                    let mut parts = vec![TemplatePart::Text(format!("{PRESS}{name}/"))];
+                    if let Some(at) = attrs.iter().position(|a| a.name == "value") {
+                        parts.push(TemplatePart::Expr(attrs.remove(at).value));
+                    }
+                    attrs.retain(|a| a.name != "name");
+                    // A link has the colour of a link.
+                    if !attrs.iter().any(|a| a.name == "color") {
+                        attrs.push(Attr {
+                            name: "color".into(),
+                            value: Expr::Str("currentcolor".into(), *span),
+                            span: *span,
+                            written: false,
+                        });
+                    }
+                    attrs.push(Attr {
+                        name: "href".into(),
+                        value: Expr::Template(parts, *span),
+                        span: *span,
+                        written: false,
+                    });
+                    *tag = "link".into();
+                }
+            }
+            for nodes in node.child_lists_mut() {
+                rewrite(nodes, activity)?;
+            }
+        }
+        Ok(())
+    }
+    let drawn = super::entry::reached(file, &activity.component);
+    for component in &mut file.components {
+        if drawn.contains(&component.name) {
+            rewrite(&mut component.view, activity)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn compile_file(
     mut file: File,
     activity: &Activity,
@@ -76,6 +167,7 @@ pub(super) fn compile_file(
     capture: CaptureSites,
 ) -> Result<EntryPlan, Vec<CompileError>> {
     contract_lower::check_collection_port(&file).map_err(CompileError::from)?;
+    buttons(&mut file, activity)?;
     let root = file
         .components
         .iter_mut()
@@ -91,6 +183,7 @@ pub(super) fn compile_file(
             )
         })?;
     let at = root.span;
+    let view = std::mem::take(&mut root.view);
     // `slot` is HTML's placement attribute. It is consumed here, before ordinary
     // lowering, and never reaches the kernel as a presentation property.
     fn slots(
@@ -209,7 +302,20 @@ pub(super) fn compile_file(
         Ok(())
     }
     let mut found = BTreeMap::new();
-    slots(std::mem::take(&mut root.view), "", &mut found)?;
+    slots(view, "", &mut found)?;
+    for (name, node) in &found {
+        if pressable(name) {
+            continue;
+        }
+        if let Some(span) = first_button(&file, node) {
+            return Err(vec![refusal("snapshot-handler", format!("iOS runs no button in `{name}`: put it in `lockScreen` or in a region of `expanded`"), span)]);
+        }
+    }
+    let root = file
+        .components
+        .iter_mut()
+        .find(|c| c.name == activity.component)
+        .expect("the component above");
     for name in ACTIVITY_PLACEMENTS {
         root.view.push(found.remove(name).ok_or_else(|| {
             refusal(

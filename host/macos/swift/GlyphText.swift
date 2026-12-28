@@ -57,6 +57,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   func resetForRecycle(keeping wire: String? = nil) {
+    bindMacNumber(self, 0)
     setBoxPaint(nil)
     textMark = MacGlyphMark()
     clearSelection()
@@ -283,6 +284,12 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       applySurfacePaint(boxPaint.row, dark: macAppearanceIsDark(drawing), clampRadius: true)
     }
     guard !decodedLines.isEmpty, let session = host?.session else { return clearDisplay() }
+    if presentMacGlyphNumber(
+      self, session,
+      ink.map { packedCGColor(macAppearanceIsDark(drawing) ? $0.1 : $0.0) } ?? macLabelInk(drawing))
+    {
+      return clearDisplay()
+    }
     paintBitmap(drawing) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       return autoreleasepool {
@@ -373,3 +380,7 @@ extension MacGlyphTextView: MacReadingText {
     return { self.document.selectionRects(for: index..<(index + 1)).first?.minY }
   }
 }
+
+@inline(__always) private func presentMacGlyphNumber<T>(
+  _: T, _: UnsafeMutableRawPointer, _: @autoclosure () -> CGColor
+) -> Bool { false }

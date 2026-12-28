@@ -119,18 +119,13 @@ pub fn linked_bodies(
     plan: &exact_plan::Plan,
     images: bool,
 ) -> std::result::Result<Vec<Vec<u8>>, String> {
-    let usage = if plan.tools.is_empty() {
-        exact_core_link::admit_ios(plan, images)?
-    } else {
-        // UIKit has already linked these actions as App Intent entry points.
-        exact_core_link::admit_ios_product(
-            plan,
-            images,
-            exact_core_link::IosArchive::Standalone,
-            true,
-            &mut Default::default(),
-        )?
-    }
+    let usage = exact_core_link::admit_ios_product(
+        plan,
+        images,
+        exact_core_link::IosArchive::Standalone,
+        !plan.tools.is_empty(),
+        &mut Default::default(),
+    )?
     .used;
     let mut bodies = std::collections::BTreeSet::new();
     each_expression(plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
@@ -334,7 +329,7 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
         ),
     ];
     let parts = parts.into_iter().filter(|(_, used)| *used);
-    let colours = exact_vector::uikit_system_colors(plan).into_iter();
+    let colours = crate::build::system_colours::vectors(plan).into_iter();
     let colours = colours.filter_map(|role| Some(format!("color:{}", role_of(role - 1)?.name)));
     let names = parts.map(|(name, _)| name.to_owned()).chain(colours);
     names.map(|name| format!("{}-{name}", exact_delivery::IOS_VECTORS))
@@ -754,6 +749,10 @@ pub(super) fn archive_command(
             "-suggestions",
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
+        (
+            account.is_some_and(|a| a.archive.shared_labels),
+            "-shared-labels",
+        ),
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
         (
@@ -843,6 +842,7 @@ pub(super) fn archive_command(
             ),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.keyboard_context, "exact_keyboard_context"),
+            (account.archive.shared_labels, "exact_shared_labels"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (

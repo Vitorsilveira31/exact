@@ -173,8 +173,8 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     if let Some(id) = pictures(plan) {
         let schema = local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)?;
         let mut hash = Sha256::new();
-        for (_, source) in clipboard::android_sources(&schema) {
-            hash.update(Sha256::digest(source));
+        for (_, source) in super::clipboard_sources(&schema) {
+            hash.update(Sha256::digest(source.as_bytes()));
         }
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(clipboard::PACKAGE_ID.into(), digest)].into()));

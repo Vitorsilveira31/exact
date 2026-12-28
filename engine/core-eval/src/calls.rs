@@ -214,13 +214,12 @@ roster! {
     Frame => frame,
     RangeFrame => range_frame,
     ScrollMetrics => scroll_metrics,
+    ElementFromPoint => element_from_point,
+    ElementsFromPoint => elements_from_point,
     Measure => measure,
     LangOf => lang_of,
     T => t,
 }
-
-// Only hosts with a point reader link this step through lower_linked.
-roster!(@steps ElementFromPoint => element_from_point);
 
 impl Args<'_> {
     fn routing(&self) -> Result<&super::routes::Routes, Trap> {
@@ -350,6 +349,10 @@ impl Args<'_> {
     fn element_from_point(&mut self) -> Result<Value, Trap> {
         self.scope
             .geometry(Stdlib::ElementFromPoint, self.values, self.pc)
+    }
+    fn elements_from_point(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ElementsFromPoint, self.values, self.pc)
     }
     fn formatted(&self, value: Option<Value>) -> Result<Value, Trap> {
         value.ok_or_else(|| self.mismatch())

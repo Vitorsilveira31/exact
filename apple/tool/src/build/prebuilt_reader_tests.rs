@@ -289,6 +289,56 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
 }
 
 #[test]
+fn a_press_can_read_elapsed_time_without_a_wake() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.clock","name":"Clock"}}"#,
+    )
+    .unwrap();
+    let wall = "resource time = exactTime()";
+    let timer = "task tick mount:\n    every(1000, sample)";
+    for (resource, read, task, elapsed_only) in [
+        (wall, "time.epochAtZero + performanceNow()", "", true),
+        ("", "performanceNow()", "", true),
+        (wall, "time.epochAtZero", "", false),
+        ("", "performanceNow()", timer, false),
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  {resource}
+  state sampled = 0
+  action sample:
+    sampled = {read}
+  {task}
+  view:
+    column:
+      button "Read clock" press=sample
+      text sampled
+"#
+            ),
+        )
+        .unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(true), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked
+                .links
+                .contains("exact_session_install_elapsed_clock(session)"),
+            elapsed_only,
+            "{read} {task}"
+        );
+        assert_eq!(
+            linked.names.contains("apple/swift/Wake.swift"),
+            !task.is_empty()
+        );
+    }
+}
+
+#[test]
 fn each_control_alone_links_the_input_that_it_sends() {
     let app = tempfile::tempdir().unwrap();
     let source = app.path().join("app.contract");

@@ -144,7 +144,7 @@ class = "host"
 reason = "An answer passes on the ratio of a host's measurement, and a font-relative block's ems times its font size are truncated once."
 "answer" = "call 1, field 1"
 "answer_complex" = "local 3, call 30, field 1"
-"measure_image" = "local 2, call 5, field 1"
+"measure_image" = "local 1, call 4, field 1"
 "read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
 
 ["layout/api/src/leaf/metrics.rs"]
@@ -369,11 +369,6 @@ class = "distribution"
 reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, set the factor of an item that is over its basis of zero to zero, and pass each item's factor and running sum to PhaseShares. Whether the share of an item measured up to its maximum is under a unit decides the path, never a size."
 "flex_line" = "comparison 3, call 1, constant 4, field 4"
 "grow_line" = "named 1, local 1, arithmetic 1, comparison 5, cast 1, call 5, constant 4, field 7"
-
-["layout/flex/src/simple_inline/images.rs"]
-class = "host"
-reason = "Whether the host's measurement of an image states a ratio. The ratio is not read here."
-"open_sizes_are_simple" = "call 1, field 1"
 
 ["layout/flex/src/simple_inline/support.rs"]
 class = "distribution"

@@ -55,6 +55,9 @@ import UIKit
       let (record, _) = try VectorRecord.decode(Data(bytes))
       let view = VectorView(record: record)
       view.frame = CGRect(x: 0, y: 0, width: 60, height: 20)
+      let secondary = (1...255).first { systemColour(UInt32($0)) == .secondaryLabel }!
+      let system = VectorView.paintColour(2, UInt32(secondary), UInt32(secondary))
+      let literal = VectorView.paintColour(1, 0x3c3c_4399, 0xebeb_f599)
       var seen = Set<[CGFloat]>()
       for style in [UIUserInterfaceStyle.light, .dark, .light] {
         for contrast in [UIAccessibilityContrast.normal, .high] {
@@ -67,6 +70,13 @@ import UIKit
             $0.userInterfaceStyle = style
             $0.accessibilityContrast = contrast
             $0.userInterfaceLevel = .base
+          }
+          for colour in [system, literal, system] {
+            view.setRow(0, color: colour)
+            let paints = fills(view)
+            let expected =
+              colour === system ? paints[1] : literal.resolvedColor(with: traits).cgColor
+            precondition(paints[paints.count - 2] == expected)
           }
           let fills = fills(view)
           for colour in [

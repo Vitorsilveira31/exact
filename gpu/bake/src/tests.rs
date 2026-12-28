@@ -254,6 +254,29 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
+#[cfg(feature = "vulkan")]
+#[test]
+fn a_later_validator_is_taken_and_an_older_one_refused() {
+    use crate::vulkan::{OLDEST, version};
+    let taken = |line: &str| version(line.as_bytes()) >= Some(OLDEST);
+    for line in [
+        "SPIRV-Tools v2025.1 v2025.1.rc1-0-gabc\n",
+        "SPIRV-Tools v2025.10 x",
+        "SPIRV-Tools v2026.5 unknown hash",
+        "SPIRV-Tools v2026.6-dev x",
+    ] {
+        assert!(taken(line), "{line}");
+    }
+    for line in [
+        "SPIRV-Tools v2022.4 ndk-r24",
+        "SPIRV-Tools v2024.9 x",
+        "v2026.5",
+        "",
+    ] {
+        assert!(!taken(line), "{line}");
+    }
+}
+
 #[test]
 fn filtering_is_specific_to_each_entry_and_helper_argument() {
     let shader = Shader::parse(

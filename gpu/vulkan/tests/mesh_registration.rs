@@ -13,7 +13,7 @@ const STAGE: MeshStage = MeshStage {
     local: [8, 4, 1],
     grid: [64, 2, 1],
 };
-fn program() -> MeshProgram {
+const fn program() -> MeshProgram {
     MeshProgram {
         vertex: "surface",
         compute: Some(("cull", "mesh_cull")),
@@ -66,6 +66,9 @@ fn mesh_only_needs_neither_task_nor_indexing() {
     assert_eq!(p.grid(16, 60), Some(48));
     assert_eq!(p.grid(16, 59), None);
     assert_eq!(p.grid(u64::MAX - 3, u64::MAX), None);
+    p.compute = Some(("cull", "mesh\0cull"));
+    assert!(!supported(&p, false, false));
+    p.compute = None;
     p.mesh.grid = [64, 3, 1];
     assert!(!supported(&p, false, false));
     p.mesh = MeshStage {
@@ -126,6 +129,16 @@ fn storage_windows_respect_ranges_alignment_and_layout() {
     assert_eq!(FIRST.range(192), Some(128));
     assert_eq!(LAST.range(192), None);
     assert_eq!(LAST.range(224), Some(32));
+    use exact_gpu_device::{Binding, BindingResource, Handle};
+    let slice = |size| Binding {
+        binding: 2,
+        resource: BindingResource::Buffer(Handle::new(5, 1), 256, size),
+    };
+    assert_eq!(FIRST.resolve(&[slice(192)]), Ok((5, 320, 128)));
+    assert_eq!(LAST.resolve(&[slice(224)]), Ok((5, 448, 32)));
+    assert!(LAST.resolve(&[slice(192)]).is_err());
+    assert!(FIRST.resolve(&[slice(191)]).is_err());
+    assert!(FIRST.resolve(&[]).is_err());
     let mut p = program();
     p.storage = Some(storage);
     assert!(!supported(&p, false, false));
@@ -150,4 +163,34 @@ fn storage_windows_respect_ranges_alignment_and_layout() {
         });
         assert!(!supported(&p, false, true));
     }
+}
+
+#[test]
+fn mesh_selection_scopes_draw_and_grid_entries_independently() {
+    use exact_gpu_device::ShaderKey;
+    let draw = ShaderKey([1; 32]);
+    let grid = ShaderKey([2; 32]);
+    let other = ShaderKey([3; 32]);
+    static PROGRAM: MeshProgram = program();
+    let selected = MeshSelection {
+        program: &PROGRAM,
+        keys: Some((draw, grid)),
+    };
+    assert!(selected.draw(draw).is_some());
+    assert!(selected.draw(grid).is_none());
+    assert!(selected.draw(other).is_none());
+    assert_eq!(
+        selected.producer(grid, b"cull"),
+        Some(b"mesh_cull".as_slice())
+    );
+    assert_eq!(selected.producer(grid, b"other"), None);
+    assert_eq!(selected.producer(draw, b"cull"), None);
+    assert_eq!(selected.producer(other, b"cull"), None);
+
+    let legacy = MeshSelection {
+        keys: None,
+        ..selected
+    };
+    assert!(legacy.draw(other).is_some());
+    assert!(legacy.producer(other, b"cull").is_some());
 }

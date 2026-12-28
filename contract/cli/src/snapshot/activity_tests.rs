@@ -67,6 +67,7 @@ fn activity() -> Activity {
         description: None,
         push: true,
         frequent: false,
+        press: None,
         android: None,
     }
 }
@@ -183,6 +184,54 @@ fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
 }
 
 #[test]
+fn a_button_carries_its_name_and_value_where_ios_runs_one() {
+    let pressed = Activity {
+        press: Some("answer".into()),
+        ..activity()
+    };
+    let button = "button name=\"stop\" value=title padding=8:\n        text title";
+    let plan = compile_activity(&source(button), &pressed).unwrap();
+    assert!(
+        plan.actions.is_empty(),
+        "no action of the app enters the plan"
+    );
+    assert!(plan.strings.iter().any(|s| s == &format!("{PRESS}stop/")));
+    let refused = |src: &str, edit: &str| {
+        let errors = compile_activity(src, &pressed).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.id == "snapshot-handler"
+                && e.message.contains(edit)
+                && e.span != contract_syntax::Span::default()),
+            "{errors:?}"
+        );
+    };
+    refused(
+        &source("button value=title:\n        text title"),
+        "literal `name`",
+    );
+    refused(
+        &source("button name=title:\n        text title"),
+        "literal `name`",
+    );
+    let minimal = "view slot=\"minimal\":\n      ";
+    let small = source("text title").replace(
+        &format!("{minimal}text title"),
+        &format!("{minimal}button name=\"stop\":\n        text title"),
+    );
+    refused(&small, "`minimal`");
+    let route = source("text title").replace(
+        &format!("{minimal}text title"),
+        &format!("{minimal}link title href=`/-exact-press/open/${{title}}`"),
+    );
+    compile_activity(&route, &pressed).unwrap();
+    // A component of the placement hides no button.
+    let used = source("text title")
+        .replace(&format!("{minimal}text title"), &format!("{minimal}Stop()"))
+        + "component Stop:\n  view:\n    button name=\"stop\":\n      text \"Stop\"\n";
+    refused(&used, "`minimal`");
+}
+
+#[test]
 fn activity_slots_keep_snapshot_edits_and_require_known_unique_slots() {
     for (leaf, id, edit) in [
         (
@@ -192,6 +241,11 @@ fn activity_slots_keep_snapshot_edits_and_require_known_unique_slots() {
         ),
         ("button title press=go", "snapshot-handler", "link href"),
         ("input value=title", "snapshot-tag", "replace it"),
+        (
+            "button name=\"stop\":\n        text title",
+            "snapshot-handler",
+            "set `press` of activity train",
+        ),
     ] {
         let src = source(leaf).replace(
             "  view:\n    view slot=",

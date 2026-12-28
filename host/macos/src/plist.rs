@@ -155,6 +155,12 @@ fn render(
         }
     };
     flag(&mut xml, "LSUIElement", config.accessory, "  ");
+    flag(
+        &mut xml,
+        "ExactAutomaticActivation",
+        config.automatic_activation,
+        "  ",
+    );
     let otp = "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac";
     flag(&mut xml, otp, config.explicit_otp_autofill, "  ");
     if has_bundled_fonts {

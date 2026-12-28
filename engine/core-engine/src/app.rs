@@ -995,6 +995,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Zero means the returning visit has no pending restoration lookup.
+    pub fn restoration_ticket(&self) -> u64 {
+        let Some(session) = self.session.as_ref() else {
+            return 0;
+        };
+        exact_core_plan::native_tables::restoration_resources(&self.plan)
+            .find_map(|index| match session.restoration_lookup(index)? {
+                (_, exact_core_plan::VisitLookup::Pending(cap)) => Some(cap.ticket()),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
         #[cfg(exact_restoration_state)]

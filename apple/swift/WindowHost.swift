@@ -9,7 +9,7 @@ func freshWindowLocation(_: ScreenController) -> String {
 
 /// Instance-owned Apple multi-window host (`LLP 1212.000` D1, D3, D4, `LLP 1212.003` D2; `P12`).
 @MainActor
-final class WindowHost {
+class WindowHost {
   static let newTargetPrefix = "exact:new:"
   var webpageOrigin: URL? =
     (Bundle.main.object(forInfoDictionaryKey: "ExactWebpageOrigin") as? String)

@@ -78,7 +78,7 @@ fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
         r#"
 routes nav:
   home "/":
-    form "/form" modal sizing="form" width=640 detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
+    form "/form" modal sizing="form" width=640 -exact-sheet-placement="trailing" detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
       child "/form/child" modal sizing="page" detents="medium large" scrollExpands=true widthFollowsPreferredContentSize=false
     panel "/panel" modal detents="300 180" undimmed="300"
     fit "/fit" modal detents="fit-content"
@@ -92,6 +92,7 @@ component App:
     .unwrap();
     #[derive(Default)]
     struct Preferences {
+        placements: Vec<(u32, i32)>,
         sizes: Vec<(u32, bool, f64)>,
         options: Vec<(u32, bool, Option<bool>, Option<bool>, usize)>,
     }
@@ -118,13 +119,22 @@ component App:
             ));
         }
     }
+    extern "C" fn place(raw: *mut c_void, route: u32, placement: i32) {
+        unsafe {
+            (*raw.cast::<Preferences>())
+                .placements
+                .push((route, placement));
+        }
+    }
     let mut rows = Preferences::default();
     exact_apple_session::sheet_preferences(
         &plan,
         std::ptr::from_mut(&mut rows).cast(),
         size,
         options,
+        place,
     );
+    assert_eq!(rows.placements, [(2, 3)]);
     assert_eq!(rows.sizes, [(2, true, 640.), (3, false, 0.)]);
     assert_eq!(
         rows.options,
@@ -554,6 +564,40 @@ component App:
         emitted
     };
     let output = render(source, true);
+    assert!(!output.contains("preferredPlacement"));
+    let placed = render(
+        &source.replace(
+            "modal detents",
+            r#"modal -exact-sheet-placement="trailing" detents"#,
+        ),
+        true,
+    );
+    assert!(placed.contains("case 2: sheet.preferredPlacement = .trailing"));
+    assert!(!output.contains("reportSelectedStop"));
+    let listener = source
+        .replace(
+            "  view:",
+            "  action recordStop(word: string):\n    stop = word\n  view:",
+        )
+        .replace(
+            "navigationSelectedDetent=stop",
+            "-exact-detent-change=recordStop",
+        );
+    let observed = render(&listener, true);
+    assert!(observed.contains("sheetStopIds(view, root)?.firstIndex(of: id)"));
+    let controlled = render(
+        &listener.replace(
+            "-exact-detent-change",
+            "navigationSelectedDetent=stop -exact-detent-change",
+        ),
+        true,
+    );
+    assert!(controlled.contains("let ids = sheetStopIds(view, root)"));
+    assert!(!controlled.contains("row.sheet_stops"));
+    assert!(observed.contains("old.index == index"));
+    assert!(observed.contains("!snapshot.inert(root.node)"));
+    assert!(observed.contains("node.flags & SceneFlag.disabled == 0"));
+    assert!(observed.contains(".detentchange, request: root.visit"));
     assert!(!output.contains("applyRouteGrabber"));
     let only_grabber = source.replace(
         "navigationSelectedDetent=stop",
@@ -644,6 +688,19 @@ component App:
     ] {
         assert_eq!(swift.matches(part).count(), 1, "{part}");
     }
+    let listening = source
+        .replace(
+            "  view:",
+            "  action report(word: string):\n    stop = word\n  view:",
+        )
+        .replace(
+            "navigationSelectedDetent=stop",
+            "navigationSelectedDetent=stop -exact-detent-change=report",
+        );
+    let (_, swift) = render(&listening);
+    assert_eq!(swift.matches("func sheetStopIds(").count(), 1);
+    assert!(swift.contains("sheetStopIds(view, root)?.firstIndex(of: id)"));
+    assert!(swift.contains("if change.offered {"));
     let plain = source.replace(r#" navigationDetent=(editing ? "large" : "120 large")"#, "");
     let (limits, swift) = render(&plain);
     assert!(!limits);

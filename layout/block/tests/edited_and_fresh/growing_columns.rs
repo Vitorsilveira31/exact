@@ -585,3 +585,21 @@ fn an_edit_of_a_text_is_read_at_the_width_that_it_has_now() {
     ];
     assert_fresh(tree, &edits);
 }
+
+/// The height of a text's lines stays below it in a layout at a given height, whether the text is a
+/// block or a column of its own.
+#[test]
+fn a_growing_text_that_is_a_column_keeps_its_item_as_tall_as_its_lines() {
+    for basis in [LengthValue::Percent(0.), px(0.), LengthValue::Auto] {
+        for display in [Display::Flex, Display::Block] {
+            let lines = text(growing(display, basis, LengthValue::Auto), 60);
+            let item = node(
+                growing(Display::Flex, px(0.), LengthValue::Auto),
+                vec![lines],
+            );
+            let below = text(style(Display::Block), 2);
+            let page = node(screen(60.), vec![item, below]);
+            assert_fresh(page, &[Edit::Text(2, 90), Edit::Text(2, 1)]);
+        }
+    }
+}

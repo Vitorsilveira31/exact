@@ -437,3 +437,24 @@ fn spotlight_needs_a_standalone_mac_app() {
         .message
         .contains("app.spotlight needs a standalone Mac app")));
 }
+
+#[test]
+fn development_refuses_view_timelines() {
+    let plan = contract::compile(
+        r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    text "Good" animation="fade 1s linear both" animation-timeline="view()"
+"#,
+    )
+    .unwrap();
+    let errors = development(&plan).unwrap_err();
+    assert!(errors.iter().any(|r| {
+        r.key.as_deref() == Some("value.style.animation_timeline")
+            && r.guidance
+                .as_deref()
+                .is_some_and(|s| s.contains("-exact-drag-timeline"))
+    }));
+}

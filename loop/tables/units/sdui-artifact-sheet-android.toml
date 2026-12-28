@@ -8,8 +8,8 @@ platform = "macos"
 
 package = "exact-sdui-server"
 
-paths = ["android/hybrid/kotlin.sh", "apps/sdui-demo/android/ExactSduiBridge.java", "apps/sdui-demo/android/SheetTests.java", "sdui/android", "sdui/server/tests/artifact_network.rs"]
+paths = ["android/hybrid/kotlin.sh", "apps/sdui-demo/android/ExactSduiBridge.java", "apps/sdui-demo/android/SheetTests.java", "modules/packages/webview", "sdui/android", "sdui/host", "sdui/server/tests/artifact_network.rs", "sdui/wire"]
 
 requires = ["command -v adb"]
 
-reason = "A document in the Android artifact sheet reaches no server on the device. Without each part of the jail it does. The Java bridge of the demo closes only the sheet on top."
+reason = "A document in the Android artifact sheet reaches no server on the device, and the app hears one event for each tap. Without each part of the jail it does. The Java bridge of the demo closes only the sheet on top."

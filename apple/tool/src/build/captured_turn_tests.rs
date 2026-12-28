@@ -193,6 +193,7 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
             LinkSelection {
                 native: true,
                 navigation,
+                restoration_lookup: true,
                 live_routes,
                 core_in_app: navigation,
                 styled,
@@ -217,7 +218,7 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
         update_controller update_controller_regions update_controller_chain
         next_view_geometry update_view_geometry next_scroll_sample update_scroll_geometry
         scroll_terms scroll_padding scroll_clearance navigation_clearance take_window_intent
-        sync_auth_fence export_nav restore_nav"
+        sync_auth_fence restoration_ticket export_nav restore_nav"
             .split_ascii_whitespace()
             .chain([constructor])
         {

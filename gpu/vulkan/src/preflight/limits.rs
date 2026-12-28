@@ -2,9 +2,7 @@
 use crate::{convert as cv, *};
 use ash::vk;
 
-/// The interface's comparison limit for buffer-binding offsets, which the reference and the
-/// Metal preflight apply; a device's own alignment can only make it stricter.
-const BINDING_ALIGNMENT: u64 = 256;
+use crate::storage::BINDING_ALIGNMENT;
 
 /// Each format's 2D image limits for every usage the executor asks for, and the features of
 /// every texture and vertex format, read once at device creation. The preflight makes no other
@@ -53,6 +51,7 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
         Format::Rgba16Float,
         Format::Rg16Float,
         Format::R32Uint,
+        Format::R64Uint,
         Format::R32Float,
         Format::Astc4x4Unorm,
         Format::Astc4x4UnormSrgb,
@@ -63,6 +62,9 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
         Format::Bc7RgbaUnorm,
         Format::Bc7RgbaUnormSrgb,
     ] {
+        if format.is_atomic_image() && !cx.visibility.supports_image_atomic64() {
+            continue;
+        }
         let format = cv::format(format);
         // Only combinations the format's features allow are queried; others are unsupported.
         let properties = cx.format_features(format);

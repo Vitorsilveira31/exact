@@ -13,7 +13,7 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
     const LIMIT: usize = if cfg!(any(editor, atoms, read)) {
         131072
     } else {
-        16384
+        65536
     };
     if size > LIMIT {
         return std::ptr::null_mut();
@@ -270,8 +270,8 @@ pub extern "C" fn size() -> usize {
 }
 
 // The input buffer holds source, command and argument in UTF-8. Selection
-// and replacement offsets use the browser's UTF-16 units.
-#[cfg(editor)]
+// and replacement offsets use the browser's UTF-16 units. A page without a field has no edits.
+#[cfg(all(editor, not(links)))]
 #[no_mangle]
 pub extern "C" fn edit(start: u32, end: u32, split: usize, argument: usize) -> *const u8 {
     INPUT.with_borrow(|bytes| {
@@ -451,7 +451,7 @@ fn decode_move(target: u32) -> exact_markdown::BlockMove {
     }
 }
 
-#[cfg(editor)]
+#[cfg(all(editor, not(links)))]
 #[inline]
 fn editor_command(source: &str, range: exact_markdown::Range, name: &str, arg: &str) -> String {
     if cfg!(handles) && name == "blocks" {

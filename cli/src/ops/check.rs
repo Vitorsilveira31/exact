@@ -5,7 +5,6 @@ use contract::PortCompiled::{Collection, Ordinary};
 use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
-use exact_module_schema::local::LAUNCH;
 use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -781,7 +780,10 @@ fn check_report(
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
         for key in ["shortcuts", "file_handlers"] {
-            if host == "web" || (host == "macos" && key == "file_handlers") {
+            if host == "web"
+                || (host == "macos" && key == "file_handlers")
+                || (host == "ios" && key == "shortcuts")
+            {
                 continue;
             }
             if settings.is_some_and(|m| m[key].get(0).is_some()) {
@@ -1012,6 +1014,7 @@ fn check_report(
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
+                    (true, _, "command.canOpenURL") => ios::format_refusal_guidance(k).1,
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
@@ -1333,7 +1336,7 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
-                warned.extend(ios::unread_menu_images(&plan));
+                warned.extend(ios::menu_warnings(&plan));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();

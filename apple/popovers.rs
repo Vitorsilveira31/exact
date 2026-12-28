@@ -10,7 +10,7 @@ use exact_core_plan::native_tables::{
     is_alertdialog_role, is_popover_command, is_popover_hide_action, is_show_modal_command,
     panel_commands, uikit_admits_popover_close, uikit_refuses_popover_root,
 };
-use exact_core_plan::{binding_literal_value, closed_string_words, BindingKey, Mounts};
+use exact_core_plan::{closed_string_words, BindingKey, Mounts};
 use exact_plan::{
     ArmsId, BindingsId, BindingsRow, ComponentDefsId, NodesId, NodesRow, Opcode, Plan, RegionKind,
     Stdlib, StrId,
@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from the buttons and routed links of its page. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". In the top level of a menu opened by tapping a page button, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". In the top level of a menu opened by tapping a page button, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -490,7 +490,11 @@ fn is_button(plan: &Plan, node: &NodesRow) -> bool {
 
 /// Buttons and links open menus of actions and submenus, and several can share a menu.
 /// A repeated route can have several live instances, each with the same local menu id.
-fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) -> BTreeSet<NodesId> {
+fn menu_nodes(
+    mounts: &Mounts<'_>,
+    inactive_site: fn(&Plan, NodesId) -> bool,
+    page_anchors: &mut BTreeSet<NodesId>,
+) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
     use exact_schema::StyleId;
     use PropId::*;
@@ -527,11 +531,16 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     let route_of = |id| plan.router.as_ref().and_then(|_| entry_of(id));
     let contextual = |id: NodesId| {
         let n = plan.node(id);
-        n.node_type == NodeType::Pressable as u8
+        let link = n.node_type == NodeType::Pressable as u8
             && has(id, Href)
+            && word(id, AccessibilityRole).as_deref() == Some("link");
+        let row = n.node_type == NodeType::View as u8
+            && !has(id, Href)
+            && !has(id, Commandfor)
+            && !has(id, Command);
+        (link || row)
             && !has(id, Popovertarget)
             && !has(id, Popover)
-            && word(id, AccessibilityRole).as_deref() == Some("link")
             && handles(&n, EventKind::Contextmenu)
     };
     // A button's tap runs its action, and a hold opens its menu. A tab can also run a `contextmenu`
@@ -1003,12 +1012,19 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && (openers.is_empty()
                 || openers
                     .iter()
-                    .any(|&id| !contextual(id) || route_of(id).is_none())
+                    .any(|&id| !contextual(id) || !has(id, Href) || route_of(id).is_none())
                 || !rows(root).any(|id| !heads(id) && !separator(id) && !has(id, ContextPreview)))
         {
             continue;
         }
         if !openers.is_empty() {
+            if has(root, PositionAnchor)
+                && openers
+                    .iter()
+                    .all(|&id| has(id, Popovertarget) && !in_bar(id))
+            {
+                page_anchors.insert(root);
+            }
             accepted.extend(openers);
             accepted.extend(items);
             continue;
@@ -1175,7 +1191,8 @@ pub fn anchored<'p>(
     inactive_site: fn(&Plan, NodesId) -> bool,
 ) -> impl Fn(NodesId) -> bool + 'p {
     let plan = mounts.plan();
-    let menus = std::cell::LazyCell::new(move || menu_nodes(mounts, inactive_site));
+    let menus =
+        std::cell::LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut BTreeSet::new()));
     let panels = std::cell::LazyCell::new(move || panel_nodes(plan));
     move |site| {
         plan.node(site).node_type == NodeType::View as u8
@@ -1339,7 +1356,11 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
             ..Admission::default()
         };
     }
-    let menus = menu_nodes(&Mounts::new(plan, &mut Default::default()), inactive_site);
+    let menus = menu_nodes(
+        &Mounts::new(plan, &mut Default::default()),
+        inactive_site,
+        &mut BTreeSet::new(),
+    );
     let panels = panel_nodes(plan);
     let invalid_command = panels.is_none();
     let panels = panels.unwrap_or_default();
@@ -1402,8 +1423,20 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
     }
 }
 
-/// The image names that a menu drops. UIKit names a row by its texts, or by its `aria-label`.
-pub fn unread_image_names(
+/// Only a page button can use a named menu anchor.
+pub fn page_menu_anchor(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> bool {
+    if !uses_any_prop(plan, &[PropId::PositionAnchor]) {
+        return false;
+    }
+    let mut built = Default::default();
+    let mounts = Mounts::new(plan, &mut built);
+    let mut anchors = BTreeSet::new();
+    menu_nodes(&mounts, inactive_site, &mut anchors);
+    !anchors.is_empty()
+}
+
+/// UIKit chooses the side of a menu and only honors anchors on page buttons.
+pub fn unread_menu_bindings(
     plan: &Plan,
     inactive_site: fn(&Plan, NodesId) -> bool,
 ) -> Vec<(NodesId, BindingsId)> {
@@ -1413,31 +1446,23 @@ pub fn unread_image_names(
     }
     let mut built = Default::default();
     let mounts = Mounts::new(plan, &mut built);
-    let menus = menu_nodes(&mounts, inactive_site);
-    let is_menu =
-        |id: NodesId| menus.contains(&id) && last_prop(plan, &plan.node(id), Popover).is_some();
-    let named = |node: &NodesRow, id: BindingsId| {
-        let b = plan.binding(id);
-        let hidden = last_prop(plan, node, AccessibilityElementsHidden).is_some_and(|b| {
-            binding_literal_value(plan, &b) == Some(exact_plan::Value::Bool(true))
-        });
-        b.is_prop(AccessibilityLabel) && !hidden && !all_closed_words(plan, &b, str::is_empty)
-    };
-    let mut names = Vec::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let row = node
-            .parent
-            .filter(|row| node.node_type == NodeType::Image as u8 && menus.contains(row))
-            .map(|row| plan.node(row));
-        if row.is_some_and(|row| {
-            last_prop(plan, &row, AccessibilityLabel).is_none()
-                && mounts.ancestors(&row).into_iter().any(is_menu)
-        }) {
-            let name = node.bindings.iter().find(|&id| named(&node, id));
-            names.extend(name.map(|name| (NodesId(index as u32), name)));
+    let mut page_anchors = BTreeSet::new();
+    let menus = menu_nodes(&mounts, inactive_site, &mut page_anchors);
+    let mut unread = Vec::new();
+    for id in menus {
+        let node = plan.node(id);
+        if last_prop(plan, &node, Popover).is_some() {
+            for binding in node.bindings.iter() {
+                let b = plan.binding(binding);
+                if b.is_style(exact_schema::StyleId::PositionArea)
+                    || b.is_prop(PositionAnchor) && !page_anchors.contains(&id)
+                {
+                    unread.push((id, binding));
+                }
+            }
         }
     }
-    names
+    unread
 }
 
 #[cfg(test)]

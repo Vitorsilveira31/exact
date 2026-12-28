@@ -691,10 +691,17 @@ pub fn uses_display_corner(p: &Plan) -> bool {
 
 /// Whether a resource reads how the screen is turned.
 pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
-    p.str(r.source) == "exactViewport"
-        && ["orientationType", "orientationAngle"]
-            .iter()
-            .any(|field| p.field_index(r.ty, field).is_some())
+    reads_viewport(p, r, &["orientationType", "orientationAngle"])
+}
+
+/// Whether a resource reads which pointers the device has.
+pub fn reads_pointers(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
+    reads_viewport(p, r, &["pointer", "hover", "anyPointer", "anyHover"])
+}
+
+fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bool {
+    let reads = |field: &&str| p.field_index(r.ty, field).is_some();
+    p.str(r.source) == "exactViewport" && fields.iter().any(reads)
 }
 
 /// Whether this binding can put room between lines that keep their height.

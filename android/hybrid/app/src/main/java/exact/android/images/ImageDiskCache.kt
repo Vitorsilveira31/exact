@@ -182,7 +182,8 @@ class ImageDiskCache(
         // Sweep on the first write of each instance so short launches enforce the disk budget,
         // then every 32nd write thereafter.
         if (writeCount == 1 || writeCount % 32 == 0) {
-            evictIfNeeded()
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".exic") } ?: return
+            evictIfNeeded(files, maxBytes)
         }
     }
 
@@ -206,30 +207,30 @@ class ImageDiskCache(
         }
     }
 
-    private fun evictIfNeeded() {
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".exic") } ?: return
-        var total = 0L
-        for (f in files) {
-            total = saturatingAdd(total, f.length().coerceAtLeast(0L))
-        }
-        if (total <= maxBytes) return
-        val target = (maxBytes / 5L) * 4L + ((maxBytes % 5L) * 4L) / 5L
-        files.sortWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
-        for (f in files) {
-            if (total <= target) break
-            val len = f.length().coerceAtLeast(0L)
-            if (f.delete()) {
-                total = (total - len).coerceAtLeast(0L)
-            }
-        }
-    }
-
     private fun entryFile(url: String): File = File(dir, "${sha256Hex(url)}.exic")
 
     companion object {
         private const val MAGIC = 0x43495845 // EXIC, little endian
         private const val VERSION: Short = 1
         private const val MAX_DELTA_SECONDS = Long.MAX_VALUE / 1000L
+
+        internal fun evictIfNeeded(files: Array<File>, maxBytes: Long) {
+            var total = 0L
+            for (f in files) {
+                total = saturatingAdd(total, f.length().coerceAtLeast(0L))
+            }
+            if (total <= maxBytes) return
+            val target = (maxBytes / 5L) * 4L + ((maxBytes % 5L) * 4L) / 5L
+            val dated = Array(files.size) { i -> files[i] to files[i].lastModified() }
+            dated.sortWith(compareBy({ it.second }, { it.first.name }))
+            for ((f, _) in dated) {
+                if (total <= target) break
+                val len = f.length().coerceAtLeast(0L)
+                if (f.delete()) {
+                    total = (total - len).coerceAtLeast(0L)
+                }
+            }
+        }
 
         fun sanitizePartition(raw: String): String {
             val clean = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.take(64)

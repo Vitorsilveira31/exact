@@ -1,0 +1,14 @@
+use writeImage from "@exact/clipboard"
+
+component App:
+  action photo:
+    writeImage(source="app:/data/photo.jpg")
+  action badge:
+    writeImage(source="assets/badge.png")
+  action missing:
+    writeImage(source="app:/data/../photo.jpg")
+  view:
+    column padding=40 gap=16:
+      button "Copy the photo" press=photo testId="photo"
+      button "Copy the badge" press=badge testId="badge"
+      button "Copy what is missing" press=missing testId="missing"

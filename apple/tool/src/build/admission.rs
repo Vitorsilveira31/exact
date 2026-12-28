@@ -224,6 +224,8 @@ pub(super) fn admit(
             refusals,
             &check,
         )?;
+        let manifest = &*activities::for_plan(manifest, &compiled.0, origin.is_some());
+        own.activity_presses = activities::pressed(manifest);
         widgets::check_shortcuts(manifest, &compiled.0, &own.packages).map_err(Failure::check)?;
         own.packages
             .check_widget_product(manifest)

@@ -177,6 +177,7 @@ final class ExactBackgroundLocalBridge: @unchecked Sendable {
 func exactInvokeBackgroundHandlerWithModules(
   _ handlerName: String,
   _ context: ExactBackgroundWakeContext,
+  args: Data = Data([6, 0, 0, 0, 0]),
   plan: Data,
   ibc: Data
 ) -> ExactBackgroundHandlerOutcome {
@@ -192,6 +193,7 @@ func exactInvokeBackgroundHandlerWithModules(
     let rawBridge = Unmanaged.passUnretained(bridge).toOpaque()
     return exactRunBundledCarrier(
       handlerName,
+      args: args,
       plan: plan,
       ibc: ibc,
       invoke: { handle, src, srcLen, argPtr, argLen, outPtr, outLen in

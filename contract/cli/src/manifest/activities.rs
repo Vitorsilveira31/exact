@@ -23,6 +23,8 @@ pub struct Activity {
     pub push: bool,
     /// Request ActivityKit's frequent-update budget.
     pub frequent: bool,
+    /// The app source that runs when the person presses a button of the activity.
+    pub press: Option<String>,
     /// The parts of its notification on Android.
     pub android: Option<LiveUpdate>,
 }
@@ -68,7 +70,7 @@ impl Manifest {
             let at = format!("live_activities[{i}]");
             let object = row.as_object().ok_or_else(|| format!("{at} must be an object"))?;
             for key in object.keys() {
-                if !["kind", "component", "state", "preview", "title", "description", "push", "frequent", "android"].contains(&key.as_str()) {
+                if !["kind", "component", "state", "preview", "title", "description", "push", "frequent", "press", "android"].contains(&key.as_str()) {
                     return Err(format!("{at}.{key} is unknown; remove it"));
                 }
             }
@@ -90,6 +92,7 @@ impl Manifest {
                 preview: object.get("preview").filter(|v| v.is_object())
                     .ok_or_else(|| format!("{at}.preview must be an object of state fields"))?.clone(),
                 push: flag("push")?, frequent: flag("frequent")?,
+                press: object.get("press").map(|_| name("press")).transpose()?,
                 android: object.get("android").map(|value| self.live_update(&at, value)).transpose()?,
             })
         }).collect()

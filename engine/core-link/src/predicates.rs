@@ -40,10 +40,17 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
 
 /// Whether `p` can let a tab bar turn into a sidebar.
 pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
+    uses_placement(p, "sidebar-adaptable")
+}
+
+pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
+    uses_placement(p, "sidebar")
+}
+
+fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
-        node_bindings(p, &n).any(|b| {
-            b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar-adaptable")
-        })
+        node_bindings(p, &n)
+            .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == placement))
     })
 }
 
@@ -457,6 +464,15 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
+    system_colours(p, false)
+}
+
+/// The UIKit properties that a state-bound SVG fill or stroke can select.
+pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
+    system_colours(p, true)
+}
+
+fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
     use crate::style::{parse_with_roles, Roles};
     use exact_core_plan::{guarded_forms, literal_value};
     use exact_kernel_style::style::roles;
@@ -464,7 +480,13 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
     let _batch = crate::style::theme_batch::enter(p);
     let mut found = Vec::new();
     for b in p.bindings.iter() {
-        if !matches!(
+        if vector {
+            if !matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke))
+                || b.direct_text(p).is_some()
+            {
+                continue;
+            }
+        } else if !matches!(
             b.style_id(),
             Some(
                 StyleId::BackgroundColor

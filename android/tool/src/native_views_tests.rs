@@ -638,7 +638,7 @@ fn clipboard_pictures_through_generated_calls() {
         .join("../../modules/packages/clipboard/tests");
     let dir = tempfile::tempdir().unwrap();
     // Only an app that copies pictures has the provider, and the record that ties the APK to it.
-    for (app, copies) in [("sensitive", false), ("picture", true)] {
+    for (app, copies) in [("sensitive", false), ("picture", true), ("image", true)] {
         let staged = dir.path().join(app);
         stage_package(&apps.join(app), &staged);
         let manifest = std::fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
@@ -647,13 +647,17 @@ fn clipboard_pictures_through_generated_calls() {
             assert_eq!(staged.join(file).is_file(), copies, "{app}: {file}");
         }
     }
-    let doubles = ["android-png", "android-write/Framework.kt"];
-    run_with_doubles(
-        "clipboard",
-        "picture",
-        "exact.android.WritePngTestKt",
-        &doubles,
-    );
+    let png = ["android-png", "android-write/Framework.kt"];
+    for (app, main, doubles) in [
+        ("picture", "exact.android.WritePngTestKt", &png[..]),
+        (
+            "image",
+            "exact.android.WriteImageTestKt",
+            &["android-image", png[0], png[1]],
+        ),
+    ] {
+        run_with_doubles("clipboard", app, main, doubles);
+    }
 }
 
 #[test]
@@ -955,6 +959,11 @@ fn run_staged(staged: &std::path::Path, main: &str, doubles: &[std::path::PathBu
     let mut run = jdk.command("java");
     run.current_dir(dir)
         .arg("-Djava.library.path=libraries")
+        .args(doubles.first().map(|double| {
+            let mut fixtures = std::ffi::OsString::from("-Dfixtures=");
+            fixtures.push(double.parent().unwrap());
+            fixtures
+        }))
         .arg("-cp")
         .arg(
             std::env::join_paths(

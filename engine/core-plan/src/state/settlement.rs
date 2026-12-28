@@ -151,6 +151,16 @@ fn check_derive(
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Observe the selected visit without issuing work or waiting for covered visits.
+    pub fn restoration_lookup(&self, resource: usize) -> Option<(u64, crate::VisitLookup)> {
+        let (routes, value) = self.route()?;
+        let visit = routes.top_visit(value)?;
+        Some((
+            visit,
+            self.data()?.resources().visit_lookup(resource, visit)?,
+        ))
+    }
+
     pub(super) fn settle(
         &mut self,
         context: &Context<Value>,

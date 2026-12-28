@@ -1020,9 +1020,20 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     let kept = "component App\n  state score = 0 persist\n  view\n    text `${score}`\n";
     let error = open_error(kept);
     assert!(error.contains("persist"), "{error}");
-    let lang = "component App\n  state size = 7\n  action seek(n: number)\n    size = langOf(\"tile\").length + n\n  view\n    box id=\"tile\" width=size\n";
-    let error = open_error(lang);
-    assert!(error.contains("langOf"), "{error}");
+    for (read, named) in [
+        ("langOf(\"tile\").length", "langOf"),
+        ("elementsFromPoint(1, 1).length", "elementsFromPoint"),
+        (
+            "(match elementFromPoint(1, 1) { case some(id) => 1, case none => 0 })",
+            "elementFromPoint",
+        ),
+    ] {
+        let error = open_error(&format!(
+            "component App\n  state size = 7\n  action seek(n: number)\n    size = {read} + n\n  view\n    box id=\"tile\" width=size\n"
+        ));
+        let expected = format!("remove {named}(). Frames cannot answer it");
+        assert!(error.contains(&expected), "{error}");
+    }
 }
 
 fn open_error(source: &str) -> String {

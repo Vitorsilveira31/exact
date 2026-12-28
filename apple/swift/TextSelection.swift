@@ -6,7 +6,8 @@ import UIKit
 @MainActor
 func applyTextSelection(_ host: SessionView, _ id: UInt32, _ owner: UIView, _ enabled: Bool) {
   let row: ExactSceneTextSelection? = host.snapshot?.row(id, .textselection)
-  guard row?.enabled == 1 && enabled else {
+  let selectable = articleSelection(host, id, owner) ?? (row?.enabled == 1)
+  guard selectable && enabled else {
     retireTextSelection(host, owner)
     return
   }
@@ -95,7 +96,7 @@ private final class SelectionPart {
 
 @MainActor
 private final class SelectionInput: UIView, UITextInput, UITextInteractionDelegate {
-  private weak var host: SessionView?
+  weak var host: SessionView?
   let ownerID: UInt32
   private var parts: [SelectionPart] = []
   private var document: NSString = ""
@@ -431,11 +432,16 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
   }
 }
 
+@MainActor func selectionHost(_ view: UIView) -> SessionView? {
+  SelectionInput.on(view)?.host
+}
+
 /// Whether a label shows a selection of its own text. It then takes touches.
 @MainActor func showsSelection(_ view: UIView) -> Bool { SelectionInput.on(view) != nil }
 
 // A plan with a command inside a paragraph links the concrete overload.
 private func isInlineLabel(_: some UIView) -> Bool { false }
+private func articleSelection(_: some UIView, _: UInt32, _: UIView) -> Bool? { nil }
 
 // A paragraph with padding inside it links the concrete overload.
 @inline(__always) private func shownWords<T: NSAttributedString>(_ text: T) -> String {

@@ -16,13 +16,83 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
   false
 }
 
+@inline(__always) private func stopLabel<T>(_: T) {}
 @inline(__always) private func skipsTransitions(_: some UIView) -> Bool { false }
+
+/// A row that trades places in one revision, and where its list showed the wrapper before.
+struct RowMove {
+  let row: UInt32
+  let wrapper: UIView
+  let list: UIView
+  let frame: CGRect
+  let visible: Bool
+}
+
+/// Where the visible part of a list shows a row.
+@MainActor private func shownFrame(_ wrapper: UIView, in list: UIView) -> CGRect {
+  wrapper.convert(wrapper.bounds, to: list).offsetBy(
+    dx: -list.bounds.minX, dy: -list.bounds.minY)
+}
+
+@MainActor private func shows(_ frame: CGRect, in list: UIView) -> Bool {
+  frame.intersects(CGRect(origin: .zero, size: list.bounds.size))
+}
+
+/// The caller holds the moves, so a refused revision leaves nothing behind.
+@MainActor func captureRowMoves(_ host: SessionView, _ revision: SceneRevision, whole: Bool)
+  -> [RowMove]
+{
+  guard !whole, let scene = host.snapshot,
+    let transforms = TransformHost.attached(to: host), transforms.placesBoxes
+  else { return [] }
+  var moves: [RowMove] = []
+  for node in revision.nodes where node.flags & SceneFlag.scrolls != 0 {
+    guard let list = host.views[node.node] else { continue }
+    let next = revision.children.dropFirst(Int(node.children_offset)).prefix(
+      Int(node.children_count))
+    let crossed = crossingRows(scene.children(node.node), next) { scene.role($0) == .listitem }
+    for id in crossed {
+      guard let wrapper = host.views[id] else { continue }
+      let frame = shownFrame(wrapper, in: list)
+      moves += scene.children(id).map {
+        RowMove(
+          row: $0, wrapper: wrapper, list: list, frame: frame, visible: shows(frame, in: list))
+      }
+    }
+  }
+  return moves
+}
+
+/// Runs once the list has staged the shift that keeps its rows in place on screen.
+@MainActor func slideRows(_ host: SessionView, _ moves: [RowMove]) {
+  guard !moves.isEmpty, let transforms = TransformHost.attached(to: host) else { return }
+  let pixel = 1 / max(1, host.traitCollection.displayScale)
+  for move in moves {
+    let now = shownFrame(move.wrapper, in: move.list)
+    let shift = CGPoint(x: move.frame.minX - now.minX, y: move.frame.minY - now.minY)
+    // Rounding the rows and the shift apart can leave one pixel.
+    guard move.visible || shows(now, in: move.list), hypot(shift.x, shift.y) > pixel * 1.01
+    else { continue }
+    transforms.slide(move.row, in: move.wrapper, by: shift, on: host)
+  }
+}
 
 /// Session-owned model transforms.
 @MainActor
 final class TransformHost {
   private var active: Set<UInt32> = []
   private var policies: [UInt32: PresentationPolicy] = [:]
+  fileprivate var placesBoxes: Bool { policies.values.contains { $0.row.transitions & 16 != 0 } }
+
+  fileprivate func slide(
+    _ row: UInt32, in wrapper: UIView, by shift: CGPoint, on session: SessionView
+  ) {
+    guard let policy = policies[row], policy.row.transitions & 16 != 0,
+      policy.view?.superview === wrapper
+    else { return }
+    policy.finish(in: session, shift: shift)
+  }
+
   fileprivate func detachPaint(_ id: UInt32) { policies[id]?.background?.detach() }
   private func clear(_ id: UInt32) { policies.removeValue(forKey: id)?.clear() }
   func finish(in session: SessionView) {
@@ -218,6 +288,7 @@ extension SessionView {
   }
 
   func resetRecycledTransformView(_ id: UInt32, _ view: UIView) {
+    stopLabel(view.layer)
     TransformHost.attached(to: self)?.resetRecycled(id, view)
   }
 
@@ -351,7 +422,8 @@ private final class PresentationPolicy {
 
   // Commit model values first. Only changes to an existing model value animate.
   // A replacement takes its starting point from the displayed presentation.
-  func finish(in host: SessionView, transformsOnly: Bool = false) {
+  // `shift` is how far the wrapper of a row has moved from where the list showed it.
+  func finish(in host: SessionView, transformsOnly: Bool = false, shift: CGPoint = .zero) {
     let still = skipsTransitions(host)
     var next: [CALayer] = []
     if let view { next.append(view.layer) }
@@ -389,7 +461,7 @@ private final class PresentationPolicy {
       let now = layer.convertTime(CACurrentMediaTime(), from: nil)
       func update(
         _ key: String, _ value: CGFloat, _ timing: ExactSceneTransitionTiming, layout: Bool = false,
-        restart: Bool = false, reverses: Bool = true
+        restart: Bool = false, reverses: Bool = true, displacement: CGFloat = 0
       ) {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
@@ -406,12 +478,12 @@ private final class PresentationPolicy {
         let joins = restart && previous != nil
         if !layout && old == value && !joins { return }
         if timing.duration + timing.delay <= 0 { return cancel() }
-        guard let old, old != value || joins else { return }
+        guard let old, old + displacement != value || joins else { return }
         if still { return cancel() }
-        let from: Any =
-          previous == nil ? old : (layer.presentation()?.value(forKeyPath: key) ?? old)
+        let live = previous == nil ? nil : layer.presentation()?.value(forKeyPath: key) as? CGFloat
+        let from = (live ?? old) + displacement
         // Reversing during the delay can return to the value still on screen.
-        if !layout && timing.curve != 5 && (from as? CGFloat) == value { return cancel() }
+        if !layout && timing.curve != 5 && from == value { return cancel() }
         let animation = timing.animation(
           key, from: from, to: value, now: now, replacing: layout || !reverses ? nil : previous)
         layer.add(animation, forKey: name)
@@ -458,9 +530,9 @@ private final class PresentationPolicy {
         if row.transitions & 16 != 0 {
           cancelFoldAnimations(host, layer, verticalOnly: false)
           update(keys[5], layer.bounds.height, row.layout_timing, layout: true)
-          update(keys[6], layer.position.y, row.layout_timing, layout: true)
+          update(keys[6], layer.position.y, row.layout_timing, layout: true, displacement: shift.y)
           update(keys[7], layer.bounds.width, row.layout_timing, layout: true)
-          update(keys[8], layer.position.x, row.layout_timing, layout: true)
+          update(keys[8], layer.position.x, row.layout_timing, layout: true, displacement: shift.x)
         } else if row.transitions & 8 != 0 {
           cancelFoldAnimations(host, layer, verticalOnly: true)
           update(keys[5], layer.bounds.height, row.height_timing)

@@ -90,6 +90,7 @@ read_plan_features() {
         has_paragraphs:--has-paragraphs \
         has_player_events:--has-player-events \
         has_pointer_events:--has-pointer-events \
+        has_pointers:--has-pointers \
         has_popover_anchor:--has-popover-anchor \
         has_popovers:--has-popovers \
         has_press_detail:--has-press-detail \
@@ -110,6 +111,7 @@ read_plan_features() {
         has_scroll_clip:--has-scroll-clip \
         has_scroll_drags:--has-scroll-drags \
         has_scroll_metrics:--has-scroll-metrics \
+        has_point_reads:--has-point-reads \
         has_scroll_snap:--has-scroll-snap \
         has_scroll_zoom:--has-scroll-zoom \
         has_select:--has-select \

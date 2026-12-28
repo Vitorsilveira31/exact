@@ -1389,6 +1389,7 @@ mod tests {
             budget: 0,
             handler: None,
             live: false,
+            local_read: false,
             request: String::new(),
             sync: None,
             data_only: false,

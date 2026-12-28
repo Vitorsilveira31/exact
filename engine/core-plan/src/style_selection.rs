@@ -292,7 +292,7 @@ fn labels_runs(p: &Plan, id: NodesId) -> bool {
 }
 
 pub fn uses_selectable_paragraph(p: &Plan, host: AdmissionHost) -> bool {
-    (0..p.nodes.len()).any(|i| selectable_text::<{ u32::MAX }>(p, NodesId(i as u32), host))
+    paragraph_readers::<{ u32::MAX }>(p, host).next().is_some()
 }
 
 impl Links {
@@ -341,17 +341,76 @@ pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<b
 
 /// Whether a native text row should present a read-only selectable paragraph.
 pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: AdmissionHost) -> bool {
-    support::unread_style::<SELECT>(StyleId::UserSelect as u16) && {
+    reader_test::<SELECT>(p, host)(id)
+}
+
+pub fn paragraph_readers<const SELECT: u32>(
+    p: &Plan,
+    host: AdmissionHost,
+) -> impl Iterator<Item = NodesId> + '_ {
+    let mut reader = reader_test::<SELECT>(p, host);
+    (0..p.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .filter(move |&id| reader(id))
+}
+
+// Share the paragraph and glyph analysis across all readers of a plan.
+fn reader_test<const SELECT: u32>(
+    p: &Plan,
+    host: AdmissionHost,
+) -> impl FnMut(NodesId) -> bool + '_ {
+    use AdmissionHost::{AppKit, UIKit};
+    let leaf = crate::leaf_test(p);
+    let mut split = None;
+    let mut glyphs = None;
+    move |id| {
+        if !support::unread_style::<SELECT>(StyleId::UserSelect as u16) {
+            return false;
+        }
         let node = p.node(id);
-        node.node_type == NodeType::Text as u8
-            && requests_text_selection(p, &node)
-            && paragraph_handlers(
+        if node.node_type != NodeType::Text as u8
+            || !paragraph_handlers(
                 p,
                 &node,
-                host == AdmissionHost::AndroidCanvas
-                    || host == AdmissionHost::AppKit && PARAGRAPH_MENUS,
+                host == AdmissionHost::AndroidCanvas || host == AppKit && PARAGRAPH_MENUS,
             )
-            && !(host == AdmissionHost::UIKit && labels_runs(p, id))
+        {
+            return false;
+        }
+        if requests_text_selection(p, &node) {
+            return host != UIKit || !labels_runs(p, id);
+        }
+        if !matches!(host, UIKit | AppKit)
+            || selection_boundary(p, id, false).is_some()
+            || host == UIKit
+                && (!leaf(id) || node_bindings(p, &node).any(|b| b.is_style(StyleId::TextBoxTrim)))
+        {
+            return false;
+        }
+        let mut cache = Default::default();
+        let mounts = Mounts::<SELECT>::new(p, &mut cache);
+        let boundary = |at, _, _| {
+            let parent = p.node(at);
+            !matches!(
+                NodeType::from_wire(parent.node_type),
+                Some(NodeType::View | NodeType::ScrollView)
+            ) || crate::sites::press_handler(p, &parent)
+                || selection_boundary(p, at, false).is_some()
+        };
+        let article = mounts
+            .ancestors_until(node.parent, node.arm, None, boundary)
+            .into_iter()
+            .any(|at| {
+                let parent = p.node(at);
+                crate::literal_text(p, &parent, PropId::SemanticTag) == Some("article")
+                    && requests_text_selection(p, &parent)
+            });
+        article
+            && (leaf(id)
+                || !split
+                    .get_or_insert_with(|| crate::runs::split_paragraphs(&mounts))
+                    .contains(&id))
+            && crate::runs::native_paragraph(&mounts, id, host, &mut glyphs)
     }
 }
 
@@ -586,6 +645,7 @@ pub fn typography_style(b: &BindingsRow) -> bool {
                     | Hyphens
                     | TextWrapStyle
                     | WritingMode
+                    | ContentTransition
                     | TextBoxTrim
                     | TextBoxEdge
             )

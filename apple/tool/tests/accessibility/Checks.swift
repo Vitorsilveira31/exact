@@ -607,12 +607,18 @@ final class AccessibilityChecks {
       }
     }
   }
+  private func inlineElements(_ container: NSObject) -> [NSObject] {
+    let items = (container.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    checkOnce(items)
+    return items.flatMap { item in
+      item is UIScrollView && !item.isAccessibilityElement ? inlineElements(item) : [item]
+    }
+  }
   private var listen: UIAccessibilityCustomAction?
   /// The sentence and the viewless link offer the button's press until it is disabled, and
   /// again from the button that replaces it. Returns whether the press has been published.
   private func checkActions(_ host: SessionView, _ snapshot: Snapshot) -> Bool {
-    let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
-    checkOnce(objects)
+    let objects = inlineElements(host)
     let owners = ["Example sentence", "Speed"].compactMap { name in
       objects.first { $0.accessibilityLabel == name }
     }
@@ -717,7 +723,7 @@ final class AccessibilityChecks {
       failures.append("stale hint on \(element.accessibilityLabel ?? "-") at step \(step)")
     }
     if step == 2 && plot?.accessibilityHint != nil { failures.append("held plot has stale hint") }
-    let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    let objects = inlineElements(host)
     checkSpeech(objects)
     let charts = objects.filter { $0.accessibilityLabel == "Chart" }
     if charts.count != 1 || !charts[0].isAccessibilityElement
@@ -746,6 +752,33 @@ final class AccessibilityChecks {
     else {
       failures.append("missing or duplicate inline element")
       return finish()
+    }
+    if #available(iOS 18, *) {
+      let middle = element("middle")
+      if let middle, let passage = middle.superview {
+        for key in [\UIView.isHidden, \UIView.accessibilityElementsHidden] {
+          passage[keyPath: key] = true
+          if wrapped.accessibilityNextTextNavigationElement as? UIView !== actions
+            || actions.accessibilityPreviousTextNavigationElement as? UIView !== wrapped
+          {
+            failures.append("hidden paragraph in reading order")
+          }
+          passage[keyPath: key] = false
+        }
+      }
+      let order = [wrapped, middle, actions].compactMap { $0 }
+      if order.count != (step == 0 ? 3 : 2) {
+        failures.append("wrong paragraph count at step \(step)")
+      }
+      for (index, paragraph) in order.enumerated() {
+        let previous = index == 0 ? nil : order[index - 1]
+        let next = index + 1 == order.count ? nil : order[index + 1]
+        if paragraph.accessibilityNextTextNavigationElement as? UIView !== next
+          || paragraph.accessibilityPreviousTextNavigationElement as? UIView !== previous
+        {
+          failures.append("wrong neighbours for paragraph \(index) at step \(step)")
+        }
+      }
     }
     let hint = step == 0 ? "Shows only favorites" : "Shows all items"
     if filter.accessibilityLabel != "Favorites" || filter.accessibilityHint != hint {

@@ -1,0 +1,27 @@
+component App:
+  state selected: string? = some("w-42")
+  state moved = false
+  state swapped = false
+  state tall = false
+  state tail: string[100] = range(100).map(i => `word-${i + 1}`)
+  derive entries = (moved ? ["さ", "sa", "shi", "su", "た", "w-42", "word-0"] : swapped ? ["か", "word-0", "さ", "sa", "shi", "su", "た", "w-42"] : ["か", "w-42", "さ", "sa", "shi", "su", "た", "word-0"]).concat(tail)
+  action move:
+    moved = !moved
+  action jump:
+    motion(transition="none")
+    moved = !moved
+  action swap:
+    swapped = !swapped
+  action correct:
+    tall = !tall
+  view:
+    column width="100%":
+      button "Move" press=move testId="move"
+      button "Jump" press=jump testId="jump"
+      button "Swap" press=swap testId="swap"
+      button "Correct" press=correct testId="correct"
+      text (match selected { case some(id) => `Selected ${id}`, case none => "-" }) testId="detail"
+      list virtualized=true bind=selected height=280 estimated-item-height=40 testId="words":
+        for id in entries key=id:
+          row height=(id == "か" && tall ? 60.25 : 40) -exact-layout-transition="600ms ease" testId=id:
+            text id

@@ -34,18 +34,48 @@ fn choices_dates_and_refresh_use_the_controls_of_appkit() {
 #[test]
 #[ignore = "drives the sidebar of a Mac window with symbol tabs in AppKit"]
 fn the_root_tabs_are_a_sidebar_of_the_window() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/sidebar");
+    let exercise = concat!(
+        include_str!("SidebarChecks.swift"),
+        include_str!("SidebarWindow.swift")
+    );
     let out = workspace_root().join("target/macos-sidebar-window");
     let home = exercise_window(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/sidebar"),
+        &app,
         &out,
         "Sidebar",
-        concat!(
-            include_str!("SidebarChecks.swift"),
-            include_str!("SidebarWindow.swift")
-        ),
+        &exercise.replace("expectsWorker", "false"),
         true,
     );
     fs::copy(home.path().join("tabs.png"), out.join("tabs.png")).unwrap();
+
+    // A virtual list selects worker delivery in a release window.
+    let worker = tempfile::tempdir().unwrap();
+    let root = worker.path();
+    fs::create_dir_all(root.join("assets/icons")).unwrap();
+    for file in ["app.json", "assets/icons/review.png"] {
+        fs::copy(app.join(file), root.join(file)).unwrap();
+    }
+    fs::write(
+        root.join("app.contract"),
+        concat!(
+            include_str!("sidebar/app.contract"),
+            r#"
+      list virtualized=true listStyle="none" width=320 height=80:
+        for i in range(30) key=i:
+          row height=40:
+            text `Entry ${i}`
+"#,
+        ),
+    )
+    .unwrap();
+    exercise_window(
+        root,
+        &workspace_root().join("target/macos-sidebar-worker"),
+        "Sidebar",
+        &exercise.replace("expectsWorker", "true"),
+        true,
+    );
 }
 
 #[test]

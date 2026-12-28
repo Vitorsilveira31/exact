@@ -228,6 +228,11 @@ fn seeded_templates_cannot_read_unavailable_geometry_language_or_time() {
         ("measure(\"tile\").width", "measure"),
         ("frame(\"tile\").width", "frame()"),
         ("langOf(\"tile\").length", "langOf()"),
+        ("elementsFromPoint(1, 1).length", "elementsFromPoint()"),
+        (
+            "(match elementFromPoint(1, 1) { case some(id) => 1, case none => 0 })",
+            "elementFromPoint()",
+        ),
         ("performanceNow()", "performanceNow"),
     ] {
         let source = format!(

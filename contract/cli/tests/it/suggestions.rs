@@ -279,3 +279,45 @@ fn only_ios_binds_multiple_dates() {
         assert!(contract::compile(&invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn a_markdown_link_that_cannot_be_pressed_is_named_on_ios_and_macos() {
+    let on = "user-select=\"text\" data-markdown-links=\"true\"";
+    let written = "\"Read [it](https://example.org/).\"";
+    let dir = std::env::temp_dir().join(format!("exact-dead-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.read","name":"Read"},"data":["markdown-links"]}"#,
+    )
+    .unwrap();
+    let warnings = |text: &str, rows: &str, host: &str| {
+        let source = format!(
+            "component App:\n  state body = \"\"\n  action go:\n    body = body + \"!\"\n  view:\n    column:\n      button \"Go\" press=go\n      text {text} {rows}\n"
+        );
+        let path = dir.join("app.contract");
+        let (plan, _) = contract::compile_path_source_mapped(&path, &source)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        contract::unheeded_uses(&plan, host).len()
+    };
+    let markdown = "markup=\"markdown\"";
+    for host in ["ios", "macos"] {
+        for (text, rows, expected) in [
+            (written, "", 1),
+            ("(body + \" [it](https://example.org/)\")", "", 1),
+            (written, on, 0),
+            // It asks for links and is not selectable, so none can be pressed.
+            ("body", "data-markdown-links=\"true\"", 1),
+            ("body", on, 0),
+            // What a state holds is not known, and a path is no web link.
+            ("body", "", 0),
+            ("\"See [it](who:1)\"", "", 0),
+        ] {
+            let found = warnings(text, &format!("{markdown} {rows}"), host);
+            assert_eq!(found, expected, "{host}: {text} {rows}");
+        }
+        assert_eq!(warnings(written, "", host), 0, "plain text");
+    }
+    assert_eq!(warnings(written, markdown, "android"), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -5,7 +5,21 @@ use crate::{convert as cv, *};
 use ash::vk;
 
 impl Preflight<'_> {
+    /// Refuses the storage formats that need `shaderStorageImageExtendedFormats`.
+    pub(super) fn writable(&self, format: Option<Format>) -> Result<(), String> {
+        if !self.cx.extended_storage && matches!(format, Some(Format::R8Unorm | Format::Rg16Float))
+        {
+            return Err("Vulkan shaderStorageImageExtendedFormats unavailable; fix: choose a wider storage format".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn texture(&self, d: &TextureDesc, levels: u32) -> Result<(), String> {
+        self.writable(
+            d.usage
+                .contains(TextureUsage::STORAGE_BINDING)
+                .then_some(d.format),
+        )?;
         check_transient_texture(d, levels, self.cx.profile.transient_attachments)?;
         let usage = cv::texture_usage(d, self.cx.platform().is_some());
         let format = cv::format(d.format);
@@ -216,6 +230,24 @@ impl Preflight<'_> {
             "Vulkan compute shader missing OpExecutionMode LocalSize; fix: rebake compute shader",
         )?;
         check_compute_workgroup_size(local_size, limits)?;
+        // Validate the same module that staging will submit, including its
+        // reflected buffer sizes. The portable dispatch still defines the grid.
+        let position = if let Some(replacement) = self
+            .cx
+            .mesh_selection()
+            .and_then(|s| s.producer(shader.artifact.reflection.key, name))
+        {
+            let i = reflected
+                .iter()
+                .position(|e| e.stage == Stages::Compute && e.name.as_bytes() == replacement)
+                .ok_or("missing replacement compute shader")?;
+            if shader.local_sizes[i] != Some(local_size) {
+                return Err("mesh producer workgroup size differs from the portable entry".into());
+            }
+            i
+        } else {
+            position
+        };
         let entry = &reflected[position];
         let groups = view.layout(&desc.layout)?;
         for b in &entry.bindings {

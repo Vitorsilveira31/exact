@@ -376,7 +376,6 @@ final class MacDialogHost {
       if opening.kind == 3 {
         // The scene applier skips externally hosted views.
         nativePopovers.resize(id, to: node.frame.size)
-        if revision.dialogs.contains(where: { $0.node == id }) { opening.movePopover?(snapshot) }
         continue
       }
       guard let sheet = openSheets[id], let surface = opening.surface else { continue }
@@ -646,7 +645,7 @@ final class MacDialogHost {
           openBackgroundOverlays[dialogId], nativePopovers.panel(dialogId))
       } else if let invoker, item == nil {
         opening.movePopover = macPopoverMovement(
-          snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
+          host, snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))
       }
       host.resnapDescendants(dialogId, in: snapshot)
@@ -721,6 +720,16 @@ final class MacDialogHost {
       sheetWin.contentView?.needsLayout = true
       if let content { refreshSheetSubtreeDisplay(content) }
     }
+  }
+
+  // AppKit also starts tracking when the app presents its own popover on the button.
+  func statusPopover(_ id: UInt32, from invoker: Int) -> MacDialogOpening? {
+    guard openPopovers[id]?.invoker == UInt32(exactly: invoker) else { return nil }
+    return stack.last { $0.node == id && !$0.hiding }
+  }
+
+  func allowStatusReopen(_ id: UInt32) {
+    if lastDismissal?.popover.dialog == id { lastDismissal = nil }
   }
 
   func popoverClosedByPlatform(_ dialogId: UInt32) {

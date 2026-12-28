@@ -187,14 +187,11 @@ fn selectable<const SELECT: u32>(
     site: exact_core_plan::Site,
 ) -> u32 {
     let id = NodesId(site.declaration);
-    if !sites.selectable_paragraphs
-        || site.node_type != NodeType::Text as u8
-        || site.declaration == exact_core_plan::lists::VIEW
-        || !exact_core_plan::selectable_text::<SELECT>(
-            &sites.plan,
-            id,
-            exact_core_plan::AdmissionHost::CURRENT,
-        )
+    if site.node_type != NodeType::Text as u8
+        || !sites
+            .selectable_paragraphs
+            .as_ref()
+            .is_some_and(|ids| ids.binary_search(&site.declaration).is_ok())
     {
         return 0;
     }
@@ -328,7 +325,7 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Dragover => drops[1] = 1,
                 EventKind::Dragleave => drops[2] = 1,
                 EventKind::Drop => drops[3] = 1,
-                #[cfg(any(exact_host_appkit, exact_context_events))]
+                #[cfg(any(test, exact_host_appkit, exact_context_events))]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,

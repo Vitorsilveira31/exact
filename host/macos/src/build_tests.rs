@@ -190,8 +190,12 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         ] {
             assert_eq!(links.contains(symbol), source == modal, "{symbol}");
         }
+        assert_eq!(
+            links.contains("func moveMacPopover("),
+            source == modal || source == panel || source == named
+        );
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = links.contains("private func macBox(");
+        let linked = links.contains("private func macNamedBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {

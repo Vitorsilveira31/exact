@@ -18,7 +18,9 @@ reader = ["exact-core-plan/frame-moves"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []
-transfers = ["commands", "dep:exact-grants"]
+# Keep the original pictures below `assets/`, for the calls that hand them to other apps.
+photos = []
+transfers = ["commands", "photos", "dep:exact-grants"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]
 drawing-activities = ["activity-queries"]
@@ -63,6 +65,6 @@ jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
 sha2 = "0.10"
 
 [dev-dependencies]
-exact-linux-api = { path = ".", features = ["local-photos", "queries"] }
+exact-linux-api = { path = ".", features = ["local-photos", "photos", "queries"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

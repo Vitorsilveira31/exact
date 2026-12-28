@@ -13,6 +13,7 @@ struct Series {
     d: String,
     /// A place in `INKS`.
     ink: usize,
+    visible: bool,
     width: u32,
     /// The key, the centre and the radius of each dot.
     dots: Vec<(&'static str, u32, u32, u32)>,
@@ -24,23 +25,40 @@ const INKS: [&str; 5] = ["#d62728", "#1f77b4", "#2ca02c", "#9467bd", "#ff7f0e"];
 const SERIES: &str = r##"          path d=s.d stroke=INK stroke-width=s.width
           g fill=INK transform="translate(0 4)":
             circle cx=4 cy=4 r=3 stroke="#000000"
-DOTS          line x1=2 y1=50 x2=(s.width * 9) y2=50 stroke=INK stroke-dasharray="3 2"
+DOTS            MARK
+          line x1=2 y1=50 x2=(s.width * 9) y2=50 stroke=INK stroke-dasharray="3 2"
 "##;
+const MARK: &str = "rect x=28 y=22 width=14 height=8 fill=INK";
 const DOTS: &str = "            for p in s.dots key=p.id:\n              circle cx=p.x cy=p.y r=p.r\n";
 const TICKS: &str = "        line x1=0 y1=58 x2=(s.width * 8) y2=58 stroke=INK\n";
 
 /// The picture, with loops or with the shapes of `series`. The host reads only the group when the
 /// drawing has no loop of its own.
 fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
+    let mark = if clip && ticks {
+        r##"if s.ink == 0:
+                clipPath id="edge":
+                  rect x=28 y=22 width=6 height=8
+                rect x=28 y=22 width=14 height=8 fill=INK clip-path="url(#edge)"
+              else:
+                clipPath id="edge":
+                  rect x=34 y=22 width=8 height=8
+                rect x=28 y=22 width=14 height=8 fill=INK clip-path="url(#edge)""##
+    } else {
+        MARK
+    };
     let each = |body: &str| match series {
         None => {
             let indent = body.len() - body.trim_start().len();
             let ink = (0..4).map(|i| format!("s.ink == {i} ? {:?} : ", INKS[i])).collect::<String>();
-            let body = body.replace("DOTS", DOTS).replace("INK", &format!("({ink}{:?})", INKS[4]));
+            let body = body
+                .replace("MARK", &format!("if s.visible:\n              {mark}"))
+                .replace("DOTS", DOTS)
+                .replace("INK", &format!("({ink}{:?})", INKS[4]));
             let body: String = body.lines().map(|line| format!("  {line}\n")).collect();
             format!("{:indent$}for s in series key=s.id:\n{body}", "")
         }
-        Some(series) => series.iter().map(|s| still(body, s)).collect(),
+        Some(series) => series.iter().map(|s| still(body, s, clip && ticks)).collect(),
     };
     let (window, clipped) = if clip {
         (
@@ -50,7 +68,7 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
     } else {
         ("", "")
     };
-    format!(
+    let drawing = format!(
         r##"svg width=240 height=180 viewBox="0 0 80 60" fill="none" testId="chart":
 {window}        path d="M4 56H76" stroke="#888888"
         g opacity=0.5{clipped}:
@@ -60,12 +78,31 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
 "##,
         each(SERIES),
         if ticks { each(TICKS) } else { String::new() },
-    )
+    );
+    if clip {
+        drawing.replace(INKS[3], "-exact-system-red")
+    } else {
+        drawing
+    }
 }
 
-fn still(body: &str, s: &Series) -> String {
+fn still(body: &str, s: &Series, clipped: bool) -> String {
+    let mark = if !s.visible {
+        String::new()
+    } else if clipped {
+        let (x, width) = if s.ink == 0 { (28, 6) } else { (34, 8) };
+        let id = s.id;
+        format!(
+            r##"clipPath id="edge{id}":
+              rect x={x} y=22 width={width} height=8
+            {MARK} clip-path="url(#edge{id})""##
+        )
+    } else {
+        MARK.to_owned()
+    };
     let dot = |&(_, x, y, r): &_| format!("            circle cx={x} cy={y} r={r}\n");
-    body.replace("DOTS", &s.dots.iter().map(dot).collect::<String>())
+    body.replace("MARK", &mark)
+        .replace("DOTS", &s.dots.iter().map(dot).collect::<String>())
         .replace("(s.width * 9)", &(s.width * 9).to_string())
         .replace("(s.width * 8)", &(s.width * 8).to_string())
         .replace("s.width", &s.width.to_string())
@@ -79,14 +116,14 @@ fn app(steps: &[Vec<Series>], clip: bool, ticks: bool) -> String {
         let dot = |&(id, x, y, r): &_| format!("Dot(id={id:?}, x={x}, y={y}, r={r})");
         let one = |s: &Series| {
             let dots = s.dots.iter().map(dot).collect::<Vec<_>>().join(", ");
-            let Series { id, d, ink, width, .. } = s;
-            format!("Series(id={id:?}, d={d:?}, ink={ink}, width={width}, dots=[{dots}])")
+            let Series { id, d, ink, visible, width, .. } = s;
+            format!("Series(id={id:?}, d={d:?}, ink={ink}, visible={visible}, width={width}, dots=[{dots}])")
         };
         format!("[{}]", series.iter().map(one).collect::<Vec<_>>().join(", "))
     };
     let mut source = format!(
         "type Dot = {{ id: string, x: number, y: number, r: number }}\n\
-         type Series = {{ id: string, d: string, ink: number, width: number, dots: Dot[] }}\n\
+         type Series = {{ id: string, d: string, ink: number, visible: bool, width: number, dots: Dot[] }}\n\
          component App:\n  state series: Series[] = {}\n",
         list(&steps[0])
     );
@@ -101,12 +138,21 @@ fn app(steps: &[Vec<Series>], clip: bool, ticks: bool) -> String {
 }
 
 fn steps() -> Vec<Vec<Series>> {
-    let series = |id, d: &str, ink, width, dots: &[_]| Series { id, d: d.into(), ink, width, dots: dots.to_vec() };
+    let series = |id, d: &str, ink, width, dots: &[_]| Series {
+        id,
+        d: d.into(),
+        ink,
+        visible: true,
+        width,
+        dots: dots.to_vec(),
+    };
     let a = || series("a", "M6 50L30 14L54 44L74 10", 0, 5, &[("p", 30, 10, 4), ("q", 54, 36, 4)]);
     let b = || series("b", "M6 12L74 46", 1, 7, &[("p", 20, 14, 5), ("q", 24, 16, 5), ("r", 28, 18, 5)]);
     let c = || series("c", "M6 30C30 0 50 60 74 30", 2, 3, &[]);
     let moved = || series("b", "M6 46L40 8L74 46", 3, 7, &[("r", 24, 18, 6), ("s", 60, 30, 3), ("p", 20, 14, 5)]);
     vec![
+        vec![a(), b()],
+        vec![a(), Series { visible: false, ..b() }],
         vec![a(), b()],
         vec![a(), b(), c()],
         vec![b(), c(), a()],
@@ -127,7 +173,14 @@ fn wide() -> Vec<Vec<Series>> {
         format!("M{}", (0..500).map(point).collect::<Vec<_>>().join("L"))
     };
     let all = |lift: usize| -> Vec<_> {
-        let one = |(n, id)| Series { id, d: line(n, if n == 4 { lift } else { 0 }), ink: 1, width: 1, dots: vec![] };
+        let one = |(n, id)| Series {
+            id,
+            d: line(n, if n == 4 { lift } else { 0 }),
+            ink: 1,
+            visible: true,
+            width: 1,
+            dots: vec![],
+        };
         ids.into_iter().enumerate().map(one).collect()
     };
     vec![all(0), all(9), all(9).into_iter().rev().collect(), all(9).into_iter().rev().skip(1).collect()]

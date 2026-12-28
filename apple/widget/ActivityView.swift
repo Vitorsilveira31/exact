@@ -54,6 +54,7 @@ private struct ActivityPlacement: View {
               ForEach(items) {
                 WidgetItemView(item: $0, date: drawing.date)
               }
+              activityButtons(items, kind, context.activityID)
             }
             .widgetURL(items.lazy.compactMap(\.link).first)
             .activityBackgroundTint(place == 0 ? ground(items, scheme) : nil)

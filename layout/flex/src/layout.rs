@@ -1252,7 +1252,7 @@ impl Layout {
                     let style = ctx.tree.style(item.node);
                     let skip_cross = skip_cross
                         && !item.refits_inline_size(style, &self.c, ctx.tree)
-                        && (grows || !item.keeps_ratio_layout(style, &self.c, ctx));
+                        && (grows || !item.keeps_ratio_layout(style, &self.c, ctx, &self.space));
                     if skip_cross {
                         l.main_used += i64::from(self.targets[self.i].size.raw());
                     }
@@ -1363,8 +1363,8 @@ impl Layout {
         let c = &self.c;
         let b = 1 - c.main;
         let style = ctx.tree.style(self.items[self.i].node);
-        let keeps_lines =
-            !growing_cross && self.items[self.i].keeps_ratio_layout(style, &self.c, ctx);
+        let keeps_lines = !growing_cross
+            && self.items[self.i].keeps_ratio_layout(style, &self.c, ctx, &self.space);
         let known = if parent.flex_wrap == FlexWrap::Nowrap && !keeps_lines {
             c.inner[b]
         } else {

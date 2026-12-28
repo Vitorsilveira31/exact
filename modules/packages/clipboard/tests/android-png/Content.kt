@@ -1,5 +1,6 @@
 package android.content
 
+import android.content.res.AssetManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -11,6 +12,8 @@ abstract class Context {
     abstract val packageName: String
     abstract val contentResolver: ContentResolver
     abstract val cacheDir: File
+    abstract val filesDir: File
+    abstract val assets: AssetManager
     abstract fun <T> getSystemService(type: Class<T>): T
 }
 

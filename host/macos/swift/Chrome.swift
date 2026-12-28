@@ -382,10 +382,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         }
         if opened { host.take() }
       }
-      if !ExactWindow.headless {
-        existing.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-      }
+      showMacWindow(existing)
       return existing
     }
     let sessionId = allocateSessionId()
@@ -445,6 +442,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         }
       }
       win.makeKeyAndOrderFront(nil)
+      if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
       // A separate window can itself receive tabs after its first presentation.
       if !settings && placement != .automatic { win.tabbingMode = .automatic }
     }

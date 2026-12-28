@@ -33,6 +33,8 @@ mod grid_heights;
 mod grid_placement;
 #[path = "cold_and_general/grids_in_rows.rs"]
 mod grids_in_rows;
+#[path = "cold_and_general/image_cells.rs"]
+mod image_cells;
 #[path = "cold_and_general/image_widths.rs"]
 mod image_widths;
 #[path = "cold_and_general/implicit_column.rs"]
@@ -141,7 +143,15 @@ impl MeasureLeaf for ShrinkingLine {
     }
 }
 
-struct Node(BoxStyle, bool, Vec<Node>);
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    None,
+    /// By its sizing, one of the leaves above or an image.
+    Loaded,
+    /// An image that has not loaded.
+    Unloaded,
+}
+struct Node(BoxStyle, Source, Vec<Node>);
 
 /// An image of 40 by 20. Its source has a ratio while its style takes one from it.
 fn image(mut s: BoxStyle) -> Node {
@@ -149,33 +159,35 @@ fn image(mut s: BoxStyle) -> Node {
     s.leaf_sizing = LeafSizing::Replaced {
         ratio_from_host: true,
     };
-    Node(s, true, vec![])
+    Node(s, Source::Loaded, vec![])
 }
 
 fn text(mut s: BoxStyle) -> Node {
     s.display = Display::Block;
     s.leaf_sizing = LeafSizing::BlockText;
-    Node(s, true, vec![])
+    Node(s, Source::Loaded, vec![])
 }
 
 fn shrinking_line(mut s: BoxStyle) -> Node {
     s.leaf_sizing = LeafSizing::Intrinsic;
-    Node(s, true, vec![])
+    Node(s, Source::Loaded, vec![])
 }
 
 fn node(s: BoxStyle, children: Vec<Node>) -> Node {
-    Node(s, false, children)
+    Node(s, Source::None, children)
 }
 
 fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKey {
     let key = tree.insert(parent, node.0.clone());
-    if node.1 {
+    if node.1 != Source::None {
         let epoch = tree.epoch(key);
         let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
             LeafSizing::Replaced { ratio_from_host } => {
-                let mut image = LeafMetrics::fixed([40, 20].map(units));
-                image.has_natural_size = true;
-                image.ratio = ratio_from_host.then_some(2.);
+                let is_loaded = node.1 == Source::Loaded;
+                let size = if is_loaded { [40, 20] } else { [0; 2] };
+                let mut image = LeafMetrics::fixed(size.map(units));
+                image.has_natural_size = is_loaded;
+                image.ratio = (is_loaded && ratio_from_host).then_some(2.);
                 Rc::new(image)
             }
             LeafSizing::Intrinsic => Rc::new(ShrinkingLine),

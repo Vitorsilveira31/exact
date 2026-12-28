@@ -95,6 +95,15 @@ impl Plan {
         })
     }
 
+    /// The preferred logical position of a route by zero-based index.
+    pub fn sheet_placement(&self, route: usize) -> Option<&str> {
+        let i = self
+            .route_sheet_placements
+            .binary_search_by_key(&route, |r| r.route.0 as usize)
+            .ok()?;
+        Some(self.str(self.route_sheet_placements[i].placement))
+    }
+
     pub(super) fn validate_sheet_routes(&self) -> Result<(), PlanError> {
         for (i, request) in self.route_inspectors.iter().enumerate() {
             let slot = request.route.0;
@@ -127,6 +136,28 @@ impl Plan {
                     table: "route_sheet_sizes",
                     row: i as u32,
                     field: "route",
+                });
+            }
+        }
+        for (i, row) in self.route_sheet_placements.iter().enumerate() {
+            if !matches!(
+                self.str(row.placement),
+                "automatic" | "leading" | "center" | "trailing"
+            ) || !self.routes.get(row.route.0 as usize).is_some_and(|r| {
+                matches!(
+                    r.presentation,
+                    RoutePresentation::Sheet | RoutePresentation::ModalOnCompact
+                )
+            }) || i > 0 && self.route_sheet_placements[i - 1].route >= row.route
+                || self
+                    .route_inspectors
+                    .binary_search_by_key(&row.route, |r| r.route)
+                    .is_ok()
+            {
+                return Err(PlanError::BadReference {
+                    table: "route_sheet_placements",
+                    row: i as u32,
+                    field: "placement",
                 });
             }
         }

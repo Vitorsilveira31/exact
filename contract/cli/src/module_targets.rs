@@ -252,12 +252,41 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn detent_change_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let event = exact_plan::EventKind::ExactDetentChange;
+    if target == "ios" || !plan.handlers.iter().any(|h| h.event == event) {
+        return None;
+    }
+    let span = map
+        .and_then(|map| map.parts().0.binding_spans.as_ref())
+        .and_then(|spans| {
+            spans
+                .events
+                .iter()
+                .find_map(|(&(_, kind), &span)| (kind == event as u32).then_some(span))
+        })
+        .unwrap_or_default();
+    Some(name_error("route-detent-target", format!("Remove -exact-detent-change on {target} and display the requested stop or use responsive layout."), span))
+}
+
 pub(crate) fn check_target(
     plan: &Plan,
     target: &str,
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = detent_change_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
+    if !plan.route_sheet_placements.is_empty() {
+        if let Some(error) = placement_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if !plan.route_form_widths.is_empty() {
         if let Some(error) = form_width_refusal(target, Span::default()) {
             return Err(vec![error]);

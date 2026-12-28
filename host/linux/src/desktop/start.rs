@@ -109,7 +109,13 @@ pub fn run_providers(
     if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
         return Err("Linux clipboard writer and application disagree".into());
     }
-    let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
+    #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
+    let mut editors = editor::Inbox::connect(&mut calls, factories, &views)?;
+    #[cfg(feature = "clipboard-image")]
+    if let Some(reads) = editors.as_mut().and_then(|inbox| inbox.reads.as_mut()) {
+        let photos = app.images.photos.clone();
+        reads.pictures = clipboard_read::image::Pictures::new(photos, data_dir(&app).ok());
+    }
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {

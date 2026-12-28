@@ -535,7 +535,16 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 settings "/settings" modal detents="medium,large" Settings
 ```
 
-On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode. [`color-scheme`](forma.md#light-and-dark) on the same element picks one of the two for the page, its bar and the buttons in it.
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet's look depends on the iOS version:
+
+- From iOS 26, the system's sheet material shows through the page, and through pages without a `background-color` that are pushed inside the same sheet.
+- Before iOS 26, the sheet has the background of the system: white in light mode and black in dark mode.
+
+A page that scrolls a list with `listStyle="grouped"` or `"inset-grouped"` gets the system's background for grouped lists instead.
+
+For a solid sheet on every version, write `background-color="-exact-background"` on the outer element of each page in it.
+
+[`color-scheme`](forma.md#light-and-dark) on the same element picks light or dark for the page, its bar and the buttons in it, but not for the sheet material. Set a `background-color` with it, so that light text does not end up on a light sheet.
 
 The bar and the toolbar of a pushed screen follow the `color-scheme` of its outer element too. If such a screen has no `background-color` and its title could not be read on the app's background, the screen gets the background of the system.
 

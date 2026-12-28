@@ -7,6 +7,11 @@ func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
 }
 
 let macAccessory = false
+let macAutomatic = false
+extension ExactMacAppDelegate {
+  func watchMacActivation() { fatalError() }
+  func updateMacActivation() { fatalError() }
+}
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
 let macosUsesOrigin = false

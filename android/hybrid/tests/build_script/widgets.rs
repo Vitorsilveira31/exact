@@ -34,10 +34,10 @@ echo \"$has_widgets$widget_pictures\""
     }
 }
 
-/// The markers of a map and the widgets take their pictures from the APK, also in an app without an
-/// `image`.
+/// The markers of a map, the widgets and `writeImage` take their pictures from the APK, also in an
+/// app without an `image`.
 #[test]
-fn a_map_with_markers_and_a_widget_package_the_pictures() {
+fn an_app_packages_the_pictures_that_it_uses_without_an_image() {
     let script = include_str!("../../package-apk.sh");
     let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
     let (pictures, _) = pictures
@@ -53,10 +53,13 @@ touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
 has_pictures=$has_images
 {pictures}
 test ! -e "$stage"
-touch "$nv_stage/src/MapLayers.kt"
+for user in MapLayers WriteImage; do
+touch "$nv_stage/src/$user.kt"
 {pictures}
 test "$(ls "$stage/assets/app_assets")" = shop.png
-rm -r "$stage" "$nv_stage/src/MapLayers.kt"
+rm -r "$stage" "$nv_stage/src/$user.kt"
+has_pictures=$has_images
+done
 widget_pictures=1
 {pictures}
 test "$(ls "$stage/assets/app_assets")" = shop.png

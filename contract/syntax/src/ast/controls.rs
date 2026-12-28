@@ -201,9 +201,15 @@ pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         "iframe" if attrs.iter().any(|a| a.name == "messageOrigins") => Some("iframe origins"),
         "iframe" => Some("iframe"),
         "image" => Some("image"),
-        "button" => (attrs.iter().rev().find(|a| a.name == "-exact-menu"))
-            .filter(|a| matches!(&a.value, Expr::Str(menu, _) if selection_menu(menu)))
-            .map(|_| "selection"),
+        "button" => attrs.iter().rev().find_map(|a| match &a.value {
+            Expr::Str(menu, _) if a.name == "-exact-menu" && selection_menu(menu) => {
+                Some("selection")
+            }
+            Expr::Str(bar, _) if a.name == "toolbarPlacement" && bar == "keyboard" => {
+                Some("selection")
+            }
+            _ => None,
+        }),
         "input"
             if input_control(tag, attrs) == Some("date")
                 && attrs.iter().any(|a| a.name == "multiple") =>

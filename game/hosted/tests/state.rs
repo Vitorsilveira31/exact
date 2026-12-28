@@ -806,7 +806,13 @@ fn a_save_wakes_a_resting_world_to_release_held_controls_as_a_cold_restore_does(
     .unwrap();
     let index = settle(&mut live, 1);
     assert!(!live.session().sim().unwrap().holding().is_empty());
-    let saved = live.save(WallTime(10)).unwrap();
+    let tick = live.session().sim().unwrap().tick();
+    let saved = live.capture(WallTime(10)).unwrap();
+    assert_eq!(draw(&mut live, index).0.next, Next::Rest);
+    assert_eq!(live.session().sim().unwrap().tick(), tick);
+    assert!(!live.session().sim().unwrap().holding().is_empty());
+    assert_eq!(live.save(WallTime(10)).unwrap(), saved);
+    let index = index + 1;
 
     let Made::Ready {
         world: mut cold, ..

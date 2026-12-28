@@ -121,7 +121,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             submit: false,
             #[cfg(exact_native)]
-            selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
+            selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses).then(
+                || {
+                    Box::new(
+                        exact_core_plan::paragraph_readers::<SELECT>(
+                            plan,
+                            exact_core_plan::AdmissionHost::CURRENT,
+                        )
+                        .map(|id| id.0)
+                        .collect(),
+                    )
+                },
+            ),
             #[cfg(not(exact_core_no_std))]
             focus_bubbles,
             #[cfg(exact_native)]

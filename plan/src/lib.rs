@@ -61,6 +61,7 @@ pub mod i18n;
 pub mod input;
 pub mod orientation;
 pub mod page;
+pub mod pointers;
 pub mod pool;
 pub mod units;
 mod unsettled;

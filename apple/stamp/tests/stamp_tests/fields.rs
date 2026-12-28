@@ -133,6 +133,23 @@ fn uikit_text_fields_admit_only_a_literal_outline_reset() {
 }
 
 #[test]
+fn url_results_need_a_host_that_can_reply() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/companion");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let mut pack = HostPackManifest::default_for(sdk);
+        let plan = classify_template(&app, sdk, &pack);
+        assert!(plan.stampable, "{plan:?}");
+        pack.hosts[0].url_results = false;
+        let plan = classify_template(&app, sdk, &pack);
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "url_results_unlinked"));
+    }
+}
+
+#[test]
 fn show_picker_needs_a_host_that_routes_the_command() {
     let app = TempDir::new().unwrap();
     write_hello_app(

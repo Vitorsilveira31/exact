@@ -741,8 +741,12 @@ config_names_path() {
  [ -e "$1" ] || [ -L "$1" ]
 }
 
+can_set_rustflags() {
+ [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || [ "${EXACT_HOURLY_APPLE_SESSION-}" = 1 ]
+}
+
 can_read_device_recipe() {
- [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ]
+ can_set_rustflags || [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ]
 }
 
 wrapper_snapshot_directory() {
@@ -949,7 +953,7 @@ check_private_config() {
   env.EXACT_CORE_LINKS.force=true) [ "${EXACT_HOURLY_APPLE_SESSION-}" = 1 ];;
   env.EXACT_ANDROID_PLAN.value=*|env.EXACT_ANDROID_PLAN.force=true|env.EXACT_ANDROID_PLAN.relative=false)
    [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ];;
-  build.rustflags=*) [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ];;
+  build.rustflags=*) can_set_rustflags;;
   'build.fingerprint="content"') ;;
   *) return 1;;
  esac
@@ -1263,7 +1267,10 @@ exec xcrun "$@"
         self.device_recipe =
             unit.is_some_and(|unit| unit.exclusive.iter().any(|r| r == "build:android-tool-apk"));
         self.carrier_cache = resources.iter().any(|r| r == "cache:carrier");
-        self.apple_session = self.declared && resources.iter().any(|r| r == "cache:apple-session");
+        self.apple_session = self.declared
+            && resources
+                .iter()
+                .any(|r| matches!(r.as_str(), "cache:apple-session" | "build:apple-session"));
     }
     /// Whether `text` is a root-workspace `cargo build` that `Guard::prepare` runs through
     /// `Plan::build` inside the wrapper's private target directory rather than a shared shell step.

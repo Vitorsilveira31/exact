@@ -171,7 +171,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
     }
-    for bits in (0..524288).chain([524288, 1048576, 1572864, 2097152, 4194304]) {
+    for bits in (0..524288).chain([524288, 1048576, 1572864, 2097152, 4194304, 8388608]) {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -196,6 +196,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             dials: bits & 1048576 != 0,
             text_size_limit: bits & 2097152 != 0,
             decoration_ink: bits & 4194304 != 0,
+            numerals: bits & 8388608 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }
@@ -511,4 +512,50 @@ fn scalar_counts_require_their_extension_and_leave_unused_digests_alone() {
     assert!(Plan::decode(&plan.encode()).is_err());
     plan.scalar_counts.clear();
     assert!(Plan::decode(&plan.encode()).is_err());
+}
+
+#[test]
+fn sheet_placements_require_ordered_modal_routes_and_logical_positions() {
+    use exact_plan::{builder::PlanBuilder, table_id, Plan, PlanError, RoutePresentation};
+    let mut builder = PlanBuilder::new(12, 34);
+    let home = builder.route("home", "/", None, false, false);
+    let first = builder.route("first", "/first", Some(home), false, false);
+    let second = builder.route("second", "/second", Some(home), false, false);
+    for (route, word) in [(first, "leading"), (second, "trailing")] {
+        builder.set_route_presentation(route, RoutePresentation::Sheet, "");
+        builder.route_sheet_placement(route, word);
+    }
+    let plan = builder.finish().unwrap();
+    let bytes = plan.encode();
+    assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+    assert!(matches!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::ROUTE_SHEET_PLACEMENTS,
+            ..
+        })
+    ));
+    let reject = |p: Plan| {
+        assert!(matches!(
+            Plan::decode(&p.encode()),
+            Err(PlanError::BadReference {
+                table: "route_sheet_placements",
+                ..
+            })
+        ));
+    };
+    let mut unknown = plan.clone();
+    unknown.route_sheet_placements[0].placement = plan.routes[0].name;
+    reject(unknown);
+    for route in [home, second] {
+        let mut invalid = plan.clone();
+        invalid.route_sheet_placements[0].route = route;
+        reject(invalid);
+    }
+    let mut unordered = plan.clone();
+    unordered.route_sheet_placements.reverse();
+    reject(unordered);
+    let mut inspector = PlanBuilder::from_plan(plan);
+    inspector.route_inspector(first);
+    assert!(inspector.finish().is_err());
 }

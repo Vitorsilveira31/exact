@@ -178,6 +178,12 @@
           "swift/Camera.swift",
           "swift/Formats.swift",
           "swift/Sightings.swift"
+        ],
+        "macos": [
+          "swift/BarcodeScanner.swift",
+          "swift/Camera.swift",
+          "swift/Formats.swift",
+          "swift/Sightings.swift"
         ]
       },
       "androidPermissions": [
@@ -200,6 +206,11 @@
           "swift/Formats.swift",
           "swift/SupportedFormats.swift",
           "swift/Viewless.swift"
+        ],
+        "macos": [
+          "swift/Formats.swift",
+          "swift/SupportedFormats.swift",
+          "swift/Viewless.swift"
         ]
       },
       "grants": [],
@@ -208,10 +219,9 @@
   },
   "streams": {},
   "targetRefusals": {
-    "linux": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
-    "macos": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
-    "tvos": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
-    "windows": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here."
+    "linux": "The live scanner runs on iOS, macOS, Android and the web. Offer a text field for the code here.",
+    "tvos": "The live scanner runs on iOS, macOS, Android and the web. Offer a text field for the code here.",
+    "windows": "The live scanner runs on iOS, macOS, Android and the web. Offer a text field for the code here."
   },
   "version": "0.1.0",
   "views": {

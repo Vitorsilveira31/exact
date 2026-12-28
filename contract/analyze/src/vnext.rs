@@ -37,7 +37,7 @@ fn command_capability(name: &str) -> Option<&'static str> {
         | "showPicker" => Some("files"),
         "haptic" => Some("haptics"),
         "requestMIDIAccess" | "sendMIDI" => Some("midi"),
-        "openURL" => Some("open-url"),
+        "openURL" | "canOpenURL" => Some("open-url"),
         "share" | contract_types::SHARE_SEND => Some("share"),
         "openWindow"
         | "setWindowOpacity"

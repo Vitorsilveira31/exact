@@ -1,4 +1,7 @@
 component App:
+  state mirrored = false
+  action mirror:
+    mirrored = !mirrored
   state opens = 0
   state closes = 0
   state rounds = 0
@@ -54,9 +57,11 @@ component App:
       button press=remove testId="remove":
         text "Remove"
       row id="inert" width=40 height=12 inert=true testId="inert"
-      row id="anchor" testId="layoutBox" width=80 height=38
+      row width=360 direction=(mirrored ? "rtl" : "ltr"):
+        row id="anchor" testId="layoutBox" width=80 height=38
       button press=layout testId="layout":
         text "Anchor to row"
+      button "Mirror" testId="mirror" press=mirror
       button press=nested testId="nested":
         text "Open over sheet"
       dialog id="sheet" testId="sheet" aria-label="Sheet":

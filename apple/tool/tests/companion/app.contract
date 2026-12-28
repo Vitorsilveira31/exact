@@ -1,0 +1,20 @@
+type Page = { visibilityState: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state reader = false
+  task foreground when page.visibilityState == "visible":
+    after(1, checkReader)
+  action checkReader:
+    canOpenURL("reader://book/1", "link")
+  action result(value: string):
+    reader = value == "available" || value == "opened"
+  action follow:
+    if reader:
+      openURL("reader://book/1", "link")
+    else:
+      openURL("https://example.org/book/1")
+  view:
+    column id="link" change=result padding-top=96:
+      button press=follow:
+        text (reader ? "Open in Reader" : "Read on the web")

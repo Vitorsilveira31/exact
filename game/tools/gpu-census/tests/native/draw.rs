@@ -247,6 +247,16 @@ impl Build {
                 self.reads.push(t);
                 BindingResource::Texture(v)
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR64Uint => {
+                let (_, v) = self.texture(
+                    Format::R64Uint,
+                    TextureUsage::STORAGE_BINDING,
+                    SampleCount::One,
+                    0,
+                );
+                BindingResource::Texture(v)
+            }
             BindingKind::StorageTextureWriteRgba16Float
             | BindingKind::StorageTextureWriteR32Float
             | BindingKind::StorageTextureWriteR32Uint
@@ -537,6 +547,8 @@ pub fn changed(bytes: &[u8], f: Format) -> Result<bool, String> {
         | Format::Rgba8UnormSrgb => &[255, 0, 255, 255],
         Format::Rgba16Float => &[0, 60, 0, 0, 0, 60, 0, 60],
         Format::Depth32Float | Format::R32Float | Format::R32Uint => &[0; 4],
+        #[cfg(not(target_arch = "wasm32"))]
+        Format::R64Uint => return Err("atomic image colour readback is unsupported".into()),
         Format::Rg16Float => &[0; 4],
         Format::R8Unorm => &[255],
         Format::Astc4x4Unorm

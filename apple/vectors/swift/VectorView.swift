@@ -410,6 +410,24 @@ public final class VectorView: UIView {
     }
   #endif
 
+  public static func paintColour(_ tag: UInt32, _ light: UInt32, _ dark: UInt32) -> UIColor {
+    if tag == 0 { return .label }
+    #if VECTOR_SYSTEM_COLOURS
+      if tag == 2, let colour = systemColour(light) {
+        return UIColor { traits in
+          let base = UITraitCollection(userInterfaceLevel: .base)
+          return colour.resolvedColor(with: UITraitCollection(traitsFrom: [traits, base]))
+        }
+      }
+    #endif
+    return UIColor { traits in
+      let value = traits.userInterfaceStyle == .dark ? dark : light
+      return UIColor(
+        red: CGFloat(value >> 24 & 255) / 255, green: CGFloat(value >> 16 & 255) / 255,
+        blue: CGFloat(value >> 8 & 255) / 255, alpha: CGFloat(value & 255) / 255)
+    }
+  }
+
   /// Set a row's colour (a fill, stroke or `color` bound to state).
   public func setRow(_ index: Int, color: UIColor?) {
     guard rowColors[index] != color else { return }

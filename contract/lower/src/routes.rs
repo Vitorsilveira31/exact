@@ -296,6 +296,12 @@ impl Lowerer<'_> {
             let mut width = None;
             for field in &row.fields {
                 match (field.name.as_str(), &field.value) {
+                    ("-exact-sheet-placement", Expr::Str(word, _)) => {
+                        self.b.route_sheet_placement(id, word);
+                        if let Some(sites) = &mut self.sites {
+                            sites.sheet_placement.get_or_insert(field.span);
+                        }
+                    }
                     ("sizing", Expr::Str(size, _)) => form = Some(size == "form"),
                     ("width", Expr::Number(n, _)) => width = Some((*n, field.span)),
                     ("undimmed", Expr::Str(stop, _)) => undimmed = stop,
@@ -747,7 +753,7 @@ fn route_policy(
             // Checked by types (`pages=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`,
             // `empty=`, `pending=`, `window=`, `detents=`, `android.detents=`) or `scroll=`.
             (
-                "pages" | "scroll" | "detents" | ANDROID_DETENTS | "sizing" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
+                "pages" | "scroll" | "restore" | "detents" | ANDROID_DETENTS | "sizing" | "-exact-sheet-placement" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
                 | "empty" | "pending" | "window",
                 _,
             ) => {
@@ -757,7 +763,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
             ),
         };
         return err(

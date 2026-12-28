@@ -216,6 +216,7 @@ pub(super) fn link_and_finalize(
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
         ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
+        ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];

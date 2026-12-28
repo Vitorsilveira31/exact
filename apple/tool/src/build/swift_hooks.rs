@@ -404,6 +404,7 @@ pub(super) struct SwiftHooks {
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
+    pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub accessibility_actions: bool,
@@ -415,6 +416,7 @@ pub(super) struct SwiftHooks {
     pub writing_suggestions: bool,
     /// Buttons join the menu of selected text.
     pub selection_actions: bool,
+    pub keyboard_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -473,6 +475,7 @@ pub(super) struct SwiftHooks {
     pub app_modules: bool,
     pub background_calls: bool,
     pub menu_interactions: bool,
+    pub button_menus: bool,
     pub select_control: bool,
     pub sized_select: bool,
     pub live_options: bool,
@@ -517,6 +520,7 @@ pub(super) struct SwiftHooks {
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
+    pub numerals: bool,
     pub face_options: bool,
     pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
@@ -611,6 +615,8 @@ pub(super) struct SwiftHooks {
     pub auth: Option<String>,
     /// Declared `BGTaskScheduler` tasks registered before any scene opens (`background.rs`).
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
+    /// Each activity with buttons, and the app source that a press runs.
+    pub activity_presses: Vec<(String, String)>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
@@ -619,6 +625,7 @@ pub(super) struct SwiftHooks {
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub restoration_lookup: bool,
     pub back_history: bool,
     pub account_view: bool,
     pub account_windows: bool,
@@ -632,10 +639,12 @@ pub(super) struct SwiftHooks {
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
     pub page_detents: Vec<(u32, Vec<String>)>,
+    pub report_stop: bool,
     pub selected_stop: bool,
     pub route_grabber: bool,
     /// A page chooses among the stops of its sheet route.
     pub sheet_stops: bool,
+    pub sheet_placements: Vec<(u32, String)>,
     pub sheet_options: Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
@@ -955,6 +964,10 @@ struct HistoryPop {
                 self.pointer_events,
                 "    if hasPointer(view) { return false }\n",
             );
+            out.when(
+                self.selected_labels,
+                "    if showsSelection(view) { return false }\n",
+            );
             out.when(controls, "    if view is InlineLabel { return false }\n");
             let interactive = swift(menu_interactions, "!hasMenuInteraction(view)", "true");
             writeln!(out, "    if view is UILabel {{ return {interactive} }}").unwrap();
@@ -1049,9 +1062,10 @@ struct HistoryPop {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts || self.icon_rows, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+            self.shortcuts || self.icon_rows || self.keyboard_actions, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
                 &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
                     swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                  swift(self.keyboard_actions, "\n    refreshKeyboardActions()\n ", ""),
                   swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";

@@ -175,18 +175,50 @@ fn tile_imageblock_and_argument_table_match_portable_draw_and_respect_clipping()
         buffers: BUFFERS,
     }]));
     let gpu = MTLCreateSystemDefaultDevice().expect("Metal device");
-    let available = gpu.supportsFamily(MTLGPUFamily::Apple7)
+    let available = gpu.supportsFamily(MTLGPUFamily::Apple4)
         && gpu.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2;
-    for (register, clipped) in [(false, false), (true, false), (true, true)] {
+    let key = recording.metal_variants[0].key;
+    let mut other = key;
+    other.0[0] ^= 1;
+    for (register, scope, clipped) in [
+        (false, None, false),
+        (true, None, false),
+        (true, Some(key), false),
+        (true, Some(other), false),
+        (true, Some(key), true),
+    ] {
         let mut device = MetalDevice::new(Capabilities::default()).unwrap();
         // SAFETY: the table holds exactly the five one-layer views declared
         // by the portable fragment shader. The only target is RGBA8.
-        let enabled = register && unsafe { device.set_tile_programs(programs) };
-        assert_eq!(enabled, register && available);
+        let installed = register
+            && unsafe {
+                match scope {
+                    None => device.set_tile_programs(programs),
+                    Some(k) => device.set_tile_programs_for_shader(k, programs),
+                }
+            };
+        assert_eq!(installed, register && available);
+        let enabled = installed && scope != Some(other);
         device
             .register_shaders(recording.metal_variants.clone())
             .unwrap();
         let mut frame = recording.frames[0].clone();
+        #[cfg(debug_assertions)]
+        if enabled && !clipped {
+            let (index, desc) = frame
+                .commands
+                .iter()
+                .enumerate()
+                .find_map(|(i, command)| match command {
+                    CreateRenderPipeline(_, desc) => Some((i, desc.clone())),
+                    _ => None,
+                })
+                .unwrap();
+            frame
+                .commands
+                .insert(index + 1, CreateRenderPipeline(h(1), desc));
+            device.reset_counters();
+        }
         if clipped {
             let at = frame
                 .commands
@@ -215,6 +247,10 @@ fn tile_imageblock_and_argument_table_match_portable_draw_and_respect_clipping()
             device.counters().tile_dispatches,
             u64::from(enabled && !clipped)
         );
+        #[cfg(debug_assertions)]
+        if enabled && !clipped {
+            assert_eq!(device.counters().libraries_loaded, 1);
+        }
         assert_eq!(pixels.len(), (WIDTH * HEIGHT * 4) as usize);
         for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let x = i as u32 % WIDTH;

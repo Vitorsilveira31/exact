@@ -40,7 +40,7 @@
   }
 
   private static let key = unsafeBitCast(IconMenu.self, to: UnsafeRawPointer.self)
-  private weak var screen: ScreenController?
+  private weak var screen: IconScreen?
   private var placed = Set<UInt32>()
   /// The address at which each button first took a press. A later page changes the address.
   private var locations = [UInt32: (generation: UInt32, url: String)]()
@@ -48,7 +48,7 @@
   private var published: [Row]?
   fileprivate var held: Held?
 
-  static func of(_ screen: ScreenController) -> IconMenu {
+  static func of(_ screen: IconScreen) -> IconMenu {
     if let menu = objc_getAssociatedObject(screen, key) as? IconMenu { return menu }
     let menu = IconMenu()
     menu.screen = screen
@@ -69,8 +69,8 @@
   }
 
   private func concerns(_ note: Notification) -> Bool {
-    let delegate = (note.object as? UIScene)?.delegate as? SceneDelegate
-    return screen != nil && delegate?.window?.rootViewController === screen
+    guard let scene = note.object as? UIWindowScene, let screen else { return false }
+    return screen.viewIfLoaded?.window?.windowScene === scene
   }
 
   @objc private func activated(_ note: Notification) {
@@ -159,7 +159,7 @@
       if locations[id]?.generation != node.generation {
         locations[id] = nil
         if scene.acceptsTarget(id, generation: node.generation) {
-          locations[id] = (node.generation, stringBytes { exact_session_url(session, $0) })
+          locations[id] = (node.generation, iconLocation(session))
         }
       }
       // A page that was never in front lies beneath the one at which the app opened.
@@ -192,7 +192,9 @@
   }
 
   func press() {
-    guard let held, let host = screen?.soleSession, let scene = host.snapshot else { return }
+    guard let held, let screen, let host = iconSession(screen), let scene = host.snapshot else {
+      return
+    }
     let ids = rows.filter { $0.row.takes(held) }.map(\.id)
     guard ids.count == 1, let id = ids.first, let node = scene.node(id),
       scene.acceptsTarget(id, generation: node.generation)
@@ -207,18 +209,18 @@
 ) {
   let chain = sequence(first: host as UIResponder, next: \.next)
   guard let scene = host.snapshot,
-    let screen = chain.first(where: { $0 is ScreenController }) as? ScreenController
+    let screen = chain.first(where: { $0 is IconScreen }) as? IconScreen
   else { return }
   IconMenu.of(screen).update(host, scene, revision, whole: whole)
 }
 
-@MainActor func holdIconRow(_ screen: ScreenController, _ item: UIApplicationShortcutItem) {
+@MainActor func holdIconRow(_ screen: IconScreen, _ item: UIApplicationShortcutItem) {
   IconMenu.of(screen).held = .init(item)
 }
 
 /// Whether the item needs no address: its button took the press, or waits where it stands.
 @MainActor func pressIconRow(
-  _ screen: ScreenController, _ item: UIApplicationShortcutItem
+  _ screen: IconScreen, _ item: UIApplicationShortcutItem
 ) -> Bool {
   holdIconRow(screen, item)
   let menu = IconMenu.of(screen)

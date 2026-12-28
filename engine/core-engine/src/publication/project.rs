@@ -1,5 +1,31 @@
 use super::*;
 
+/// An authored placeholder belongs to its enclosing visit. An outlet's
+/// generated `empty=` box is a sibling of the visits and already selected.
+pub(super) fn pane_matches(
+    reader: &exact_core::scene_delta::ReaderProjection,
+    slot: SlotId,
+    pane: &Entry,
+    entries: &exact_scene::Rows<Entry>,
+) -> bool {
+    let mut parent = reader.get(slot).and_then(|row| row.layout?.parent);
+    while let Some(row) = parent.and_then(|id| reader.get(id)) {
+        if helpers::has_back_action(&row) {
+            break;
+        }
+        if let Some(key) = row.properties.string(StringProperty::NavigationKey) {
+            return key
+                .with_str(|s| s.parse().ok())
+                .and_then(|id| entries.get(&id))
+                .is_some_and(|(owner, _)| {
+                    owner.route == pane.route && owner.stack() == pane.stack()
+                });
+        }
+        parent = row.layout.and_then(|l| l.parent);
+    }
+    true
+}
+
 impl<const SELECT: u32> Sites<SELECT> {
     /// The whole projection; with `KEYED`, the index of keyed rows a structural revision
     /// reads is kept beside it.

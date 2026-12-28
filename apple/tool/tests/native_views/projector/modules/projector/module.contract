@@ -1,0 +1,4 @@
+module:
+  view quiz-projector:
+    prop question: string
+    prop answer: string

@@ -48,7 +48,55 @@ extension ExactMacAppDelegate {
     let menus = host.menuHostStorage as! MacMenuHost
     keys.check(trash.toolTip == "Delete message", "missing Trash help")
     let more = folders.item(withTitle: "More")!
-    let later = more.submenu!.item(withTitle: "Later")!
+    let later = more.submenu!.items.first!
+    func checkLater(_ day: String, stacked: Bool, informative: Bool) {
+      let item = more.submenu!.items.first!
+      if #available(macOS 14.4, *) {
+        keys.check(item.subtitle == (stacked ? day : nil), "wrong reminder subtitle")
+        keys.check(item.title == (stacked ? "Later" : "Later " + day), "wrong reminder title")
+      } else {
+        keys.check(item.title == "Later " + day, "missing reminder date")
+      }
+      let label = (informative ? "Reminder " : "") + "Later " + day
+      keys.check(item.image != nil && item.accessibilityLabel() == label, "wrong reminder label")
+      #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+          keys.check(
+            item.preferredImageVisibility == (informative ? .visible : .automatic),
+            "stale reminder visibility")
+        }
+      #endif
+    }
+    checkLater("Today", stacked: true, informative: true)
+    let captions: [(title: String, subtitle: String?, label: String, informative: Bool)] = [
+      ("Note", "Today", "Memo Note Today", true),
+      ("Soon Monday", nil, "Soon Monday", false),
+      ("By role", nil, "By role", false),
+      ("Shown", nil, "Named", true),
+      ("Blank", nil, "Star Blank", true),
+      ("Other days", nil, "Folder Other days", true),
+    ]
+    let others = more.submenu!.items.dropFirst()
+    keys.check(others.count == captions.count, "wrong reminder rows \(others.map(\.title))")
+    for (item, row) in zip(others, captions) {
+      if #available(macOS 14.4, *) {
+        keys.check(
+          item.title == row.title && item.subtitle == row.subtitle,
+          "caption \(item.title), \(item.subtitle ?? "-") instead of \(row)")
+      }
+      keys.check(
+        item.accessibilityLabel() == row.label,
+        "label \(item.accessibilityLabel() ?? "-") instead of \(row)")
+      keys.check((item.image == nil) == (row.title == "By role"), "wrong symbol on \(row)")
+      #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+          keys.check(
+            item.preferredImageVisibility == (row.informative ? .visible : .automatic),
+            "wrong symbol visibility on \(row)")
+        }
+      #endif
+    }
+    keys.check(others.last?.submenu?.items.map(\.title) == ["Friday"], "lost the deep submenu")
     keys.check(command("o", 31) && result() == "later", "nested shortcut failed")
     keys.send("i", [])
     keys.check(result() == "keep", "printable i gave \(String(describing: result()))")
@@ -125,6 +173,7 @@ extension ExactMacAppDelegate {
       let first = menus.activeContextMenu?.items.first
       keys.check(first?.isSectionHeader == true && first?.title == "Actions", "context header")
       keys.press("rename")
+      checkLater("Tomorrow", stacked: false, informative: false)
       keys.check(liveTrash.toolTip == nil, "stale Trash help")
       keys.check(message.items.first?.title == "Mail", "stale bar label")
       keys.check(folders.items.first?.title == "Destinations", "stale submenu label")

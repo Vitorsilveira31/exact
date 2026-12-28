@@ -577,7 +577,14 @@ fn observes_geometry(p: &Plan) -> bool {
         ins.op == Opcode::Call
             && matches!(
                 Stdlib::from_wire(ins.args[0] as u8),
-                Some(Stdlib::Frame | Stdlib::Measure | Stdlib::RangeFrame | Stdlib::LangOf)
+                Some(
+                    Stdlib::Frame
+                        | Stdlib::Measure
+                        | Stdlib::RangeFrame
+                        | Stdlib::LangOf
+                        | Stdlib::ElementFromPoint
+                        | Stdlib::ElementsFromPoint
+                )
             )
     })
 }

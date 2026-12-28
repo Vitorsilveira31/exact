@@ -300,6 +300,35 @@ component App:
     }
 }
 
+#[test]
+fn a_mouse_that_comes_and_goes_changes_the_pointers_at_hand() {
+    let plan = contract::compile(
+        r#"type Pointers = { pointer: string, hover: string, anyPointer: string[], anyHover: string }
+component App:
+  resource v = exactViewport() as shape Pointers
+  view:
+    text `${v.pointer} ${v.hover} ${v.anyPointer.join(",")} ${v.anyHover}`
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    assert!(session.set_dark(true));
+    // This test runs on a computer, where the mouse stays the main pointer.
+    for (kinds, expected) in [
+        (1, "coarse none coarse none"),
+        (3, "fine hover coarse,fine hover"),
+        (1, "coarse none coarse none"),
+        (2, "fine hover fine hover"),
+    ] {
+        assert!(session.set_pointers(kinds, 0), "{expected}");
+        session.take_and_acknowledge_delta().unwrap();
+        let texts = session.snapshot().tables().sides.texts;
+        assert!(texts.values().any(|(_, t)| t == expected), "{texts:?}");
+        assert!(!session.set_pointers(kinds, 0));
+        assert_eq!(session.engine().viewport_sample().preferences & 16, 16);
+    }
+}
+
 /// Chrome on Android gives the same pairs for these rotations.
 #[test]
 fn a_resize_carries_the_position_of_the_screen() {

@@ -698,6 +698,8 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
     }
 
+    // Every edit starts here, and the compiler otherwise keeps it out of line.
+    #[inline(always)]
     pub(crate) fn ask(
         &mut self,
         work: &mut Work,

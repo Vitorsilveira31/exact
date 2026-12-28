@@ -287,6 +287,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - A box's background, border, corner radii, clip and stacking are painted as CSS defines them: elliptical corners fitted to the box (CSS Backgrounds 3, section 5.5), a border's inner edge from its widths (section 5.3), and a scroller's content clipped at its padding edge, rounded where the scroller is.
   - The check is against images from outside the scene: exact2's CPU painter's drawings of six pages (`painted/tests/pixels`). exact2 antialiases and this host does not, so the two must agree where exact2 drew a flat colour, and this host must draw a neighbouring flat colour where exact2 blended an edge (`1231/pixels`). Six seeded pages, each one thing different, are refused.
   - A control the scene leaves to its host (a button, a field, a progress bar) is drawn plainly, as a small display's interface draws its own: black ink on white, a one pixel frame. The control the keys are on is shown with ink and ground swapped.
+  - The plain switch shows its thumb at the start when off and at the end when on. Draw it with the frame's ink and clip. Keep the thumb and frame in the same batch when both are opaque and the clip is rectangular (`the_switch_thumb_follows_the_checked_state`).
   - An open dialog is painted above the page, centred, over a wash. The page behind takes no key.
     Allocate the dialog stack when a dialog opens and the editor state when
     a field gains focus. A session without either keeps neither record inline
@@ -404,7 +405,7 @@ Each is a limit of this slice, stated so that no reader assumes otherwise.
 - **Input.** No horizontal scrolling. Tab and the D-pad skip a negative `tabindex` while allowing explicit focus. A box can opt in with `tabindex=0`. Tab goes to the positive indexes first, from the lowest, and then follows page order. It stops at a box with `tabindex` before the controls in it, which the D-pad does not. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
 - **Pointer and touch.** Only the pointer's first button is read, and nothing is told that the pointer is over it. One finger is followed, and a scroller stops where the finger lifts. A control is hit by its box: a box that takes no input does not shield a control painted under it.
 - **Density.** A display is served at a whole multiple; a fraction is left to the compositor to scale.
-- **Controls the engine does not size.** A checkbox, radio, switch, select or range is refused by the engine's admission in every configuration. A page says the panel's own settings rows with a button and its `keydown` handler, which `session.rs` holds (`a_settings_row_changes_its_value_with_left_and_right`).
+- **Settings rows.** A row that uses Left and Right to change a value needs a `keydown` handler that calls `preventDefault()` to keep those keys from moving focus (`session.rs`, `a_settings_row_changes_its_value_with_left_and_right`).
 - **Building.** A session boots with links that admit any plan, which links the evaluator and the style parser. A product's own links, an HTTP carrier, and packaging as the interface's app bundle are not built.
 - **Work law (W10).** `1231/frame-work` counts the walk at three sizes; no seeded walk that does more is kept.
 

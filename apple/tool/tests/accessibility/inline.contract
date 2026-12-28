@@ -31,7 +31,7 @@ component App:
           text "guide" href="https://example.com/" testId="guide" aria-description=hint
           text " or "
           text "add one" role="button" press=increment testId="inline"
-      column user-select="text":
+      article user-select="text":
         text testId="wrapped" width=(count == 0 ? 116 : 280) font-size=17:
           text "See "
           text:
@@ -39,6 +39,9 @@ component App:
               text "park "
               text "directions" font-weight=700
           text " now"
+        if count == 0:
+          scroll testId="passage" height=24 width=180 background-color="#eeeeee":
+            text "Middle" testId="middle"
         text testId="actions" width=116 font-size=17:
           text "Try "
           text role="button" press=increment testId="more":

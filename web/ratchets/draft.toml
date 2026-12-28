@@ -8,7 +8,8 @@
 # Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) adds 316 raw / 193 Brotli document bytes and 316 raw / 180 Brotli script bytes (LLP 1245 Wave 2).
 # The page keeps the presses and edits made before its script (LLP 1172.011.000 §9): document +1822 raw
 # and +721 Brotli, script +1847 raw and +696 Brotli.
+# A restored page asks last whether it was hidden, so a refused start cannot throw (+2 Brotli, script +18).
 raw = 8738
-brotli = 2761
+brotli = 2763
 script = 7655
-script_brotli = 2439
+script_brotli = 2457

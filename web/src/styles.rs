@@ -711,6 +711,9 @@ pub(crate) const STYLES: [(StyleId, &str, Printer); printed()] = {
 };
 
 pub(crate) fn unsupported(id: StyleId) -> String {
+    if id == StyleId::ContentTransition {
+        return "Omit -exact-content-transition on the web. Use font-variant-numeric=\"tabular-nums\" for a readout that updates in place.".into();
+    }
     if id == StyleId::MaxTextSize {
         return "Remove -exact-max-text-size on the web. Only iOS stops text from growing there."
             .into();

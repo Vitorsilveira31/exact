@@ -13,7 +13,7 @@ const runtime = await sizes();
 const { RingDevice } = await import('../dist/ring.mjs');
 const sourcePath = new URL('../ring.mjs', import.meta.url);
 const source = await readFile(sourcePath, 'utf8');
-const compact = compactScript(source);
+const compact = await compactScript();
 const gzipBytes = script => gzipSync(script).length;
 async function checkShipped(path, a, b) {
   const shipped = await readFile(path, 'utf8');

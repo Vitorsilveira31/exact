@@ -15,6 +15,8 @@ struct Sources {
     clipboard: bool,
     /// The app copies HTML or an address, which takes the sanitizer.
     rich: bool,
+    /// The app copies a picture, which takes the sanitizer too.
+    image: bool,
     stage: Stage,
 }
 
@@ -32,9 +34,10 @@ impl Sources {
             _ => None,
         })?;
         for schema in standard {
-            let rich = [local::clipboard::WRITE_HTML, local::clipboard::WRITE_URL];
-            let mut calls = schema.operations.iter().map(|op| op.name.as_str());
-            out.rich |= calls.any(|name| rich.contains(&name));
+            use local::clipboard::{WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+            let calls = |name| schema.operations.iter().any(|op| op.name == name);
+            out.image |= calls(WRITE_IMAGE);
+            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || calls(WRITE_IMAGE);
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
@@ -101,7 +104,8 @@ impl Sources {
         ] {
             if self.stage.files.contains_key(file) {
                 let rich = (self.rich && file == READER).then_some(RICH);
-                let sources = [Some(source), rich].into_iter().flatten();
+                let image = (self.image && file == READER).then_some(IMAGE);
+                let sources = [Some(source), rich, image].into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
         }
@@ -189,6 +193,7 @@ const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
+const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -366,19 +371,27 @@ component App:
   view:
     button "Copy" press=copy
 "#;
-    for (source, reads, rich) in [
-        (source("paste"), true, false),
-        (source("copy"), true, true),
-        (writer.to_owned(), false, false),
+    for (source, reads, rich, image) in [
+        (source("paste"), true, false, false),
+        (source("copy"), true, true, false),
+        (source("image"), true, true, true),
+        (writer.to_owned(), false, false, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::copy(fixtures.join("paste/app.json"), root.join("app.json")).unwrap();
         fs::write(root.join("app.contract"), source).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::copy(
+            fixtures.join("image/assets/badge.png"),
+            root.join("assets/badge.png"),
+        )
+        .unwrap();
         let (app, plan, _) = super::compile(root, false, None).unwrap();
         let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
-        assert!(sources.clipboard);
-        assert_eq!(sources.rich, rich);
+        assert_eq!(sources.clipboard, !image);
+        assert_eq!((sources.rich, sources.image), (rich, image));
+        assert_eq!(app.images.photos.get("assets/badge.png").is_some(), image);
         assert_eq!(sources.stage.files.contains_key(READER), reads);
         sources.main(b"");
         let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
@@ -390,14 +403,18 @@ component App:
                 .join(source)
                 .exists());
             let host = root.join("linux-sdk/host/linux");
-            if rich {
-                fs::create_dir_all(host.join(RICH).parent().unwrap()).unwrap();
-                fs::write(host.join(RICH), "").unwrap();
+            let parts = [(rich, RICH), (image, IMAGE)];
+            let parts = parts.map(|(linked, part)| linked.then(|| host.join(part)));
+            for part in parts.iter().flatten() {
+                fs::create_dir_all(part.parent().unwrap()).unwrap();
+                fs::write(part, "").unwrap();
             }
             binds_installed_source(&mut sources, root, local::clipboard::PACKAGE_ID, source);
-            if rich {
-                fs::remove_file(host.join(RICH)).unwrap();
-                assert!(sources.bind_standard(&host).unwrap_err().contains(RICH));
+            for part in parts.iter().flatten() {
+                fs::remove_file(part).unwrap();
+                let missing = sources.bind_standard(&host).unwrap_err();
+                assert!(missing.contains(part.to_str().unwrap()), "{missing}");
+                fs::write(part, "").unwrap();
             }
         }
     }
@@ -615,6 +632,9 @@ pub(super) fn link(
     }
     if sources.rich {
         features.push_str(r#"", "clipboard-rich"#);
+    }
+    if sources.image {
+        features.push_str(r#"", "clipboard-image"#);
     }
     if sources.stage.files.contains_key(NEARBY) {
         features.push_str(r#"", "nearby"#);

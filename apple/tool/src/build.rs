@@ -390,6 +390,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
+        own.config.uikit.url_results = commands.url_results;
         own.config.share_html = commands.share_html;
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
@@ -487,6 +488,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.share_results
+                || own.config.uikit.url_results
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
@@ -616,6 +618,9 @@ fn build_at(
             origin.check_view(text_styles, scroll || reports)?;
         }
         let clock = enabled(selection::clock);
+        // Collection openers and wake handlers already lend a live clock.
+        let elapsed_only =
+            origin.is_none() && !clock && exact_engine_origin::reads_elapsed_clock(&plan);
         selected_inputs = if canvas {
             None
         } else if reloadable {
@@ -630,9 +635,14 @@ fn build_at(
                     dialogs.is_some()
                         || own.config.reveal_results
                         || own.config.text_ranges
-                        || own.config.share_results,
+                        || own.config.share_results
+                        || own.config.uikit.url_results,
                 ),
             )
+            .or(elapsed_only.then_some(CapturedInputs {
+                clock: false,
+                shown: false,
+            }))
         };
         // Swift must pass a registry to every general archive, including a literal
         // whose manifest selects captured inputs. Resolve the archive before emitting it.
@@ -839,6 +849,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
+                    restoration_lookup: hooks.restoration_lookup,
                     back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
@@ -994,7 +1005,7 @@ fn build_at(
                 },
             );
         }
-        emit_installers(
+        captured_inputs::emit_session_installers(
             &mut header,
             &mut registry,
             swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
@@ -1008,6 +1019,7 @@ fn build_at(
                 hooks.hover,
                 hooks.gesture_commits && origin.is_none(),
             ],
+            elapsed_only.then_some(swift(worker_engine, "worker", "session")),
         );
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
@@ -1103,14 +1115,10 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
-        let target = exact_module_schema::Target::Ios;
-        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+        hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
-        if origin.is_some() {
-            // An app with collections opens at its first page and takes no address.
-            (hooks.icon_rows, hooks.icon_items) = (false, false);
-        }
+        hooks.local_collection = origin.is_some() && !account;
         hooks.prepare_background(
             &identifier,
             &manifest,

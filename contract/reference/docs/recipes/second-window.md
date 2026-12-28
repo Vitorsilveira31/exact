@@ -78,14 +78,10 @@ What to know:
   `state selection = "" restore` and `state collapsed = false restore` to
   keep the values with their window. On the web they survive a reload and
   Back in the same tab. On Android they return when the system recreates the
-  activity. On Linux they last until the window closes. Windows refuses
-  `restore`. On macOS, iOS and iPadOS they join the window's restoration
-  record. The values, their
-  names and the record header share 16 KiB. A fresh window starts with the
-  declared values. In an app with `exactAccount`, the account that saved the
-  record must match. If the account key is unavailable, the engine saves
-  only navigation and the values start fresh. The Mac, iPhone and iPad
-  hosts do not yet recover these values automatically after relaunch.
+  activity, unless the app uses Exact's sign-in. On Linux, macOS, iOS and
+  iPadOS they last while the window is open, and a relaunch does not bring
+  them back. Windows refuses `restore`. A fresh window starts with the declared
+  values. See [the size limits](../../../../docs/site/pages/data.md#keep-a-value-with-its-window).
 - **Closing.** Closing a window ends its session. `main` holds the app: under
   `keepRunning` or with a status item placed, closing it hides it, and a Dock
   click shows it again.

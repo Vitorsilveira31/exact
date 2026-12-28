@@ -230,6 +230,8 @@ extension SessionView {
     (grow.fromValue, grow.toValue) = (CGFloat(100), CGFloat(300))
     (grow.beginTime, grow.duration) = (CACurrentMediaTime(), 60)
     box.layer.add(grow, forKey: key)
+    // A new percentage takes effect immediately, even if the box changes size.
+    (row.light.stops.1.at, row.dark.stops.1.at) = (0.75, 0.75)
     size(300)
     let layers = resizeGradient(self, id, with: box.layer)
     let (height, place, end) = (track("bounds.size.height"), track("position.y"), track("endPoint"))
@@ -239,6 +241,15 @@ extension SessionView {
         && end?.fromValue as? CGPoint == first && end?.toValue as? CGPoint == gradient.endPoint
         && [height, place, end].allSatisfy { $0?.beginTime == grow.beginTime },
       "the gradient left the clock of its box")
+    check(
+      gradient.locations == [0, 0.75, 1] && track("locations") == nil,
+      "an authored percentage waited for the resize")
+    if let place = NativeGradient.current(box)?.places.first {
+      check(
+        MemoryLayout.stride(ofValue: place)
+          == MemoryLayout<(CAGradientLayerType, CGPoint, CGPoint)>.stride,
+        "a plain gradient retained more than its direction and endpoints")
+    }
     aim(0, 1)
     size(300)
     _ = resizeGradient(self, id, with: box.layer)

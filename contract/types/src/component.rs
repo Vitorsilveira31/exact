@@ -1022,6 +1022,7 @@ fn refine_element_handlers(
                     | "key"
                     | "keycapture"
                     | "keyup"
+                    | "-exact-detent-change"
                     | "message"
                     | "navigate"
                     | "error"

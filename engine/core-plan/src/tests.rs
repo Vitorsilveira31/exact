@@ -760,8 +760,11 @@ component App:
                     "style.timeline_scope",
                     "style.drag_timeline",
                 ];
-                // The Android canvas and the GTK window follow a drag but no scroller.
-                let drags = !matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk);
+                // AppKit, Android and GTK follow a drag but no scroller.
+                let drags = !matches!(
+                    host,
+                    AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::Gtk
+                );
                 for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
                     let key = *key;
                     assert!(expected.remove(key), "{key}");
@@ -803,6 +806,7 @@ component App:
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
         for key in [
+            "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
@@ -821,11 +825,14 @@ component App:
         if apple && crate::support::WRITING_SUGGESTIONS {
             assert!(expected.insert("prop.writingSuggestions".into()));
         }
-        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"]
+            .into_iter()
+            .chain(crate::support::POINT_KEYS)
+        {
             expected.remove(key);
-            let reads = apple
+            let reads = apple && !crate::support::POINT_KEYS.contains(&key)
                 || host == AdmissionHost::Gtk
-                || host == AdmissionHost::AndroidCanvas && key == "stdlib.scrollMetrics";
+                || host == AdmissionHost::AndroidCanvas && key != "stdlib.rangeFrame";
             assert_eq!(lookup(key).is_some(), reads, "{key}");
             if reads {
                 expected.insert(key.into());

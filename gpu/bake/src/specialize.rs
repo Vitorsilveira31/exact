@@ -133,10 +133,11 @@ fn native(wgsl: &str, module: &Module, resolved: &Module) -> Result<Shader, Stri
             naga::TypeInner::Scalar(naga::Scalar::U32) => "u32",
             naga::TypeInner::Scalar(naga::Scalar::I32) => "i32",
             naga::TypeInner::Scalar(naga::Scalar::F32) => "f32",
+            naga::TypeInner::Scalar(naga::Scalar::F16) => "f16",
             naga::TypeInner::Scalar(naga::Scalar::BOOL) => "bool",
             _ => {
                 return Err(format!(
-                    "{name}: native override requires bool, u32, i32 or f32"
+                    "{name}: native override requires bool, u32, i32, f16 or f32"
                 ));
             }
         };
@@ -204,6 +205,7 @@ pub(crate) fn metal(shader: &Shader, index: usize, mut source: String) -> Result
             Literal::U32(v) => ("uint", format!("{v}u")),
             Literal::I32(v) => ("int", format!("as_type<int>({}u)", v as u32)),
             Literal::F32(v) => ("float", format!("as_type<float>({}u)", v.to_bits())),
+            Literal::F16(v) => ("half", format!("as_type<half>(ushort({}u))", v.to_bits())),
             Literal::Bool(v) => ("bool", v.to_string()),
             _ => return Err("unsupported Metal function constant".into()),
         };
@@ -290,6 +292,7 @@ pub(crate) fn spirv(shader: &Shader, index: usize, words: &mut Vec<u32>) -> Resu
                             Literal::U32(v) => v,
                             Literal::I32(v) => v as u32,
                             Literal::F32(v) => v.to_bits(),
+                            Literal::F16(v) => u32::from(v.to_bits()),
                             _ => return Err("unsupported specialization constant".into()),
                         };
                         vec![4 << 16 | Op::SpecConstant as u32, ty, fresh, bits]
@@ -394,6 +397,18 @@ mod tests {
         let shader = SpecializedShader::new(SOURCE, &[], Specialization::Native).unwrap();
         let validator =
             crate::SpirvValidator::open(std::env::var_os("EXACT_SPIRV_VAL").unwrap()).unwrap();
+        // A sampler can precede every user-defined scalar type. Specialization
+        // annotations still belong before the first declaration.
+        let sampler_first = "@group(0) @binding(0) var smp: sampler;
+            @group(0) @binding(1) var tex: texture_2d<f32>;
+            override gain:f32=0.5;
+            @fragment fn shade() -> @location(0) vec4f {
+                return textureSample(tex, smp, vec2f(0.5)) * gain;
+            }";
+        SpecializedShader::new(sampler_first, &[], Specialization::Native)
+            .unwrap()
+            .bake_vulkan(&[&[]], &validator)
+            .unwrap();
         let artifact = shader.bake_vulkan(&[&[]], &validator).unwrap();
         let words = &artifact.modules[0];
         assert_eq!(
@@ -405,4 +420,35 @@ mod tests {
             4
         );
     }
+}
+
+#[test]
+fn half_constants_keep_full_precision_storage() {
+    let source = "enable f16; @id(7) override gain:f16=0.5h;
+        @group(0) @binding(0) var<storage,read_write> data:vec2f;
+        @compute @workgroup_size(1) fn scale(){data=vec2f(vec2h(data)*gain);}";
+    let shader = SpecializedShader::new(source, &[], Specialization::Native).unwrap();
+    assert_eq!(
+        shader.reflection().entries[0].bindings[0].min_binding_size,
+        8
+    );
+    let msl = &shader.translate_metal(&[]).unwrap().sources[0];
+    assert!(
+        msl.contains("constant half") && msl.contains("function_constant(7)"),
+        "{msl}"
+    );
+    #[cfg(feature = "vulkan")]
+    {
+        let words = &crate::vulkan::translate_modules(&shader.0).unwrap()[0];
+        assert!(exact_gpu_manifest::vulkan::spirv_uses_f16(words));
+        assert!(
+            words
+                .windows(4)
+                .any(|w| w[0] == 4 << 16 | spirv::Op::SpecConstant as u32 && w[3] == 0x3800)
+        );
+    }
+    #[cfg(target_os = "macos")]
+    shader
+        .bake_metal(&[], MetalTarget::MacOs, MetalMathMode::Safe)
+        .unwrap();
 }

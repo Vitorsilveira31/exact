@@ -8,6 +8,8 @@ pub enum ConstantValue {
     I32(i32),
     U32(u32),
     F32(f32),
+    /// IEEE 754 binary16 bits.
+    F16(u16),
 }
 
 impl ConstantValue {
@@ -17,6 +19,7 @@ impl ConstantValue {
             Self::U32(v) => v,
             Self::I32(v) => v as u32,
             Self::F32(v) => v.to_bits(),
+            Self::F16(bits) => u32::from(bits),
         }
     }
 }
@@ -29,6 +32,7 @@ impl PipelineConstants {
         let mut map = BTreeMap::new();
         for &(id, value) in values {
             if matches!(value,ConstantValue::F32(f) if !f.is_finite())
+                || matches!(value,ConstantValue::F16(bits) if bits & 0x7c00 == 0x7c00)
                 || map.insert(id, value).is_some()
             {
                 return Err(format!("invalid or duplicate function constant {id}"));
@@ -56,6 +60,7 @@ impl PipelineConstants {
                 ConstantValue::I32(_) => 1,
                 ConstantValue::U32(_) => 2,
                 ConstantValue::F32(_) => 3,
+                ConstantValue::F16(_) => 4,
             });
             bytes.extend(value.bits().to_le_bytes());
         }
@@ -76,4 +81,19 @@ fn keys_include_types_and_values_in_id_order() {
     assert_ne!(key(&[(2, U32(1))]), key(&[(2, I32(1))]));
     assert_ne!(key(&[(2, U32(1))]), key(&[(2, U32(2))]));
     assert!(PipelineConstants::new(&[(0, Bool(true)), (0, U32(2))]).is_err());
+}
+
+#[test]
+fn half_constants_preserve_bits_and_refuse_nonfinite_values() {
+    use ConstantValue::*;
+    let key = |value| {
+        PipelineConstants::new(&[(1, value)])
+            .unwrap()
+            .key(ShaderKey([0; 32]))
+    };
+    assert_ne!(key(F16(0)), key(F16(0x8000)));
+    assert_ne!(key(F16(0)), key(F32(0.0)));
+    for bits in [0x7c00, 0xfc00, 0x7e01] {
+        assert!(PipelineConstants::new(&[(1, F16(bits))]).is_err());
+    }
 }

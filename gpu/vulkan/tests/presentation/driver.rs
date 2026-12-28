@@ -117,6 +117,7 @@ pub struct Context {
     pub platform: Cell<SurfacePlatform>,
     pub handles: Rc<Cell<u64>>,
     pub native_loss: Cell<bool>,
+    pub sparse_bind_pending: Cell<bool>,
     pub ledger: RefCell<Ledger>,
     pub trace: RefCell<trace::Trace>,
 }
@@ -140,6 +141,7 @@ impl Context {
             platform: Cell::new(SurfacePlatform::Headless),
             handles,
             native_loss: Cell::new(false),
+            sparse_bind_pending: Cell::new(false),
             ledger: Default::default(),
             trace: Default::default(),
         })

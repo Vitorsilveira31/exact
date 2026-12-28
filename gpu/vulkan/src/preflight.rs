@@ -51,6 +51,8 @@ struct Checked {
 }
 
 pub(super) struct Preflight<'a> {
+    #[cfg(target_os = "android")]
+    layers: &'a BTreeMap<u32, LayerMemory>,
     cx: &'a ffi::Context,
     formats: &'a Formats,
     surfaces: &'a BTreeMap<u32, present::Surface>,
@@ -77,6 +79,8 @@ pub(super) struct Preflight<'a> {
 impl<'a> Preflight<'a> {
     pub fn new<M: Mode>(device: &'a GraphicsQueue<M>, frame: &'a Frame) -> Self {
         Self {
+            #[cfg(target_os = "android")]
+            layers: &device.layer_memory,
             cx: &device.cx,
             formats: &device.formats,
             surfaces: &device.surfaces,
@@ -291,6 +295,15 @@ impl<'a> Preflight<'a> {
                     "unknown Vulkan shader key; fix: register the baked shader before creating its module",
                 )?;
                 check_shader_capabilities(&shader.artifact, self.caps)?;
+                for binding in shader
+                    .artifact
+                    .reflection
+                    .entries
+                    .iter()
+                    .flat_map(|e| &e.bindings)
+                {
+                    self.writable(binding.kind.storage_format())?;
+                }
                 self.modules.insert(h.index, *key);
             }
             CreateBuffer(h, d) => {
@@ -302,10 +315,19 @@ impl<'a> Preflight<'a> {
                 self.buffer_sizes.insert(h.index, size);
             }
             CreateTexture(_, d) => self.texture(d, 1)?,
+            #[cfg(target_os = "android")]
+            CreateMipTexture(h, ..) if self.layers.contains_key(&h.index) => {
+                return Err("layer memory requires CreateTexture".into());
+            }
             CreateMipTexture(_, d, levels) => self.texture(d, *levels)?,
             CreateSampler(h, d) | CreateAnisotropicSampler(h, d, _) => {
                 let linear = [d.min, d.mag, d.mipmap].contains(&Filter::Linear);
                 self.samplers.insert(h.index, (d.compare.is_some(), linear));
+            }
+            CreateBindGroupLayout(_, entries) => {
+                for entry in entries {
+                    self.writable(entry.kind.storage_format())?;
+                }
             }
             CreateBindGroup(_, layout, entries) => {
                 let layout = view.bindings(layout)?;
@@ -340,6 +362,17 @@ impl<'a> Preflight<'a> {
                         }
                     }
                 }
+                if let Some(array) = self
+                    .cx
+                    .mesh_program()
+                    .and_then(|p| p.storage)
+                    .filter(|s| s.matches(layout))
+                    .and_then(|s| s.array)
+                {
+                    for window in array.windows {
+                        window.resolve(entries)?;
+                    }
+                }
             }
             CreatePipelineLayout(_, groups) => {
                 let sets = groups
@@ -370,7 +403,9 @@ impl<'a> Preflight<'a> {
             }
             CreateRenderPipeline(h, d) => {
                 let minimums = self.pipeline(d, &view)?;
-                if let Some(program) = self.cx.mesh_program()
+                if let Some(selection) = self.cx.mesh_selection()
+                    && let Some(shader) = self.shader(d.shader.index)
+                    && let Some(program) = selection.draw(shader.artifact.reflection.key)
                     && arena(self.frame, d.vertex_entry)? == program.vertex.as_bytes()
                 {
                     if let Some(storage) = program.storage {
@@ -461,6 +496,16 @@ impl<'a> Preflight<'a> {
                     || y + h > upper
                 {
                     return Err("Vulkan viewport limit; fix: reduce viewport bounds".into());
+                }
+            }
+            CopyTexture { target, .. } => {
+                if let Some(Object::Texture(t)) =
+                    self.live.get(&(Kind::Texture as u32, target.index))
+                    && let resources::TextureImage::Allocated(image) = &t.raw
+                    && image.pages.is_some()
+                {
+                    // Depth copies cover the whole image, which exceeds the sparse budget.
+                    return Err("map all atlas tiles before writing".into());
                 }
             }
             WriteTexture(h, area, ..) | WriteTextureMip(h, area, ..) => {

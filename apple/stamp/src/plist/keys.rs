@@ -77,3 +77,55 @@ pub fn write_info_keys(xml: &mut String, keys: &BTreeMap<String, Value>) {
         xml.push('\n');
     }
 }
+
+/// Keep explicit items first. A destination with a custom title or icon needs only one row.
+pub fn ios_info_keys(manifest: &Value) -> Result<BTreeMap<String, Value>, String> {
+    let mut keys = super::info_keys(manifest, exact_module_schema::Target::Ios)?;
+    for shortcut in super::entries(&manifest["shortcuts"]) {
+        let items = keys
+            .entry("UIApplicationShortcutItems".into())
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or("Use an array for host.ios.infoPlist.UIApplicationShortcutItems.")?;
+        let url = shortcut["url"]
+            .as_str()
+            .ok_or("Give each shortcut a url.")?;
+        let kind = format!("exact.url.{url}");
+        if items.iter().any(|item| {
+            item["UIApplicationShortcutItemUserInfo"]["url"] == url
+                || item["UIApplicationShortcutItemType"] == kind
+        }) {
+            continue;
+        }
+        let title = shortcut["short_name"]
+            .as_str()
+            .or_else(|| shortcut["name"].as_str())
+            .ok_or("Give each shortcut a name.")?;
+        super::validate_plist_xml_string("shortcuts.url", url)?;
+        super::validate_plist_xml_string("shortcuts.name", title)?;
+        let mut item = serde_json::json!({
+            "UIApplicationShortcutItemType": kind,
+            "UIApplicationShortcutItemTitle": title,
+            "UIApplicationShortcutItemUserInfo": {"url":url}
+        });
+        for (field, value) in [
+            (
+                "UIApplicationShortcutItemSubtitle",
+                shortcut["description"]
+                    .as_str()
+                    .filter(|text| !text.is_empty()),
+            ),
+            (
+                "UIApplicationShortcutItemIconSymbolName",
+                shortcut["apple"]["symbol"].as_str(),
+            ),
+        ] {
+            if let Some(value) = value {
+                super::validate_plist_xml_string(field, value)?;
+                item[field] = value.into();
+            }
+        }
+        items.push(item);
+    }
+    Ok(keys)
+}

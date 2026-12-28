@@ -38,8 +38,57 @@ import UIKit
       GestureSessionHost.forHost(host).display(at: CACurrentMediaTime() + 5)
       let midpoint = photo.transform.tx
       move(to: 50) {
+        let swipe = self.replaceSwipe(view("swipe"), in: host)
+        let session = GestureSessionHost.forHost(host)
+        var time = CACurrentMediaTime() + 30
+        @MainActor func follow(
+          _ handle: String, _ target: String, _ label: String, ends: [UInt32] = [3, 2]
+        ) -> [CGFloat] {
+          var node = UInt64(view(handle).tag)
+          let source = view(target)
+          let mark = view(label)
+          var samples: [CGFloat] = []
+          @MainActor func step(_ phase: UInt32, _ x: Double) {
+            time += 0.2
+            _ = exact_gesture_step_pointer(
+              session.raw, 1, phase, x, 0, time, .infinity, .infinity, &node, 1)
+            session.display(at: time)
+          }
+          for end in ends {
+            step(0, 0)
+            step(1, 12)
+            let start = 12 - source.transform.tx
+            step(1, start + 32)
+            samples += [source.transform.tx, mark.alpha]
+            host.syncMotionApply([UInt32(source.tag), UInt32(mark.tag)])
+            samples.append(mark.alpha)
+            if end == 2 {
+              step(1, start + 64)
+              samples += [source.transform.tx, mark.alpha]
+            }
+            step(end, start + (end == 2 ? 64 : 32))
+            time += 3
+            session.display(at: time)
+            samples += [source.transform.tx, mark.alpha]
+          }
+          return samples
+        }
+        let pair = ["grip", "handle"].map { follow($0, "image", "second", ends: [3]) }
+        ExactGestureBridge.detach(view("grip"))
+        let handled = follow("handle", "image", "second")
+        let image = view("image")
+        let hint = view("second")
+        let placed = image.transform
+        ExactGestureBridge.detach(view("handle"))
+        // The box can keep the same translation after the handle lets go of its transform.
+        image.transform = placed
+        host.syncMotionApply([UInt32(image.tag), UInt32(hint.tag)])
         let samples: [String: Any] = [
-          "swipe": self.replaceSwipe(view("swipe"), in: host),
+          "detached": [image.transform.tx, hint.alpha],
+          "direct": follow("direct", "direct", "first"),
+          "pair": pair,
+          "handle": handled,
+          "swipe": swipe,
           "mounted": mounted, "competing": onMount || onEdit, "fade": fading,
           "card": immediate, "midpoint": midpoint, "stopped": photo.transform.tx,
         ]

@@ -70,18 +70,31 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         let start = build_sh.find("jni_map_file=").unwrap();
         let (select, _) = build_sh[start..].split_once("\nif ! cmp").unwrap();
         let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-        for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
+        let selected = |options: &[(&str, &str)]| {
             let result = std::process::Command::new("/bin/sh")
                 .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
                 .env_clear()
                 .env("storage", "maps")
                 .env("stage", stage)
-                .env("has_dialogs", dialogs)
+                .envs(options.iter().copied())
                 .output()
                 .unwrap();
             assert!(result.status.success());
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let every: Vec<_> = select
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| word.starts_with("has_"))
+            .map(|name| (name, "1"))
+            .collect();
+        let long = selected(&every);
+        assert!(long.trim_end().len() < 200, "{long}");
+        let mut fewer = every;
+        fewer.retain(|(name, _)| *name != "has_dialogs");
+        assert_ne!(long, selected(&fewer), "another set, another file");
+        for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
             assert_eq!(
-                String::from_utf8(result.stdout).unwrap(),
+                selected(&[("has_dialogs", dialogs)]),
                 format!("maps/{name}\n")
             );
             let map = std::fs::read_to_string(stage.join("jni.map")).unwrap();

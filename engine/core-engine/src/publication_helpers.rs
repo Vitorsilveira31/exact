@@ -740,3 +740,25 @@ pub(crate) fn grouped_edges(
     }
     edges
 }
+
+/// Whether the author laid out the content in a row.
+#[cfg(exact_native)]
+pub(super) fn written_row(style: &exact_core::style_ir::ComputedStyle) -> bool {
+    use exact_core::style_ir::{Display, FlexDirection, StylePropId};
+    matches!(
+        style.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    ) && (style.written(StylePropId::FLEX_DIRECTION)
+        || style.display == Display::Flex && style.written(StylePropId::DISPLAY))
+}
+
+/// Whether a popover, which can be a menu, holds the node.
+#[cfg(exact_native)]
+pub(super) fn in_popover(core: &exact_core_plan::paint::Reader<'_>, id: SlotId) -> bool {
+    let reader = core.reader();
+    let parent = |id: SlotId| reader.get(id)?.layout?.parent;
+    core::iter::successors(parent(id), |&id| parent(id)).any(|id| {
+        let columns = reader.get(id).and_then(|row| row.properties.carried());
+        columns.is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+    })
+}

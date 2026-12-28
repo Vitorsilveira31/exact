@@ -80,8 +80,8 @@ afterAll(async () => {
   if (temp) rmSync(temp, {recursive: true, force: true});
 });
 
-async function publish(mode, source, exact = publisher, {fragment, refused, inspect, mountedRefs, shortcuts} = {}) {
-  const key = JSON.stringify([exact, mode, source, fragment, mountedRefs, shortcuts]);
+async function publish(mode, source, exact = publisher, {fragment, embed, refused, inspect, mountedRefs, shortcuts} = {}) {
+  const key = JSON.stringify([exact, mode, source, fragment, embed, mountedRefs, shortcuts]);
   if (built.has(key)) return built.get(key);
   const dir = mkdtempSync(resolve(temp, "page-"));
   const output = resolve(dir, 'site');
@@ -93,6 +93,7 @@ async function publish(mode, source, exact = publisher, {fragment, refused, insp
   const args = ['--static-web', 'build', dir, '--out', output, '--json'];
   if (mode === 'development') args.push('--dev');
   if (fragment) args.push('--fragment', fragment);
+  if (embed) args.push('--embed');
   const command = Bun.spawn([exact, ...args], {stderr: 'inherit'});
   const result = await new Response(command.stdout).json();
   const status = await command.exited;
@@ -104,7 +105,7 @@ async function publish(mode, source, exact = publisher, {fragment, refused, insp
     return;
   }
   expect(status, messages).toBe(0);
-  const product = {output, html: readFileSync(resolve(output, 'index.html'), 'utf8')};
+  const product = {output, html: embed ? '' : readFileSync(resolve(output, 'index.html'), 'utf8')};
   built.set(key, product);
   return product;
 }

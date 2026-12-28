@@ -1,6 +1,5 @@
 //! Optional Metal object and mesh stages for indirect render pipelines.
 #![allow(unsafe_code)]
-#[cfg(target_os = "macos")]
 use super::*;
 
 /// Each entry binds one read-only buffer at its position in the stage list.
@@ -36,30 +35,143 @@ pub struct MeshProgram {
     pub grid_offset: u64,
 }
 
-#[cfg(target_os = "macos")]
-impl MetalDevice {
-    /// Register before creating pipelines. Unsupported devices keep both
-    /// the portable grid producer and its matching indirect draw.
-    ///
-    /// # Safety
-    /// Supply trusted libraries and unique entry names. The native compute
-    /// entry must share the portable layout. All submitted grids, shader
-    /// accesses and buffer layouts must satisfy the registered functions.
-    pub unsafe fn set_mesh_programs(&mut self, programs: &'static [MeshProgram]) -> bool {
-        if !self.raw.supportsFamily(MTLGPUFamily::Apple9) || !valid(programs) {
-            return false;
+#[derive(Clone, Default)]
+pub(super) struct Programs {
+    legacy: &'static [MeshProgram],
+    scoped: BTreeMap<ShaderKey, (ShaderKey, &'static [MeshProgram])>,
+}
+
+impl Programs {
+    #[cfg(target_os = "macos")]
+    pub fn unkeyed_draw(&self, vertex: &[u8]) -> Option<&'static MeshProgram> {
+        self.legacy.iter().find(|p| p.vertex.as_bytes() == vertex)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn unkeyed(legacy: &'static [MeshProgram]) -> Self {
+        Self {
+            legacy,
+            ..Self::default()
         }
-        self.mesh_programs = programs;
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn draw(&self, key: ShaderKey, vertex: &[u8]) -> Option<&'static MeshProgram> {
+        self.scoped
+            .get(&key)
+            .map_or(self.legacy, |(_, programs)| *programs)
+            .iter()
+            .find(|p| p.vertex.as_bytes() == vertex)
+    }
+
+    pub fn compute<'a>(&self, key: ShaderKey, name: &'a [u8]) -> &'a [u8] {
+        self.scoped
+            .values()
+            .filter(|(compute, _)| *compute == key)
+            .flat_map(|(_, programs)| programs.iter())
+            .chain(self.legacy)
+            .filter_map(|p| p.compute)
+            .find(|(entry, _)| entry.as_bytes() == name)
+            .map_or(name, |(_, native)| native.as_bytes())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set(
+        &mut self,
+        draw: ShaderKey,
+        compute: ShaderKey,
+        programs: &'static [MeshProgram],
+    ) -> bool {
+        // Two draws may share a producer only if they agree on its replacement.
+        for (&key, &(producer, others)) in &self.scoped {
+            if key != draw
+                && producer == compute
+                && programs
+                    .iter()
+                    .filter_map(|p| p.compute)
+                    .any(|(entry, native)| {
+                        others
+                            .iter()
+                            .filter_map(|p| p.compute)
+                            .any(|(e, n)| e == entry && n != native)
+                    })
+            {
+                return false;
+            }
+        }
+        self.legacy = &[];
+        if programs.is_empty() {
+            self.scoped.remove(&draw);
+        } else {
+            self.scoped.insert(draw, (compute, programs));
+        }
         true
     }
 }
 
 #[cfg(target_os = "macos")]
+impl MetalDevice {
+    fn supports_mesh(&self) -> bool {
+        // Every mesh draw uses indirect grid arguments, introduced after
+        // the direct mesh shading API on Apple7.
+        self.raw.supportsFamily(MTLGPUFamily::Apple9)
+    }
+
+    pub(super) fn restore_mesh_programs(&mut self, previous: &Self) -> Result<(), String> {
+        let programs = &previous.mesh_programs;
+        if (!programs.legacy.is_empty() || !programs.scoped.is_empty()) && !self.supports_mesh() {
+            return Err("recovered Metal device does not support registered mesh programs".into());
+        }
+        self.mesh_programs = programs.clone();
+        Ok(())
+    }
+
+    /// Replace all registrations with entry-name matches across every shader.
+    /// Register before creating pipelines. Unsupported devices keep both
+    /// the portable grid producer and its matching indirect draw.
+    ///
+    /// # Safety
+    /// Supply trusted libraries and unique entry names. The native compute
+    /// entry must share the portable layout and workgroup size. All submitted
+    /// grids, shader accesses and buffer layouts must satisfy the registered functions.
+    pub unsafe fn set_mesh_programs(&mut self, programs: &'static [MeshProgram]) -> bool {
+        if self.lost || !self.supports_mesh() || !valid(programs) {
+            return false;
+        }
+        self.mesh_programs = Programs::unkeyed(programs);
+        true
+    }
+
+    /// Replace the programs for one draw shader and its grid producer. The first
+    /// keyed registration clears legacy matches. An empty slice removes this draw.
+    /// Conflicting replacements for a shared producer leave the table unchanged.
+    ///
+    /// # Safety
+    /// Follow the requirements of [Self::set_mesh_programs] for the two named
+    /// shaders. Register before creating either pipeline.
+    pub unsafe fn set_mesh_programs_for_shader(
+        &mut self,
+        draw_key: ShaderKey,
+        compute_key: ShaderKey,
+        programs: &'static [MeshProgram],
+    ) -> bool {
+        !self.lost
+            && self.supports_mesh()
+            && valid(programs)
+            && self.mesh_programs.set(draw_key, compute_key, programs)
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn valid(programs: &[MeshProgram]) -> bool {
+    let name = |s: &str| !s.is_empty() && !s.contains('\0');
     programs.iter().enumerate().all(|(i, p)| {
-        !p.vertex.is_empty()
+        name(p.vertex)
             && !p.library.is_empty()
-            && !p.mesh.is_empty()
+            && name(p.mesh)
+            && p.object.is_none_or(name)
+            && p.fragment.is_none_or(name)
+            && p.compute.is_none_or(|(a, b)| name(a) && name(b) && a != b)
             && p.grid_offset.is_multiple_of(4)
             && (1..=1024).contains(&p.mesh_threads)
             && (1..=1024).contains(&p.object_threads)
@@ -72,27 +184,32 @@ fn valid(programs: &[MeshProgram]) -> bool {
                     stage.len() <= 31
                         && stage
                             .iter()
-                            .all(|b| !matches!(b,MeshBuffer::Binding{group,..} if *group>=8))
+                            .all(|b| !matches!(b, MeshBuffer::Binding { group, .. } if *group >= 8))
                 })
             && programs[..i].iter().all(|other| {
                 other.vertex != p.vertex
-                    && !matches!((p.compute,other.compute),(Some((a,_)),Some((b,_))) if a==b)
+                    && !matches!((p.compute, other.compute), (Some((a, _)), Some((b, _))) if a == b)
             })
     })
 }
 
 #[cfg(target_os = "macos")]
 impl MeshProgram {
+    pub(super) fn grid(&self, offset: u64, size: u64) -> Option<u64> {
+        offset
+            .checked_add(self.grid_offset)
+            .filter(|start| start.checked_add(12).is_some_and(|end| end <= size))
+    }
+
     pub(super) fn create(
         &self,
         device: &ProtocolObject<dyn MTLDevice>,
+        native: &mut NativeLibraries,
+        count: &mut MetalCounters,
         portable: &MTLRenderPipelineDescriptor,
         d: &PipelineDesc,
     ) -> Result<Obj<dyn MTLRenderPipelineState>, String> {
-        let data = dispatch2::DispatchData::from_bytes(self.library);
-        let lib = device
-            .newLibraryWithData_error(&data)
-            .map_err(|e| ffi::error_text(Some(&e)))?;
+        let lib = native.load(device, self.library, count)?;
         let function = |name: &str| -> Result<_, String> {
             lib.newFunctionWithName(&*ffi::shader_name(name)?)
                 .ok_or_else(|| format!("missing Metal function {name}"))
@@ -134,12 +251,12 @@ impl MeshProgram {
         &self,
         enc: &Encoder,
         groups: &[Option<&[(u32, Bound)]>],
+        dirty_groups: u8,
         indirect: &ProtocolObject<dyn MTLBuffer>,
         offset: u64,
     ) -> Result<(), String> {
-        let grid = offset
-            .checked_add(self.grid_offset)
-            .filter(|&n| n <= (indirect.length() as u64).saturating_sub(12))
+        let grid = self
+            .grid(offset, indirect.length() as u64)
             .ok_or("mesh grid outside indirect buffer")?;
         for (stage, bindings) in [
             self.object_buffers,
@@ -157,6 +274,9 @@ impl MeshProgram {
                         binding,
                         minimum,
                     } => {
+                        if dirty_groups & (1 << group) == 0 {
+                            continue;
+                        }
                         let Some((_, Bound::Buffer(b, start, len))) = groups[group as usize]
                             .and_then(|g| g.iter().find(|(key, _)| *key == binding))
                         else {
@@ -168,7 +288,8 @@ impl MeshProgram {
                         (&**b, *start, minimum)
                     }
                 };
-                if start >= buffer.length() || minimum > (buffer.length() - start) as u64 {
+                let length = buffer.length();
+                if start >= length || minimum > (length - start) as u64 {
                     return Err("mesh buffer truncated".into());
                 }
                 // SAFETY: registration bounds each slot and group. The draw
@@ -197,55 +318,20 @@ impl MeshProgram {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mesh_registration_rejects_ambiguous_entries_and_invalid_slots() {
-        let program = || MeshProgram {
-            vertex: "portable",
-            compute: Some(("produce", "produce_grid")),
-            library: &[1],
-            object: Some("object"),
-            mesh: "mesh",
-            fragment: None,
-            object_buffers: &[MeshBuffer::Indirect { minimum: 16 }],
-            mesh_buffers: &[MeshBuffer::Binding {
-                group: 7,
-                binding: 2,
-                minimum: 8,
-            }],
-            fragment_buffers: &[],
-            object_threads: 32,
-            mesh_threads: 32,
-            payload_bytes: 16,
-            max_mesh_groups: 1,
-            grid_offset: 16,
-        };
-        assert!(valid(&[program()]));
-        assert!(!valid(&[program(), program()]));
-        assert!(!valid(&[
-            program(),
-            MeshProgram {
-                vertex: "other",
-                ..program()
-            }
-        ]));
-        assert!(!valid(&[MeshProgram {
-            grid_offset: 3,
-            ..program()
-        }]));
-        assert!(!valid(&[MeshProgram {
-            object: None,
-            ..program()
-        }]));
-        assert!(!valid(&[MeshProgram {
-            mesh_buffers: &[MeshBuffer::Binding {
-                group: 8,
-                binding: 0,
-                minimum: 4
-            }],
-            ..program()
-        }]));
-    }
+#[test]
+fn mesh_registration_requires_indirect_arguments() {
+    let mut device = MetalDevice::new(Capabilities::default()).unwrap();
+    let indirect = device.raw.supportsFamily(MTLGPUFamily::Apple9);
+    // SAFETY: an empty registration supplies no native code.
+    assert_eq!(unsafe { device.set_mesh_programs(&[]) }, indirect);
+    let key = ShaderKey([0; 32]);
+    // SAFETY: the keyed registration is empty as well.
+    assert_eq!(
+        unsafe { device.set_mesh_programs_for_shader(key, key, &[]) },
+        indirect
+    );
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "mesh_tests.rs"]
+mod tests;

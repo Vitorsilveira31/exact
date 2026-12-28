@@ -38,6 +38,7 @@ const DATA_MARKERS: &[&str] = &[
     "section-pos",
     "selection",
     "sheet-back",
+    "sheet-placement",
     "sheet-resize",
     "sheet-width",
     "submit",

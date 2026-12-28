@@ -3,6 +3,7 @@ routes nav:
     note "/note"
 
 component App:
+  state full = false
   state sheet = false
   state taps = 0
   state draft = ""
@@ -10,6 +11,12 @@ component App:
     nav = push(nav, "/note")
   action change:
     sheet = !sheet
+  action expand:
+    full = true
+    sheet = false
+  action shrink:
+    full = false
+    sheet = true
   action tap:
     taps = taps + 1
   action close:
@@ -22,9 +29,11 @@ component App:
             text `Home ${taps}` testId="home-state"
             button "Open" press=open testId="open"
         if e.name == "note":
-          column navigationKey=`${e.id}` navigationPresentation=(sheet ? "modal" : "") navigationBar="none" position="absolute" inset=0 padding=100 gap=16 align-items="flex-start" background-color="#fff3d6" testId="note":
+          column navigationKey=`${e.id}` navigationPresentation=(full ? "fullscreen" : sheet ? "modal" : "") navigationBar="none" position="absolute" inset=0 padding=100 gap=16 align-items="flex-start" background-color="#fff3d6" testId="note":
             text `Note ${sheet} ${taps}` testId="note-state"
             button "Change" press=change testId="change"
             button "Tap" press=tap testId="tap"
             input bind=draft aria-label="Draft" testId="draft" width=160
             button "Close" press=close testId="close"
+            button "Expand" press=expand testId="expand"
+            button "Shrink" press=shrink testId="shrink"

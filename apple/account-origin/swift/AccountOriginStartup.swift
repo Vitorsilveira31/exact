@@ -82,7 +82,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     pictures: ((AnyObject) -> Void)? = nil
   ) {
     remount { session.flatMap { self.shown($0, pictures: pictures) } }
-    mounted?.open(url, launching: true)
+    mounted?.open(openingShortcut(self, url), launching: true)
   }
 
   /// Shows another view, or none, after the mounted one, which hands the delivery host back first.
@@ -141,6 +141,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     guard let scene = scene as? UIWindowScene else { return }
+    connectShortcut(self, options)
     let window = UIWindow(windowScene: scene)
     window.rootViewController = self
     self.window = window
@@ -174,3 +175,8 @@ private func lendOriginDelivery<T: NSObject>(_: T, to _: SessionView) {}
 private func keepOriginDelivery<T: NSObject>(_: T, from _: SessionView) {}
 @inline(__always)
 private func closeOriginDelivery<T: NSObject>(_: T) {}
+
+@MainActor private func connectShortcut(_: some UIViewController, _: UIScene.ConnectionOptions) {}
+@MainActor private func openingShortcut(_: some UIViewController, _ fallback: String) -> String {
+  fallback
+}

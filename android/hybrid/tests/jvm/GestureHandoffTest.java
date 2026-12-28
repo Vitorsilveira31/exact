@@ -169,6 +169,7 @@ public final class GestureHandoffTest {
         WindowBarsTest.run();
         DisplayCornerTest.run();
         ScreenTurnTest.run();
+        PointersTest.run();
         movingCanvas();
         changedCues();
         measuredWidth();

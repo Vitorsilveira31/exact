@@ -194,8 +194,14 @@ fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::Binding
     let Some(markup) = binding(PropId::Markup) else {
         return Ok(None);
     };
-    if crate::lowering::text(plan, markup.expr)?.as_deref() != Some("markdown") {
-        return Err("markup needs the constant markdown reader".into());
+    if !matches!(crate::lowering::text(plan, markup.expr), Ok(Some(mode)) if mode == "markdown") {
+        return Err(concat!(
+            "The web needs literal `markup=\"markdown\"` on the Markdown element. ",
+            "Use separate `if` branches and omit `markup` in the plain text branch. ",
+            "In a list row, the branches need a live resource and ",
+            "`\"web_live_markdown\": true` in app.json."
+        )
+        .into());
     }
     if crate::projection::nodes::textarea(plan, &plan.node(site)) {
         return Ok(None);

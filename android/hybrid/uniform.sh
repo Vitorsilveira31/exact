@@ -10,7 +10,7 @@ if [ "$has_image_fade" = 1 ]; then
 fi
 echo "[2a/6] Building libexact_uniform.so..." >&3
 require_ndk
-if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
+if [ "$(uname -s)" = Linux ] && [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
     eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
 fi
 uniform_cfgs=$(printf '%s\n' "$rustflags" | grep -o -e '--cfg [^ ]*' | tr '\n' ' ')

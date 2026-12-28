@@ -43,13 +43,18 @@ fn a_label_draws_small_capitals_and_tightens_a_line_that_is_cut() {
             [&harness, include_str!("NaturalLines.swift")].concat(),
             options,
             variants,
-            include_str!("FaceOptions.swift").into(),
+            [
+                include_str!("FaceOptions.swift"),
+                &read("numerals/NumericLabel.swift"),
+                &read("numerals/NumericText.swift"),
+            ]
+            .join("\n"),
         ]
     };
     let options = read("fonts/FaceOptions.swift");
     let variants = read("image-pipeline/SymbolVariant.swift");
     let tmp = tempfile::tempdir().unwrap();
-    let sim = Simulator::fresh_named("k-apple-type-options").expect("owned simulator");
+    let sim = Simulator::fresh_named("mo-numeric").expect("owned simulator");
     let run = |sources: [String; 10]| {
         let paths: Vec<PathBuf> = (0..sources.len())
             .map(|n| tmp.path().join(format!("Source{n}.swift")))
@@ -70,6 +75,18 @@ fn a_label_draws_small_capitals_and_tightens_a_line_that_is_cut() {
         source.replace(find, replace)
     };
     for (sources, expected) in [
+        (
+            sources(
+                &changed(
+                    &labels,
+                    "if let numeric = numericType(host, id)",
+                    "if let numeric = Optional<UIView.Type>.none",
+                ),
+                options.clone(),
+                variants.clone(),
+            ),
+            "FAIL: numeric presenter",
+        ),
         (
             sources(
                 &labels,

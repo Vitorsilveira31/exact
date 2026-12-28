@@ -79,5 +79,8 @@ fn seeded_close_admits_only_one_permanent_root_listener() {
         refused(contract::compile(&source).unwrap(), "beforeunload");
     }
     let dialog = NOTE.replace("dirty = false", "close(\"dialog\")");
-    refused(contract::compile(&dialog).unwrap(), "close");
+    // The shell closes the dialog that an action names.
+    if cfg!(not(feature = "shell")) {
+        refused(contract::compile(&dialog).unwrap(), "close");
+    }
 }

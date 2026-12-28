@@ -962,7 +962,7 @@ fn seeded_ios_location_follows_the_selected_recorder() {
         packages.emit_registration(&mut out, Composition::Embedded);
         out
     };
-    let launch = "host.module(LocalRecorderProvider()) { LocalRecorderLaunch(module) }";
+    let launch = "resolve(LocalRecorderProvider()) { LocalRecorderLaunch(module) }";
     assert!(registry(&recorder).contains(launch));
     assert!(recorder.providers[0].bindings.contains("?.launch()"));
     assert!(!recorder.can_reuse_host());
@@ -972,6 +972,11 @@ fn seeded_ios_location_follows_the_selected_recorder() {
         out.iter().any(|path| path.ends_with("ModuleLaunch.swift"))
     };
     assert!(hooked(&recorder));
+    assert!(recorder.can_register());
+    let mut installed = String::new();
+    recorder.emit_registration(&mut installed, Composition::Installed(app));
+    assert!(installed.contains(launch));
+    assert!(!installed.contains("AppModuleHost"));
 
     let map = app.join("modules/map");
     fs::create_dir_all(map.join("ios")).unwrap();

@@ -204,8 +204,18 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/clipboard",
+        "items",
+        Refused("`writeItems` works on iOS and macOS"),
+    ),
+    (
+        "@exact/clipboard",
         "detect",
         Refused("hasProbableWebURL on iOS and macOS"),
+    ),
+    (
+        "@exact/clipboard",
+        "image",
+        Called("WriteImage.kt", &[], &[]),
     ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (

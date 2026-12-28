@@ -358,6 +358,10 @@ fn seeded_the_smallest_program_names_its_page_and_takes_a_press() -> Result<()> 
 mod scroll;
 
 #[cfg(feature = "standard")]
+#[path = "support/dialog.rs"]
+mod dialog;
+
+#[cfg(feature = "standard")]
 #[path = "../../tests/desktop/range.rs"]
 mod range;
 

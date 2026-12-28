@@ -766,3 +766,495 @@ fn mapped_upload_keeps_its_allocation_and_row_padding() {
         [9, 9, 9, 9, 1, 2, 9, 9, 3, 4, 9, 9, 9, 9, 9, 9]
     );
 }
+
+#[test]
+fn prepared_upload_replays_with_distinct_submissions() {
+    let mut d = device();
+    assert!(d.prepare(upload(1)).is_err());
+    assert!(d.prepare(frame(vec![create(1)])).is_err());
+    commit(&mut d, 1, &frame(vec![create(1)]));
+    let mut template = d.prepare(upload(1)).unwrap();
+    for id in [2, 3] {
+        template.replay(SubmissionId(id));
+        let replies = template.poll();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].submission, SubmissionId(id));
+        assert_eq!(replies[0].body, ReplyBody::Committed);
+    }
+    let work = template.into_frame();
+    {
+        let mut rebound = d.prepare(&work).unwrap();
+        rebound.replay(SubmissionId(4));
+        assert_eq!(rebound.poll()[0].body, ReplyBody::Committed);
+    }
+    commit(
+        &mut d,
+        5,
+        &frame(vec![Command::Destroy(Kind::Buffer, Handle::new(1, 1))]),
+    );
+    let missing = d.prepare(&work).err().unwrap();
+    assert!(missing.reason.contains("unknown Buffer handle"));
+    d.lose_device();
+    let _ = d.poll();
+    d.recover_device().unwrap();
+    let mut replacement = create(1);
+    let Command::CreateBuffer(handle, _) = &mut replacement else {
+        unreachable!()
+    };
+    handle.generation = d.generation();
+    d.submit(SubmissionId(6), &frame(vec![replacement]));
+    assert_eq!(d.poll()[0].body, ReplyBody::Committed);
+    let stale = d.prepare(&work).err().unwrap();
+    assert!(stale.reason.contains("stale generation"));
+}
+
+#[test]
+fn placed_texture_clears_between_logical_owners() {
+    let mut d = device();
+    let desc = TextureDesc {
+        size: Size {
+            width: 4,
+            height: 4,
+        },
+        format: Format::Rgba8Unorm,
+        samples: SampleCount::One,
+        layers: 0,
+        usage: TextureUsage::COPY_SRC | TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
+    };
+    let mut f = frame(vec![
+        Command::CreateTexture(Handle::new(1, 1), desc.clone()),
+        Command::WriteTexture(
+            Handle::new(1, 1),
+            Rect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4,
+            },
+            ByteRange {
+                offset: 0,
+                length: 64,
+            },
+            16,
+            0,
+        ),
+        Command::ReadTexture {
+            texture: Handle::new(1, 1),
+            into: 1,
+        },
+        Command::Destroy(Kind::Texture, Handle::new(1, 1)),
+        Command::CreateTexture(Handle::new(2, 1), desc.clone()),
+        Command::CreateTexture(Handle::new(3, 1), desc),
+        Command::Present {
+            target: PresentTarget::SharedTexture(Handle::new(3, 1)),
+        },
+        Command::ReadTexture {
+            texture: Handle::new(2, 1),
+            into: 2,
+        },
+    ]);
+    f.bytes = vec![91; 64];
+    d.submit(SubmissionId(1), &f);
+    let mut reads = BTreeMap::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while reads.len() < 2 {
+        for reply in d.poll() {
+            match reply.body {
+                ReplyBody::Readback { id, bytes, .. } => {
+                    reads.insert(id, bytes);
+                }
+                ReplyBody::Committed | ReplyBody::Presentation(Presentation::NotReported) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+    assert_eq!(reads[&1], f.bytes);
+    assert_eq!(reads[&2], vec![0; 64]);
+    if d.raw.supportsFamily(MTLGPUFamily::Apple6) {
+        let Object::Texture(t) = &d.resources[&(Kind::Texture as u32, 2)] else {
+            unreachable!()
+        };
+        assert_eq!(t.raw.heap().unwrap().r#type(), MTLHeapType::Placement);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn atlas_stream_is_bounded_and_loses_partial_mappings_on_failure() {
+    let mut d = device();
+    let h = Handle::new(7, 1);
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    if d.create_atlas(h, size, 1).unwrap().is_none() {
+        return;
+    }
+    let a = [AtlasTile { x: 0, y: 0 }];
+    d.reset_counters();
+    d.hold_completion_at(Some(0));
+    for tiles in [&a[..], &[], &a] {
+        assert_eq!(
+            d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(tiles))
+                .unwrap(),
+            AtlasEnqueue::Queued
+        );
+    }
+    assert_eq!(
+        d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&[])).unwrap(),
+        AtlasEnqueue::Busy
+    );
+    assert_eq!(
+        d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&a)).unwrap(),
+        AtlasEnqueue::Unchanged
+    );
+    assert_eq!(d.commands_in_flight(), 3);
+    let calls = d.counters();
+    assert_eq!(
+        (
+            calls.command_buffers_created,
+            calls.command_buffers_committed
+        ),
+        (3, 3)
+    );
+    d.fail_next_command_buffer();
+    d.hold_completion_at(None);
+    assert!(d.set_atlas_tiles(h, &a).is_err());
+    assert!(d.lost);
+    d.recover_device().unwrap();
+    assert!(d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&a)).is_err());
+}
+
+#[test]
+fn atlas_evicts_and_zeroes_remapped_tiles() {
+    let mut d = device();
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    let h = Handle::new(7, 1);
+    let tile = d.create_atlas(h, size, 1).unwrap();
+    let write = Frame {
+        commands: vec![Command::WriteTexture(
+            h,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            ByteRange {
+                offset: 0,
+                length: 4,
+            },
+            4,
+            0,
+        )],
+        bytes: vec![99; 4],
+    };
+    let a = AtlasTile { x: 0, y: 0 };
+    let b = AtlasTile { x: 1, y: 0 };
+    if tile.is_none() {
+        assert!(!d.raw.supportsFamily(MTLGPUFamily::Apple6) || cfg!(target_env = "sim"));
+        return;
+    }
+    assert!(d.prepare(write.clone()).is_err());
+    d.set_atlas_tiles(h, &[a]).unwrap();
+    assert!(d.set_atlas_tiles(h, &[a, b]).is_err());
+    commit(&mut d, 1, &write);
+    assert_eq!(atlas_pixel(&mut d, h, 2), [99; 4]);
+    d.update_atlas_tiles(
+        h,
+        AtlasUpdate::Delta {
+            remove: &[a],
+            add: &[a],
+        },
+    )
+    .unwrap();
+    assert_eq!(atlas_pixel(&mut d, h, 4), [99; 4]);
+    assert!(
+        d.update_atlas_tiles(
+            h,
+            AtlasUpdate::Delta {
+                remove: &[],
+                add: &[b]
+            }
+        )
+        .is_err()
+    );
+    d.enqueue_atlas_tiles(
+        h,
+        AtlasUpdate::Delta {
+            remove: &[a],
+            add: &[b],
+        },
+    )
+    .unwrap();
+    assert!(d.prepare(write).is_err());
+    assert!(d.has_pending_work());
+    d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&[a]))
+        .unwrap();
+    assert_eq!(atlas_pixel(&mut d, h, 3), [0; 4]);
+}
+
+fn atlas_pixel(d: &mut MetalDevice, h: Handle<Texture>, id: u64) -> [u8; 4] {
+    atlas_bytes(d, h, id)[..4].try_into().unwrap()
+}
+
+fn atlas_bytes(d: &mut MetalDevice, h: Handle<Texture>, id: u64) -> Vec<u8> {
+    d.submit(
+        SubmissionId(id),
+        &frame(vec![Command::ReadTexture {
+            texture: h,
+            into: 0,
+        }]),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        for reply in d.poll() {
+            match reply.body {
+                ReplyBody::Readback { bytes, .. } => {
+                    return bytes;
+                }
+                ReplyBody::Committed => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn failed_dense_atlas_clear_loses_the_generation() {
+    let mut d = device();
+    d.fail_next_command_buffer();
+    assert!(
+        d.create_atlas(
+            Handle::new(1, 1),
+            Size {
+                width: 64,
+                height: 64
+            },
+            0
+        )
+        .is_err()
+    );
+    assert!(d.lost);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn atlas_waits_only_for_a_valid_call_and_faults_the_failed_submission() {
+    let mut d = device();
+    commit(&mut d, 1, &frame(vec![create(0)]));
+    d.hold_completion_at(Some(0));
+    for id in 2..=4 {
+        commit(&mut d, id, &upload(0));
+    }
+    assert_eq!(d.commands_in_flight(), 3);
+    // A command buffer that fails never signals its serial.
+    d.flight[0].serial = u64::MAX;
+    assert!(d.set_atlas_tiles(Handle::new(9, 1), &[]).is_err());
+    assert!(!d.lost, "an unknown atlas must be refused without a wait");
+
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    d.fail_next_command_buffer();
+    assert!(d.create_atlas(Handle::new(1, 1), size, 0).is_err());
+    let replies = d.poll();
+    let fault = replies
+        .iter()
+        .find(|r| matches!(r.body, ReplyBody::Fault { .. }));
+    assert_eq!(fault.map(|r| r.submission), Some(SubmissionId(2)));
+    assert!(d.lost);
+}
+
+/// A signaled buffer without its timestamps still holds a slot. The window is
+/// short, so the queue is filled many times to meet it.
+#[cfg(debug_assertions)]
+#[test]
+fn measured_atlas_updates_wait_for_a_slot() {
+    let mut d = device();
+    let h = Handle::new(7, 1);
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    if d.create_atlas(h, size, 1).unwrap().is_none() {
+        return;
+    }
+    d.measure_gpu_elapsed(true);
+    let a = [AtlasTile { x: 0, y: 0 }];
+    for _ in 0..200 {
+        d.hold_completion_at(Some(0));
+        for tiles in [&a[..], &[], &a] {
+            d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(tiles))
+                .unwrap();
+        }
+        d.hold_completion_at(None);
+        d.set_atlas_tiles(h, &[]).unwrap();
+        assert_eq!(d.commands_in_flight(), 0);
+    }
+}
+
+#[test]
+fn atlas_dense_fallback_and_stale_handles() {
+    let mut d = device();
+    let h = Handle::new(3, 1);
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    assert_eq!(d.create_atlas(h, size, 0).unwrap(), None);
+    assert_eq!(atlas_pixel(&mut d, h, 0), [0; 4]);
+    assert!(d.create_atlas(h, size, 0).is_err());
+    assert!(d.set_atlas_tiles(h, &[]).is_err());
+    assert!(d.set_atlas_tiles(Handle::new(3, 2), &[]).is_err());
+    commit(
+        &mut d,
+        1,
+        &frame(vec![Command::Destroy(Kind::Texture, Handle::new(3, 1))]),
+    );
+    assert!(d.create_atlas(h, size, 1).is_err());
+}
+
+#[allow(dead_code)]
+#[path = "../../vulkan/tests/support/device_frames.rs"]
+mod device_frames;
+
+#[test]
+fn depth_atlas_renders_samples_and_evicts() {
+    let mut d = device();
+    let mut sample = device_frames::frames()
+        .into_iter()
+        .find(|case| case.name == "sample Depth32Float Nearest")
+        .unwrap()
+        .frame;
+    let mut depth = None;
+    sample.commands.retain(|c| {
+        if let Command::CreateTexture(h, desc) = c
+            && desc.format == Format::Depth32Float
+        {
+            depth = Some(*h);
+            return false;
+        }
+        true
+    });
+    let h = depth.unwrap();
+    // Replace the fixture's depth clear with a depth-only triangle at 0.75.
+    let clear = sample
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::BeginRenderPass(_)))
+        .unwrap();
+    sample.commands.drain(clear..clear + 2);
+    let mut draw = modes::frame(SampleCount::One, true, false);
+    let end = draw
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::EndRenderPass))
+        .unwrap();
+    draw.commands.truncate(end + 1);
+    draw.commands.retain_mut(|c| match c {
+        Command::CreateTexture(_, desc) => desc.format != Format::Depth32Float,
+        Command::CreateTextureView(view, texture) if view.index == 2 => {
+            *texture = h;
+            true
+        }
+        _ => true,
+    });
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    let predicted = d.depth_atlas_tile_size();
+    if !d.raw.supportsFamily(MTLGPUFamily::Apple8) {
+        assert_eq!(predicted, None);
+    }
+    assert_eq!(d.counters().allocations, 0);
+    let dense = Handle::new(8, 1);
+    assert_eq!(d.create_depth_atlas(dense, size, 0).unwrap(), None);
+    assert_eq!(atlas_pixel(&mut d, dense, 0), [0; 4]);
+    let tile = objc2::rc::autoreleasepool(|_| d.create_depth_atlas(h, size, 1)).unwrap();
+    let Some(tile) = tile else {
+        assert!(!d.raw.supportsFamily(MTLGPUFamily::Apple8) || cfg!(target_env = "sim"));
+        assert_eq!(predicted, None);
+        return;
+    };
+    assert_eq!(predicted, Some(tile));
+    let Object::Texture(t) = &d.resources[&(Kind::Texture as u32, h.index)] else {
+        unreachable!()
+    };
+    assert_eq!(t.raw.heap().unwrap().r#type(), MTLHeapType::Sparse);
+    assert_eq!(t.raw.hazardTrackingMode(), MTLHazardTrackingMode::Tracked);
+    // The first of the 4×4 samples lands at (64, 64).
+    let a = AtlasTile {
+        x: 64 / tile.width,
+        y: 64 / tile.height,
+    };
+    d.set_atlas_tiles(h, &[a]).unwrap();
+    let copy = |source, target| {
+        frame(vec![Command::CopyTexture {
+            source,
+            target,
+            region: Rect {
+                x: 0,
+                y: 0,
+                width: size.width,
+                height: size.height,
+            },
+            x: 0,
+            y: 0,
+        }])
+    };
+    assert!(d.prepare(copy(dense, h)).is_err());
+    let rec = exact_gpu_bake::rewrite_frames(
+        &[draw, sample],
+        crate::target(),
+        exact_gpu_manifest::MetalMathMode::DefaultFast,
+    )
+    .unwrap();
+    d.register_shaders(rec.metal_variants).unwrap();
+    let mut frames = rec.frames.into_iter();
+    let draw = frames.next().unwrap();
+    let mut sample = frames.next().unwrap();
+    let Some(Command::ReadTexture { texture, .. }) = sample.commands.pop() else {
+        panic!()
+    };
+    let render = |d: &mut MetalDevice, id, f: &Frame| {
+        d.submit(SubmissionId(id), f);
+        let replies = d.poll();
+        assert!(
+            replies.iter().any(|r| r.body == ReplyBody::Committed),
+            "{replies:?}"
+        );
+    };
+    render(&mut d, 1, &draw);
+    render(&mut d, 2, &sample);
+    assert_eq!(atlas_pixel(&mut d, texture, 3), [191; 4]);
+    commit(&mut d, 4, &copy(h, dense));
+    let pixels = atlas_bytes(&mut d, dense, 5);
+    let offset = (64 * size.width as usize + 64) * 4;
+    assert_eq!(
+        pixels[offset..offset + 4],
+        0.75f32.to_ne_bytes(),
+        "{tile:?}"
+    );
+    assert_eq!(pixels[pixels.len() - 4..], [0; 4]);
+    d.set_atlas_tiles(h, &[]).unwrap();
+    let last_pass = sample
+        .commands
+        .iter()
+        .rposition(|c| matches!(c, Command::BeginRenderPass(_)))
+        .unwrap();
+    let resample = frame(sample.commands.split_off(last_pass));
+    render(&mut d, 6, &resample);
+    assert_eq!(atlas_pixel(&mut d, texture, 7), [0; 4]);
+    d.set_atlas_tiles(h, &[a]).unwrap();
+    render(&mut d, 8, &resample);
+    assert_eq!(atlas_pixel(&mut d, texture, 9), [0; 4]);
+}

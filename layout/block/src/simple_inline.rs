@@ -50,22 +50,6 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         && tree.text_style(node).properties.is_none()
 }
 
-/// Whether the leaf is an image whose width its style gives, in lengths or percentages of the known
-/// width around it, and whose height its style or that width gives. The caller leaves out ratios. A
-/// percentage of a height is left out too: the height around the image can follow from its own.
-#[cold]
-fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
-    let px = |v: LengthValue| v.is_nonneg_finite_px();
-    let given = |v: LengthValue| px(v) || v.is_percentage();
-    let limits = |a: usize| [style.min_size[a], style.max_size[a]].into_iter();
-    style.leaf_sizing.is_replaced()
-        && given(style.size[0])
-        && (style.size[1].is_auto() || px(style.size[1]))
-        && limits(0).all(|v| v.is_auto() || given(v))
-        && limits(1).all(|v| v.is_auto() || px(v))
-        && !source.text_can_overflow()
-}
-
 type Source<'a> = Option<&'a Rc<dyn MeasureLeaf>>;
 
 /// What measures the child, a leaf or not, if this path lays it out; `None` if not.

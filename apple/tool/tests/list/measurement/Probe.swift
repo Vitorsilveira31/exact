@@ -63,6 +63,38 @@ final class MeasurementProbe {
     }
   }
 
+  private var pictures = [(Double, Data)]()
+
+  private func readout(_ host: SessionView) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard let label = view("goal") as? UILabel, let button = view("more") as? UIControl else {
+      return finish("missing readout or button")
+    }
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 48))
+    let time = CACurrentMediaTime()
+    let frame = renderer.image { _ in
+      label.drawHierarchy(in: label.bounds, afterScreenUpdates: false)
+    }.pngData()!
+    pictures.append((time, frame))
+    if pictures.count == 1 {
+      if label.text != "99" { return finish("expected 99") }
+      previousTime = CACurrentMediaTime()
+      button.sendActions(for: .touchUpInside)
+    } else if time - previousTime > 0.8 {
+      let middle = pictures.filter { (0.08...0.2).contains($0.0 - previousTime) }
+      var changed = Set(middle.map { $0.1 })
+      changed.remove(pictures[0].1)
+      changed.remove(frame)
+      let samples = middle.map { Int(($0.0 - previousTime) * 1000) }
+      let passed = label.text == "100" && changed.count >= 2
+      finish(
+        passed ? nil : "expected a roll to 100, got \(label.text ?? "nil")",
+        corpus: ["milliseconds": samples, "intermediateFrames": changed.count])
+    }
+  }
+
   private func tick() {
     let now = ProcessInfo.processInfo.systemUptime
     guard let host, host.window != nil, host.snapshot != nil, host.acknowledgement == nil else {
@@ -75,6 +107,7 @@ final class MeasurementProbe {
       return
     }
     if now - started < 0.6 { return }
+    if CommandLine.arguments.contains("--numeric-readout") { return readout(host) }
     if CommandLine.arguments.contains("--text-measurement-two") {
       let hosts = host.superview?.subviews.compactMap { $0 as? SessionView } ?? []
       if hosts.count != 2

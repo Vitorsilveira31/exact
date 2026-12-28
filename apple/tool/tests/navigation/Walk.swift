@@ -153,6 +153,20 @@ extension FrameObserver {
         if CACurrentMediaTime() - walkStart < 5 { return true }
         throw NSError(domain: "walk label did not appear: \(label)", code: 1)
       }
+      // During a change of presenter the control can be mounted behind a dimming view.
+      if walkNext > 0, let label = steps[walkNext - 1]["wait-for-control"] {
+        let ready = h.views.values.contains { view in
+          guard view is UIControl, view.window === window, view.accessibilityLabel == label else {
+            return false
+          }
+          let frame = view.convert(view.bounds, to: window)
+          return window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil) === view
+        }
+        if !ready {
+          if CACurrentMediaTime() - walkStart < 8 { return true }
+          throw NSError(domain: "walk control did not receive hits: \(label)", code: 1)
+        }
+      }
       // WebKit can finish loading before it publishes the document height.
       if walkNext == 1, let pageID {
         guard let page = hostedPage, !page.isLoading,
@@ -328,6 +342,9 @@ extension FrameObserver {
         {
           if let presentation = stack.sheetPresentationController {
             reading["undimmed"] = presentation.largestUndimmedDetentIdentifier?.rawValue
+            if #available(iOS 27.0, *) {
+              reading["trailingSheet"] = presentation.preferredPlacement == .trailing
+            }
             reading["firstStop"] = presentation.detents.first?.identifier.rawValue
             reading["largeFirst"] = presentation.detents.first?.identifier == .large
             reading["stop"] = presentation.selectedDetentIdentifier?.rawValue
@@ -359,6 +376,12 @@ extension FrameObserver {
           reading["windowBottom"] = window.safeAreaInsets.bottom
           reading["sheetBottom"] = page.safeAreaInsets.bottom
           reading["formSheet"] = stack.modalPresentationStyle == .formSheet
+          reading["fullScreen"] = stack.modalPresentationStyle == .fullScreen
+          if let entry = h.snapshot?.entries.first(where: { $0.modal_group != 0 }) {
+            reading["modalVisit"] = entry.visit
+            reading["projectedFullscreen"] =
+              entry.presentation == ScenePresentation.fullscreen.rawValue
+          }
           reading["pageSheet"] = stack.modalPresentationStyle == .pageSheet
           reading["sheetContentFrame"] = rect(
             page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))

@@ -726,7 +726,18 @@ pub fn stretches_a_ratio(
         let gets = if column || s.writing.mode.is_vertical() {
             !block && cs.size[1].is_auto_or_intrinsic()
         } else {
-            gives_items_height(s) && cs.cross_alignment(s, 1).1
+            // Unlike a row, a grid stretches an image only where a style says so.
+            let normal = |cs: &BoxStyle| {
+                let grid_only = [cs.grid_item.align_self, s.grid_container.align_items];
+                cs.alignment_in(s) == AlignItems::Normal
+                    && grid_only.into_iter().all(|a| {
+                        a == GridAlignment::default()
+                            || a == GridAlignment::Standard(AlignSelf::Normal)
+                    })
+            };
+            gives_items_height(s)
+                && cs.cross_alignment(s, 1).1
+                && (flex || !cs.leaf_sizing.is_replaced() || !normal(cs))
         };
         in_flow(cs)
             && cs.display != Display::None

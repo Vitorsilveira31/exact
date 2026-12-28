@@ -109,7 +109,8 @@ fn vector_sources(full_text: bool) -> String {
         if full_text {
             text
         } else {
-            &text[text.find("func macViewAppearance").unwrap()..]
+            &text[text.find("func macViewAppearance").unwrap()
+                ..text.find("class SceneBitmapView").unwrap()]
         },
         if full_text {
             include_str!("../../../apple/swift/FittingWidth.swift")

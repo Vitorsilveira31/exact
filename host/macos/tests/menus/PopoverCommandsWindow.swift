@@ -116,6 +116,16 @@ extension ExactMacAppDelegate {
     let overlay = host.views[popover]!.superview!.frame
     let boxRect = placement.parent.convert(placement.frame, to: host)
     precondition(overlay.minY == floor(boxRect.maxY + 6))
+    let panel = host.views[popover]!.superview!
+    press("mirror")
+    until("row moves") {
+      host.placement(box, in: scene).frame.minX == placement.frame.minX + 280
+    }
+    let moved = host.placement(box, in: scene)
+    let movedRect = moved.parent.convert(moved.frame, to: host)
+    precondition(
+      host.views[popover]?.superview === panel && panel.frame.minX == floor(movedRect.minX))
+    check("3/2/1", open: true)
     press("hide")
     check("3/3/1", open: false)
 

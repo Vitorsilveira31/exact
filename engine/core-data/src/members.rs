@@ -106,6 +106,28 @@ struct Member {
     failure: Option<Failure>,
 }
 
+impl ResourceRows<'_> {
+    /// Route resources use the numeric visit ID as their member key.
+    pub fn visit_lookup(&self, resource: usize, visit: u64) -> Option<VisitLookup> {
+        let row = self.rows.get(resource)?;
+        let live = &row.family()?.live;
+        let id = live
+            .keys
+            .get(&MemberKey::Number((visit as f64).to_bits()))?;
+        let member = live.by_id.get(*id)?.as_ref()?;
+        if let Some(cap) = member.asked.active {
+            Some(VisitLookup::Pending(cap))
+        } else if member.failure.is_some() {
+            Some(VisitLookup::Failed)
+        } else {
+            member
+                .asked
+                .is_current_asked(row.context)
+                .then_some(VisitLookup::Ready)
+        }
+    }
+}
+
 impl ListChange {
     pub(super) fn reply(land: Box<Land>) -> Question {
         Question::Family(Self {

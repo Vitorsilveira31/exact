@@ -1146,3 +1146,44 @@ fn inline_tip() -> exact_apple_tool::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "registers scene accessories on an iPadOS 27 simulator"]
+fn projector() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::simulator::{simctl, Simulator};
+    use std::time::{Duration, Instant};
+
+    let app = tempfile::tempdir()?;
+    local_fixture::projector(app.path());
+    let name = format!("projector-{}", std::process::id());
+    let product =
+        exact_apple_tool::build::build_simulator_app(&name, &app.path().join("app.contract"))?;
+    let mut device = Simulator::accessory_pad(&name)?;
+    device.install(&product)?;
+    let documents = device.documents(&product)?;
+    device.start(&product, &[])?;
+    for (signal, power) in [
+        ("connect", "on"),
+        ("disconnect", "off"),
+        ("reconnect", "on"),
+        ("result", ""),
+    ] {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !documents.join(signal).exists() {
+            assert!(Instant::now() < deadline, "waiting for {signal}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !power.is_empty() {
+            simctl(&[
+                "io",
+                &device.id,
+                "screenConfig",
+                "--display=external",
+                "power",
+                power,
+            ])?;
+        }
+    }
+    device.delete()
+}

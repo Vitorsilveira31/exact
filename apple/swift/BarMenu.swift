@@ -7,7 +7,31 @@ func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMe
   guard let scene = host.snapshot, let target = menuTarget(scene, id) else { return nil }
   orderBarMenu(scene, id, item)
   let deferred = UIDeferredMenuElement.uncached { [weak host, weak item] complete in
-    complete(barMenuElements(host, id, item))
+    let revision = host?.snapshot?.header.revision
+    let items = barMenuElements(host, id, item)
+    complete(items)
+    if let host, let window = host.window,
+      let (owner, _) = host.sharingBarItem(id, in: window),
+      let navigation = owner.navigationController
+    {
+      let bar: UIView =
+        owner.toolbarItems?.contains(where: { $0 === item }) == true
+        ? navigation.toolbar : navigation.navigationBar
+      let open = OpenMenu(host, nil, items) { [weak item] host in
+        guard let host, let scene = host.snapshot, let target = menuTarget(scene, id) else {
+          return (nil, [])
+        }
+        return (menuTitle(scene, target), barMenuElements(host, id, item))
+      }
+      // UIKit installs the menu after the provider returns.
+      DispatchQueue.main.async { [weak open, weak bar, weak host] in
+        guard let open, let host, OpenMenu.of(host) === open, let bar else { return }
+        open.interaction = presentingMenu(bar)
+        if revision != host.snapshot?.header.revision {
+          open.interaction?.updateVisibleMenu { open.refresh(host, $0) }
+        }
+      }
+    }
   }
   return UIMenu(title: menuTitle(scene, target), children: [deferred])
 }
@@ -60,4 +84,22 @@ func barMenuElements(_ host: SessionView?, _ id: UInt32, _ item: UIBarButtonItem
     else { return false }
     return live.acceptsTarget(id, generation: parent.generation) && menuTarget(live, id) == target
   }
+}
+
+// A bar item has no view of its own. UIKit calls the update block only for the
+// interaction presenting a menu. Look it up once when the deferred rows arrive.
+@MainActor
+private func presentingMenu(_ view: UIView) -> UIContextMenuInteraction? {
+  for case let menu as UIContextMenuInteraction in view.interactions {
+    var visible = false
+    menu.updateVisibleMenu {
+      visible = true
+      return $0
+    }
+    if visible { return menu }
+  }
+  for child in view.subviews {
+    if let menu = presentingMenu(child) { return menu }
+  }
+  return nil
 }

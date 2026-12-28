@@ -40,16 +40,21 @@ final class Observe: XCTestCase {
   }
 
   @MainActor func testFocusedShortcuts() {
+    continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.shortcuts")
     if #available(iOS 27, *) { XCUIDevice.shared.press(.home) }
     app.launch()
-    XCTAssertTrue(app.navigationBars.buttons["Share"].exists)
+    XCTAssertTrue(app.navigationBars.buttons["Share"].waitForExistence(timeout: 10))
+    // XCTest can lose the first chord on relaunch. Send it before the editor takes focus.
+    app.typeKey("j", modifierFlags: .command)
     app.textFields["Editor"].tap()
     let status = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Share '"))
       .firstMatch
-    func press(_ expected: String, _ message: String) {
+    func press(_ expected: String, _ owner: String, line: UInt = #line) {
       app.typeKey("s", modifierFlags: [.command, .shift])
-      XCTAssertEqual(status.label, expected, message)
+      XCTAssertTrue(
+        status.label == expected || status.wait(for: \.label, toEqual: expected, timeout: 5),
+        "Command-Shift-S with \(owner) expected \(expected), got \(status.label)", line: line)
     }
     func checkMenu(_ expected: [String], activate: Bool = false) {
       guard #available(iOS 27, *) else { return }
@@ -63,16 +68,16 @@ final class Observe: XCTestCase {
       }
       dismissMenu(app)
     }
-    press("Share 1 Body 0 Field 1", "missing header key command")
+    press("Share 1 Body 0 Field 1", "Share enabled")
     if #available(iOS 27, *) {
       checkMenu([keyed("Share", "s")], activate: true)
       XCTAssertEqual(status.label, "Share 2 Body 0 Field 1")
     }
     app.buttons["Use body"].tap()
     checkMenu([keyed("Body", "s")])
-    press("Share 0 Body 1 Field 2", "missing body key command")
+    press("Share 0 Body 1 Field 2", "Body enabled")
     checkMenu([])
-    press("Share 0 Body 1 Field 3", "disabled command fired")
+    press("Share 0 Body 1 Field 3", "Body disabled")
     if #available(iOS 27, *) {
       app.buttons["Open sheet"].tap()
       XCTAssertTrue(app.buttons["Popup"].exists)

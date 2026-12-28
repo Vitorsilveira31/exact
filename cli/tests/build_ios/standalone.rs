@@ -310,33 +310,37 @@ component App:
 }
 
 #[test]
-fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
+fn a_module_launch_links_with_the_sdk_unless_it_needs_background_tasks() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures");
     let probe = fixtures.join("track-probe");
-    for probe in [&probe, &fixtures.join("sleep-probe")] {
-        for sdk in ["simulator", "device --unsigned"] {
-            let build = mobile(probe, &format!("build ios --plan --sdk {sdk}"), false);
-            assert_eq!(build["result"]["state"], "prepared", "{build}");
-        }
-        let checked = mobile(probe, "check ios --sdk device", false);
+    let sleep = fixtures.join("sleep-probe");
+    for sdk in ["simulator", "device --unsigned"] {
+        let build = mobile(&sleep, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["result"]["state"], "prepared", "{build}");
+    }
+    for app in [&sleep, &probe] {
+        let checked = mobile(app, "check ios --sdk device", false);
         assert_eq!(checked["exit_code"], 0, "{checked}");
     }
     let pack = TempDir::new().unwrap();
     make_host_pack(pack.path(), SdkTarget::Simulator);
     let args = format!(
-        "build ios --host-pack {} --sdk simulator",
+        "build ios --plan --host-pack {} --sdk simulator",
         pack.path().display()
     );
-    for (app, grant) in [
-        (probe, "app.launch"),
-        (fixtures.join("spotlight"), "app.spotlight"),
-    ] {
-        let packed = mobile(&app, &args, false);
-        assert_eq!(packed["exit_code"], 1, "{packed}");
-        let message = packed["findings"][0]["message"].as_str().unwrap();
-        let expected = format!("{grant} needs a standalone iOS");
-        assert!(message.contains(&expected), "{message}");
-    }
+    let packed = mobile(&probe, &args, false);
+    assert_eq!(packed["result"]["module_link"], true, "{packed}");
+    let spotlight = mobile(
+        &fixtures.join("spotlight"),
+        &args.replace(" --plan", ""),
+        false,
+    );
+    assert_eq!(spotlight["exit_code"], 1, "{spotlight}");
+    let message = spotlight["findings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("app.spotlight needs a standalone iOS"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -908,4 +912,62 @@ fn a_data_drawer_plans_a_local_link_without_running_cargo() {
 
     make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
     needs_drawer(plan(&["--host-pack", "pack"]));
+}
+
+fn shortcut_app(dir: &Path, mode: &str) -> serde_json::Value {
+    fs::write(
+        dir.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  review "/review"
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text "Cards"
+"#,
+    )
+    .unwrap();
+    serde_json::json!({
+        "app":{"id":"org.example.cards","name":"Cards"},
+        "shortcuts":[{"name":"Review","url":"/review"}],
+        "host":{"ios":{"minimumOS":"18.0"}},
+        "frame_health":{"mode":mode}
+    })
+}
+
+#[test]
+fn ios_plans_include_manifest_shortcuts() {
+    let app = TempDir::new().unwrap();
+    for mode in ["off", "core"] {
+        let doc = shortcut_app(app.path(), mode);
+        fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+        let plan = mobile(app.path(), "build ios --plan --sdk simulator", false);
+        assert_eq!(
+            plan["result"]["info_plist"]["UIApplicationShortcutItems"][0]
+                ["UIApplicationShortcutItemTitle"],
+            "Review",
+            "{plan}"
+        );
+    }
+}
+
+#[test]
+fn ios_refuses_to_append_shortcuts_to_a_non_array() {
+    let app = TempDir::new().unwrap();
+    let mut manifest = shortcut_app(app.path(), "off");
+    manifest["host"]["ios"]["infoPlist"] = serde_json::json!({"UIApplicationShortcutItems":"bad"});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for cmd in ["check ios", "build ios --plan"] {
+        let result = mobile(app.path(), cmd, false);
+        assert_ne!(result["exit_code"], 0, "{result}");
+        assert!(
+            result["findings"]
+                .to_string()
+                .contains("Use an array for host.ios.infoPlist.UIApplicationShortcutItems"),
+            "{result}"
+        );
+    }
 }

@@ -1,0 +1,35 @@
+component App:
+  state word = "🌱生の声"
+  state definition = "a red book"
+  state result = "ready"
+  state blocked = false
+  state hidden = false
+  state locked = false
+  state disabled = false
+  state reading = false
+  action hide:
+    hidden = !hidden
+  action read:
+    reading = !reading
+  action disable:
+    disabled = !disabled
+  action lock:
+    locked = !locked
+  action toggle:
+    blocked = !blocked
+  action add(r: TextRange):
+    result = `reading ${r.start}:${r.end}`
+  action insert(r: TextRange):
+    result = result == "reading 2:3" ? `example ${r.start}:${r.end}` : "unexpected press"
+  view:
+    column padding=64 gap=8 width="100%":
+      input id="word" bind=word readonly=reading inert=blocked disabled=disabled aria-label="Word" width=240 height=40
+      button "Add reading" aria-controls="word" display=(hidden ? "none" : "flex") toolbarPlacement="keyboard" press=add disabled=locked
+      textarea id="definition" bind=definition readonly=reading inert=blocked disabled=disabled aria-label="Definition" width=240 height=60
+      button "Insert example" aria-controls="definition" display=(hidden ? "none" : "flex") toolbarPlacement="keyboard" press=insert
+      button "Hide" press=hide
+      button "Lock" press=lock
+      button "Read only" press=read
+      button "Inert" press=toggle
+      button "Disable" press=disable
+      text result

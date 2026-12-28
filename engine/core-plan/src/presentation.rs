@@ -1099,14 +1099,13 @@ pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
-    plan.nodes.iter().enumerate().any(|(i, node)| {
-        crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
-            && node_bindings(plan, &node).any(|b| {
-                b.is_prop(PropId::Markup)
-                    && crate::native_tables::literal_string(plan, b.expr) != Some("none")
-            })
-            && dataset_key::<false>(plan, &node, MARKDOWN_LINKS, Some("true"))
-                != Some(DatasetKey::Absent)
+    crate::paragraph_readers::<{ u32::MAX }>(plan, host).any(|id| {
+        let node = plan.node(id);
+        node_bindings(plan, &node).any(|b| {
+            b.is_prop(PropId::Markup)
+                && crate::native_tables::literal_string(plan, b.expr) != Some("none")
+        }) && dataset_key::<false>(plan, &node, MARKDOWN_LINKS, Some("true"))
+            != Some(DatasetKey::Absent)
     })
 }
 

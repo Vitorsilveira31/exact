@@ -140,6 +140,7 @@ impl StylePropId {
     pub const ALLOWS_TIGHTENING: Self = Self(108);
     /// The largest text size category of a subtree, an index in the schema's body sizes.
     pub const MAX_TEXT_SIZE: Self = Self(109);
+    pub const CONTENT_TRANSITION: Self = Self(111);
     pub const TEXT_DECORATION_COLOR: Self = Self(110);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
@@ -154,7 +155,9 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_decoration_ink) {
+    const LAST: Self = if cfg!(exact_numerals) {
+        Self::CONTENT_TRANSITION
+    } else if cfg!(exact_decoration_ink) {
         Self::TEXT_DECORATION_COLOR
     } else if cfg!(exact_text_limit) {
         Self::MAX_TEXT_SIZE
@@ -184,6 +187,7 @@ impl StylePropId {
                 cfg!(exact_face_options)
             }
             Self::MAX_TEXT_SIZE => cfg!(exact_text_limit),
+            Self::CONTENT_TRANSITION => cfg!(exact_numerals),
             Self::TEXT_DECORATION_COLOR => cfg!(exact_decoration_ink),
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
@@ -380,6 +384,8 @@ impl StylePropId {
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=5)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
+            #[cfg(exact_numerals)]
+            Self::CONTENT_TRANSITION => matches!(v, Keyword(0..=2)),
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=2)),
             Self::WRITING_MODE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
@@ -1079,9 +1085,19 @@ impl ComputedStyle {
         })
     }
 
-    /// Whether a snap port, snap area or document has other scroll spacing than `old`.
+    /// Caption direction and scroll spacing can change without moving any box.
     #[cfg(exact_native)]
     pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+        use crate::layout_seam::LayoutKind;
+        if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
+            && (self.flex_direction != old.flex_direction
+                || self.display != old.display
+                || self.written(StylePropId::DISPLAY) != old.written(StylePropId::DISPLAY)
+                || self.written(StylePropId::FLEX_DIRECTION)
+                    != old.written(StylePropId::FLEX_DIRECTION))
+        {
+            return true;
+        }
         let document = cfg!(any(
             exact_reader_edges,
             all(exact_host_appkit, not(exact_core_product))
@@ -1370,6 +1386,8 @@ impl ComputedStyle {
             }
             #[cfg(exact_text_limit)]
             (P::MAX_TEXT_SIZE, v) => self.set_extension(p, v)?,
+            #[cfg(exact_numerals)]
+            (P::CONTENT_TRANSITION, v) => self.set_extension(p, v)?,
             #[cfg(exact_decoration_ink)]
             (P::TEXT_DECORATION_COLOR, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]

@@ -370,6 +370,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
                 | P::WRITING_MODE
+                | P::CONTENT_TRANSITION
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
         )

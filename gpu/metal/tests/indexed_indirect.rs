@@ -4,7 +4,7 @@
 #[allow(dead_code)]
 mod support;
 use exact_gpu_device::*;
-use exact_gpu_metal::MetalDevice;
+use exact_gpu_metal::{CountedDrawPath, MetalDevice};
 use support::{bake, parity_with_caps, replay};
 
 struct FrameBuilder {
@@ -1010,6 +1010,46 @@ fn indexed_indirect_refused_without_capability() {
     );
 }
 
+fn replay_counted(
+    device: &mut MetalDevice,
+    mut frame: Frame,
+    count: u32,
+    path: CountedDrawPath,
+) -> Vec<u8> {
+    let pipeline = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::SetPipeline(h) => Some(*h),
+            _ => None,
+        })
+        .unwrap();
+    let warm = count != u32::MAX;
+    if warm {
+        // Reuse the same pipeline and argument storage as the count shrinks.
+        let mut pass = false;
+        frame.commands.retain(|c| {
+            pass |= matches!(c, Command::BeginRenderPass(_));
+            pass || matches!(c, Command::WriteBuffer { .. })
+        });
+        #[cfg(debug_assertions)]
+        device.reset_counters();
+    } else {
+        assert_eq!(device.counted_draw_path(pipeline), None);
+    }
+    let pixels = readback_bytes(&replay(device, &[frame]), 1);
+    assert_eq!(device.counted_draw_path(pipeline), Some(path));
+    #[cfg(debug_assertions)]
+    if warm {
+        assert_eq!(
+            device.counters().allocations,
+            1,
+            "only the readback allocates"
+        );
+    }
+    pixels
+}
+
 #[test]
 fn counted_indexed_and_nonindexed_match_individual_draws() {
     let caps = Capabilities::INDIRECT_FIRST_INSTANCE | Capabilities::MULTI_DRAW_INDIRECT_COUNT;
@@ -1029,7 +1069,9 @@ fn counted_indexed_and_nonindexed_match_individual_draws() {
         device.register_shaders(rec.metal_variants.clone()).unwrap();
         let expected = readback_bytes(&replay(&mut device, &rec.frames), 1);
         assert!(count_color(&expected, [0, 255, 0, 255]) > 100);
-        for count in [0u32, 1, 2, u32::MAX] {
+        let mut device = MetalDevice::new(caps).unwrap();
+        device.register_shaders(rec.metal_variants.clone()).unwrap();
+        for count in [u32::MAX, 0, 1, 2] {
             let mut frame = rec.frames[0].clone();
             let buf = Handle::new(3, 1);
             let start = frame.bytes.len() as u32;
@@ -1068,9 +1110,7 @@ fn counted_indexed_and_nonindexed_match_individual_draws() {
                     _ => {}
                 }
             }
-            let mut device = MetalDevice::new(caps).unwrap();
-            device.register_shaders(rec.metal_variants.clone()).unwrap();
-            let pixels = readback_bytes(&replay(&mut device, &[frame]), 1);
+            let pixels = replay_counted(&mut device, frame, count, CountedDrawPath::CommandBuffer);
             let green = count_color(&pixels, [0, 255, 0, 255]);
             match count {
                 0 => assert_eq!(green, 0),
@@ -1099,7 +1139,9 @@ fn counted_draws_sample_direct_texture_and_sampler() {
     }
     let rec = bake(&[arrays::frame(2, 1, arrays::SHADER)]);
     for indexed in [false, true] {
-        for count in [0u32, 1, 2, u32::MAX] {
+        let mut device = MetalDevice::new(caps).unwrap();
+        device.register_shaders(rec.metal_variants.clone()).unwrap();
+        for count in [u32::MAX, 0, 1, 2] {
             let mut frame = rec.frames[0].clone();
             let buf = arrays::h(0);
             let offset = frame.bytes.len() as u32;
@@ -1137,20 +1179,28 @@ fn counted_draws_sample_direct_texture_and_sampler() {
                 .iter()
                 .position(|c| matches!(c, Command::Draw(..)))
                 .unwrap();
+            // The first list masks the only record that can draw. The second
+            // must read its own nonzero offset in the same scratch buffer.
             if indexed {
                 frame.commands.splice(
                     pos..=pos,
                     [
                         Command::SetIndexBuffer(buf, IndexFormat::Uint32, 44, 12),
+                        Command::MultiDrawIndexedIndirectCount(buf, 4, buf, 0, 1),
                         Command::MultiDrawIndexedIndirectCount(buf, 4, buf, 0, 2),
                     ],
                 );
             } else {
-                frame.commands[pos] = Command::MultiDrawIndirectCount(buf, 4, buf, 0, 2);
+                frame.commands.splice(
+                    pos..=pos,
+                    [
+                        Command::MultiDrawIndirectCount(buf, 4, buf, 0, 1),
+                        Command::MultiDrawIndirectCount(buf, 4, buf, 0, 2),
+                    ],
+                );
             }
-            let mut device = MetalDevice::new(caps).unwrap();
-            device.register_shaders(rec.metal_variants.clone()).unwrap();
-            let pixels = readback_bytes(&replay(&mut device, &[frame]), 1);
+            let pixels =
+                replay_counted(&mut device, frame, count, CountedDrawPath::MaskedArguments);
             let expected = if count < 2 { [0; 4] } else { [0, 255, 0, 255] };
             assert_eq!(
                 pixels,

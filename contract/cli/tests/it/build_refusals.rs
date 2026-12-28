@@ -1203,11 +1203,11 @@ component App:
         contract::reached_module_slices(&plan),
         [("@exact/barcode-scanner".into(), "core".into())]
     );
-    for target in ["ios", "android", "web"] {
+    for target in ["ios", "macos", "android", "web"] {
         contract::check_plan_target(&plan, target, None, &file).unwrap();
         contract::preflight(&app.0, Some(target)).unwrap();
     }
-    for target in ["macos", "linux", "windows", "tvos"] {
+    for target in ["linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
         assert_eq!(errors.len(), 1, "{target}: {errors:?}");
         assert_eq!(errors[0].code, "contract-module-target-unsupported");
@@ -1262,13 +1262,9 @@ component App:
         contract::reached_module_slices(&plan),
         [("@exact/barcode-scanner".into(), "formats".into())]
     );
-    for target in ["ios", "android", "web"] {
+    for target in ["ios", "macos", "android", "web"] {
         contract::preflight(&app.0, Some(target)).unwrap();
     }
-    assert_eq!(
-        contract::preflight(&app.0, Some("macos")).unwrap_err()[0].code,
-        "contract-module-target-unsupported"
-    );
 
     manifest("");
     app.write(

@@ -987,7 +987,7 @@ impl<'a> NodeContext<'a> {
         }
         let content = if let Some(row) = row_markup {
             Some(row)
-        } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census)? {
+        } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census) {
             census.layout_defaults.markdown.include(&markup);
             Some(format!("children:{}", markup.rows(id)))
         } else if crate::option_lines::has(plan, id) && tag != "select" {

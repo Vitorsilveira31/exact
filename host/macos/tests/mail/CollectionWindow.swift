@@ -361,11 +361,51 @@ extension ExactMacAppDelegate {
         present()
         return ink(texture, queue) { $0 > 127 && $1 < 128 && $2 > 127 }
       }
+      if !reduced {
+        // Remove a newly attached copy before Core Animation presents its first frame.
+        let id = host.testIds.first { $0.value == "disc" }!.key
+        let original = host.views[id]!
+        let copy = NSView(frame: original.frame)
+        copy.wantsLayer = true
+        original.superview!.addSubview(copy)
+        host.views[id] = copy
+        defer {
+          host.views[id] = original
+          copy.removeFromSuperview()
+        }
+        let snapshot = host.snapshot!
+        let layer = copy.layer!
+        tray.addSublayer(layer)
+        layer.setAffineTransform(original.layer!.affineTransform())
+        let fades = MacFades()
+        fades.apply(host, snapshot, [id])
+        precondition(layer.presentation() == nil)
+        fades.retire(host, snapshot, [id], false) { _ in false }
+        let image = ghost()!
+        precondition(
+          image.position == layer.position, "exit moved from \(layer.position) to \(image.position)"
+        )
+        image.removeFromSuperlayer()
+      }
+      let disc = view("disc")!.layer!
       let pillBefore = pillInk()
+      var handoffs: [(CGSize, CGPoint, CGAffineTransform)] = []
       if !reduced {
         let track = pillLayer.animation(forKey: "exact.keyframe.0.transform.scale.x")
         let t = CGFloat((root.timeOffset - (track?.beginTime ?? 0)) / 0.4)
         guard t > 0.1, t < 0.9 else { fatalError("the pill is not halfway: \(t)") }
+        for layer in [pillLayer, disc] {
+          let half = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+          let centre = half.applying(layer.affineTransform())
+          let expected = CGAffineTransform(
+            scaleX: 0.25 + 0.75 * t, y: layer === disc ? 0.25 + 0.75 * t : 0.5 + 0.5 * t
+          ).concatenating(.init(rotationAngle: (-30 + 50 * t) * .pi / 180))
+          handoffs.append(
+            (
+              layer.bounds.size,
+              CGPoint(x: layer.position.x + centre.x, y: layer.position.y + centre.y), expected
+            ))
+        }
         let shape = CGRect(x: -30, y: -15, width: 60, height: 30).applying(
           CGAffineTransform(scaleX: 0.25 + 0.75 * t, y: 0.5 + 0.5 * t).concatenating(
             .init(rotationAngle: (-30 + 50 * t) * .pi / 180)))
@@ -393,6 +433,18 @@ extension ExactMacAppDelegate {
           green.alphaComponent > 0.95, green.greenComponent > 0.3, green.redComponent < 0.2,
           let from = exit.presentation()?.opacity, abs(from - liveOpacity) < 0.02
         else { fatalError("missing snapshot or opacity jumped on exit") }
+        for (size, centre, expected) in handoffs {
+          let image = tray.sublayers!.first { $0.name == "exact.exit" && $0.bounds.size == size }!
+          let pose = image.affineTransform()
+          let half = CGPoint(x: size.width / 2, y: size.height / 2).applying(pose)
+          let delta = hypot(
+            image.position.x + half.x - centre.x, image.position.y + half.y - centre.y)
+          guard delta < 0.01, abs(pose.a - expected.a) < 0.001, abs(pose.b - expected.b) < 0.001,
+            abs(pose.c - expected.c) < 0.001, abs(pose.d - expected.d) < 0.001
+          else {
+            fatalError("exit of \(size) moved \(delta) points, got \(pose) expected \(expected)")
+          }
+        }
         let pillAfter = pillInk()
         let (was, now) = (pillBefore.box, pillAfter.box)
         guard view("pill") == nil, abs(now.minX - was.minX) <= 1, abs(now.maxX - was.maxX) <= 1,

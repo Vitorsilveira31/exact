@@ -30,8 +30,8 @@ test('spirv-val is pinned at the version the bake checks and every row requires'
   // Seeded: a row or a bake that states another version is seen.
   const [, text] = rows[0];
   assert(disagrees(text.replace('v2025[.]1 ', 'v2025[.]2 '), line));
-  assert.equal(validatorLine('starts_with(b"SPIRV-Tools v2025.2 ")'), 'SPIRV-Tools v2025.2 ');
-  assert.throws(() => validatorLine('starts_with(b"SPIRV v2025.1 ")'), /states no spirv-val version line/);
+  assert.equal(validatorLine('const OLDEST: (u32, u32) = (2025, 2);'), 'SPIRV-Tools v2025.2 ');
+  assert.throws(() => validatorLine('const OLDEST: &str = "2025.1";'), /states no spirv-val version/);
 });
 
 test('an unsupported platform is refused in one line naming the fix', () => {

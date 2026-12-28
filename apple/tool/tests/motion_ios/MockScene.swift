@@ -23,6 +23,18 @@ struct ExactScenePaint {
   var node: UInt32 = 0
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
+  var top: Float = 0
+  var top_light: UInt32 = 0
+  var top_dark: UInt32 = 0
+  var right: Float = 0
+  var right_light: UInt32 = 0
+  var right_dark: UInt32 = 0
+  var bottom: Float = 0
+  var bottom_light: UInt32 = 0
+  var bottom_dark: UInt32 = 0
+  var left: Float = 0
+  var left_light: UInt32 = 0
+  var left_dark: UInt32 = 0
 }
 
 struct ExactSceneEffect {

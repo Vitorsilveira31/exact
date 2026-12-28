@@ -398,6 +398,7 @@ fn a_suspension_save_restores_progress_in_the_next_mount() {
         record_reaching(&session, r#"{"value":3,"taps":0}"#).as_deref(),
         Some(r#"{"value":3,"taps":0}"#)
     );
+    assert!(session.saved().is_none(), "the game did not opt in");
     assert!(session.set_suspended(true));
     let saved = until(|| session.saved()).expect("the suspension saved");
     let last = session.close().expect("the final save");
@@ -1373,5 +1374,89 @@ fn panicking_frame_retires_mount_and_keeps_host_alive() {
         refusal.0
     );
     assert!(wake_count.load(Ordering::SeqCst) >= 1);
+    session.close();
+}
+
+#[test]
+fn foreground_exit() {
+    let Ok(path) = std::env::var("EXACT_TURN_PATH") else {
+        let dir = scratch("foreground");
+        for count in 0..=2 {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "foreground_exit"])
+                .env("EXACT_TURN_PATH", &dir)
+                .env("EXACT_TURN_COUNT", count.to_string())
+                .status()
+                .unwrap()
+                .success());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        return;
+    };
+    let count = std::env::var("EXACT_TURN_COUNT").unwrap();
+    let dir = Path::new(&path);
+    let file = dir.join("world.save");
+    let before = std::fs::read(&file).ok();
+    let counters = Counters::new();
+    let handle = mount_kept(b"world", Some(dir), [64, 64], 1., &counters);
+    let first = until(|| take_record(handle)).unwrap();
+    assert!(
+        first.ends_with(&format!(r#""messages":{count}}}"#)),
+        "{first}"
+    );
+    if count == "2" {
+        unsafe { exact_world_close(handle) };
+        return;
+    }
+    post(handle, "turn");
+    until(|| take_record(handle)).unwrap();
+    until(|| {
+        std::fs::read(&file)
+            .ok()
+            .filter(|b| Some(b) != before.as_ref())
+    })
+    .expect("the committed turn reached disk while active");
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn plant_life_captures_a_sale() {
+    let row = WorldRow {
+        surface: "garden",
+        make: exact_game_plant_life::apple_world,
+        saves: true,
+    };
+    let session = WorldSession::start_row(
+        &row,
+        AppleWindow::Headless,
+        exact_game_host::ViewFacts {
+            points: [390., 844.],
+            scale: 2.,
+            safe: [0.; 4],
+        },
+        Arc::new(|| {}),
+        None,
+    )
+    .unwrap();
+    until(|| session.take_record()).unwrap_or_else(|| panic!("{:?}", session.refusal()));
+    for command in ["act", "water", "away 20", "act"] {
+        session.post_message(command).unwrap();
+    }
+    let harvest = until(|| session.take_record().filter(|r| r.contains(r#""bag":1"#)));
+    assert!(harvest.is_some(), "{:?}", session.refusal());
+    assert!(session.saved().is_none());
+    session.post_message("sell_all").unwrap();
+    let bytes = until(|| session.saved()).unwrap();
+    let mut restored = exact_game_plant_life::hosted_world("{}", None).unwrap();
+    restored.load_on_mount(&bytes, WallTime(1)).unwrap();
+    let farm = *restored
+        .session()
+        .sim()
+        .unwrap()
+        .world()
+        .resource::<exact_game_plant_life::Farm>();
+    assert!(farm.earned > 0);
+    assert_eq!(farm.bag, 0);
     session.close();
 }

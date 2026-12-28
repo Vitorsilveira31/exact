@@ -841,10 +841,18 @@ extension SessionView {
     func nodes(_ objects: [Any]?) -> [[String: Any]] {
       (objects ?? []).compactMap {
         guard let object = $0 as? NSObject else { return nil }
+        // UIKit takes a scroller's list as a block and exposes no getter for it.
+        // Ask the same provider for the rows that VoiceOver reads on demand.
+        let children: [Any]?
+        if let scroll = object as? SceneScroll {
+          children = accessibleContent(UInt32(scroll.tag), inside: true)
+        } else {
+          children = object.accessibilityElements
+        }
         return [
           "name": object.accessibilityLabel ?? "", "element": object.isAccessibilityElement,
           "type": object.accessibilityContainerType.rawValue,
-          "children": nodes(object.accessibilityElements),
+          "children": nodes(children),
         ]
       }
     }
@@ -853,7 +861,7 @@ extension SessionView {
       if names[name] == nil || view is UIButton { names[name] = view }
     }
     let ids = snapshot?.all.filter { snapshot?.node($0)?.kind == SceneKind.head.rawValue } ?? []
-    let labels = ["Dark ink", "Light ink"]
+    let labels = views.values.compactMap { $0 as? UILabel }
     var access = accessibilityElements
     #if ALERTS && ACCESSIBILITY
       if CommandLine.arguments.contains("--with-alert") { access = accessibleTree(nil) }
@@ -891,8 +899,8 @@ extension SessionView {
       "windowStyle": window.traitCollection.userInterfaceStyle.rawValue,
       "styles": byName.mapValues { $0.traitCollection.userInterfaceStyle.rawValue },
       "ink": Dictionary(
-        uniqueKeysWithValues: labels.compactMap { name in
-          (byName[name] as? UILabel).map { (name, rgba($0.textColor, on: $0)) }
+        uniqueKeysWithValues: ["Dark ink", "Light ink"].compactMap { name in
+          labels.first { $0.text == name }.map { (name, rgba($0.textColor, on: $0)) }
         }),
     ]
     return appearance.merging(safeAreaGeometry(window)) { kept, _ in kept }

@@ -1147,6 +1147,7 @@ internal class ExactDialogHost(
                 }
             } else {
                 sheetFields.autofocusDialog(spec.node)
+                if (KEY_SURFACES) sheetCanvas.autofocusKeys(spec.node)
             }
         } catch (t: Throwable) {
             if (!EXACT_NATIVE_VIEWS_ENABLED) throw t

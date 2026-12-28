@@ -80,6 +80,7 @@ async function workerRun(seed) {
     await wait(() => has(1, 2)(replies));
     const navigation = performance.now(); picture(replies.find(hasOne(1, 2)));
     await tick(); await tick();
+    await window.snapshotWorker?.();
     return { navigation, submitMs: times[0], adapter: metadata.adapter };
   } finally { worker.terminate(); }
 }

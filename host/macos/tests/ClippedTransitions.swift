@@ -1,13 +1,20 @@
 import AppKit
 
 enum SceneTable: UInt32 { case transform, effect }
+enum SceneFlag { static let scrolls: UInt32 = 1 }
+enum SceneRole { case list, listitem }
 struct Revision {
+  var nodes: [ExactSceneNode] = []
+  var children: [UInt32] = []
   var header = ExactSceneHeader()
   var transforms: [ExactSceneTransform] = []
   var effects: [ExactSceneEffect] = []
   var removals: [ExactSceneRemoval] = []
 }
 final class Snapshot {
+  func children(_ id: UInt32) -> [UInt32] { id == 0 ? [2, 3] : id == 2 ? [1] : [] }
+  func role(_ id: UInt32) -> SceneRole { id == 0 ? .list : .listitem }
+  func parent(_ id: UInt32) -> Int64 { 0 }
   var transform = ExactSceneTransform()
   func hasTable(_ table: SceneTable) -> Bool { table == .transform }
   func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode() }
@@ -28,6 +35,13 @@ final class SessionView: NSView {
   let textScale: CGFloat = 1
   var fades: SessionView { self }
   func scale(_ id: UInt32, at: Double = 0, resting: CGFloat) -> CGFloat? { nil }
+  var origin = CGPoint.zero
+  func placement(_ id: UInt32, in _: Snapshot) -> (NSView, CGRect, CGPoint, PixelGrid) {
+    (self, .zero, origin, PixelGrid())
+  }
+}
+struct PixelGrid {
+  func snap(_ value: CGFloat) -> CGFloat { floor(value + 0.5) }
 }
 struct MacHeights {
   static func drop(_ view: NSView) {}
@@ -230,4 +244,68 @@ MainActor.assumeIsolated {
     let running = row.layer!.animationKeys() ?? []
     precondition(!running.contains("exact.transform.scale.y"), "a resized box still ran \(running)")
   }
+}
+
+MainActor.assumeIsolated {
+  let host = SessionView(frame: NSMakeRect(0, 0, 300, 300))
+  let wrapper = SceneLayerNode(frame: NSMakeRect(0, 40, 300, 40))
+  let word = SceneLayerNode(frame: wrapper.bounds)
+  word.wantsLayer = true
+  host.addSubview(wrapper)
+  wrapper.addSubview(word)
+  host.views = [1: word, 2: wrapper, 3: wrapper]
+  _ = host.layoutViewport.changed(host)
+  let snapshot = Snapshot()
+  snapshot.transform.scale = 1
+  snapshot.transform.scale_y = 1
+  snapshot.transform.transitions = 16
+  snapshot.transform.layout_timing.duration = 0.6
+  @MainActor func displacement(_ order: [UInt32]) -> CGFloat? {
+    word.layer!.removeAllAnimations()
+    wrapper.setFrameOrigin(NSPoint(x: 0, y: 40))
+    var revision = Revision()
+    var list = ExactSceneNode()
+    list.flags = SceneFlag.scrolls
+    list.children_count = UInt32(order.count)
+    var row = ExactSceneNode()
+    row.node = 2
+    row.children_count = 1
+    row.y = 160
+    revision.nodes = [list, row]
+    revision.children = order
+    let changes = MacTransitions(host, snapshot, revision)
+    wrapper.setFrameOrigin(NSPoint(x: 0, y: 200))
+    changes.apply(host, snapshot)
+    let move = word.layer?.animation(forKey: "exact.layout.position.y") as? CABasicAnimation
+    return move?.fromValue as? CGFloat
+  }
+  precondition(displacement([2, 3]) == nil, "height correction slid a word")
+  precondition(displacement([4, 2]) == nil, "scrolling slid a retained word")
+  let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  precondition(displacement([3, 2]) == (reduced ? nil : -160))
+
+  // Without a view for the wrapper, the word itself moves in the list, by whole pixels.
+  host.views[2] = nil
+  let list = SceneLayerNode(frame: host.bounds)
+  list.wantsLayer = true
+  host.addSubview(list)
+  list.addSubview(word)
+  @MainActor func correction(_ offset: Float, from start: CGFloat, to end: CGFloat) -> CGFloat? {
+    word.layer!.removeAllAnimations()
+    word.setFrameOrigin(NSPoint(x: 0, y: start))
+    var revision = Revision()
+    var row = ExactSceneNode()
+    row.node = 2
+    row.children_count = 1
+    row.y = offset
+    revision.nodes = [row]
+    let changes = MacTransitions(host, snapshot, revision)
+    word.setFrameOrigin(NSPoint(x: 0, y: end))
+    changes.apply(host, snapshot)
+    let move = word.layer?.animation(forKey: "exact.layout.position.y") as? CABasicAnimation
+    return move?.fromValue as? CGFloat
+  }
+  host.origin.y = 0.25
+  let slid = correction(20.25, from: 0, to: 21)
+  precondition(slid == nil, "a rounded correction slid a word by \(slid ?? 0)")
 }

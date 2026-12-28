@@ -1274,6 +1274,7 @@ pub fn apple_world(
         sides.capabilities,
         false,
     )?;
+    let sides = sides.with_save_revision(|sim| sim.world().resource::<Farm>().earned);
     exact_apple_world::RenderedWorld::from_hosted(hosted, sides, kept, at)
 }
 

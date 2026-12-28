@@ -180,6 +180,8 @@ pub struct HostTemplate {
     #[serde(default)]
     pub show_picker: bool,
     #[serde(default)]
+    pub url_results: bool,
+    #[serde(default)]
     pub scroll_phase_and_flash: bool,
     #[serde(default)]
     pub gesture_bridge: bool,
@@ -195,6 +197,9 @@ pub struct HostTemplate {
     /// The module SDK runs `app.ts` (LLP 1242 D4).
     #[serde(default)]
     pub module_app_code: bool,
+    /// The SDK calls registered launch providers before connecting the first scene.
+    #[serde(default)]
+    pub module_launch: bool,
     /// The device template links the readers that the module SDK has (LLP 1242 D4).
     #[serde(default)]
     pub plan_readers: bool,
@@ -515,6 +520,7 @@ impl HostPackManifest {
                 clipboard_writer: true,
                 clipboard_pictures: true,
                 show_picker: true,
+                url_results: true,
                 scroll_phase_and_flash: true,
                 gesture_bridge: true,
                 svg_vectors: true,
@@ -522,6 +528,7 @@ impl HostPackManifest {
                 custom_fonts: true,
                 module_readers: true,
                 module_app_code: true,
+                module_launch: true,
                 plan_readers: true,
                 native_tabs: true,
                 surface_set: empty_surface_set(id),

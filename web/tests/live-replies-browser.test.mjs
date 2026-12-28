@@ -193,7 +193,7 @@ test('a split event upgrades only the current text after the reader loads',async
     await shows('selected','**café ☕**');
     await page.evaluate(()=>loadReader());
     await shows('selected','café ☕');
-    for(const [value,shown=value] of [['**'+('é'.repeat(8200))+'**'],['**x** '.repeat(514),'x '.repeat(514)],
+    for(const [value,shown=value] of [['**'+'é'.repeat(8200)+'**','é'.repeat(8200)],['**x** '.repeat(514),'x '.repeat(514)],
       ['**literal** [x](https://example.org)'],['<i>inert</i>']]){
       await page.evaluate(text=>sendText(text),value);
       await shows('selected',shown);

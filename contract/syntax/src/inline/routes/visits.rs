@@ -319,3 +319,38 @@ fn build_zero_expr(
         TypeExpr::Action(_, _) | TypeExpr::Infer(_) => Expr::None(span),
     }
 }
+
+pub(in crate::inline) fn restoration_errors(file: &File) -> Vec<SyntaxError> {
+    let mut errors = Vec::new();
+    for row in file.routes.iter().flat_map(|routes| &routes.rows) {
+        let mut fields = row.fields.iter().filter(|f| f.name == "restore");
+        let Some(field) = fields.next() else { continue };
+        let resource = row
+            .component
+            .as_ref()
+            .and_then(|name| file.components.iter().find(|c| c.name == *name))
+            .and_then(|c| {
+                c.resources
+                    .iter()
+                    .find(|r| matches!(&field.value, Expr::Ident(n, _) if *n == r.name))
+            });
+        let reason = match resource {
+            _ if fields.next().is_some() => "has multiple dependencies",
+            None => "needs a resource declared on the route component",
+            Some(r) if r.gate.is_some() || r.each.is_some() || r.pages.is_some() || r.keep => {
+                "cannot wait on a gated, repeated, paginated or kept resource"
+            }
+            Some(r) => match file.modules.iter().find(|m| m.name == r.source) {
+                Some(m) if m.live => "cannot wait on a live source",
+                Some(m) if m.local_read => continue,
+                _ => "requires an app module read without network grants",
+            },
+        };
+        errors.push(SyntaxError {
+            id: "syntax-route-restore",
+            message: format!("`restore=` on route `{}` {reason}, so name one unconditional local lookup with `restore=position`.", row.name),
+            span: field.span,
+        });
+    }
+    errors
+}

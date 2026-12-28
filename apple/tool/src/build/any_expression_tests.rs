@@ -114,8 +114,6 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
         [
             "map",
             "filter",
-            "elementFromPoint",
-            "elementsFromPoint",
             "querySelectorAll",
             "sharedFiles"
         ]

@@ -233,7 +233,7 @@ fn font(root: &Path, source: &str) -> Result<Vec<u8>, String> {
 /// A symbol in this platform's shape where the table has one.
 fn symbol(name: &str) -> Result<Vec<u8>, String> {
     let art = exact_schema::symbol_path_in(name, exact_schema::SymbolSet::Fluent)
-        .ok_or("no portable drawing has this symbol name.")?;
+        .ok_or("no portable drawing has this symbol name. Use a portable symbol or text.")?;
     let mut glyph = exact_vector::lower::template(art.view_box, art.d, art.even_odd)?;
     if !art.filled {
         for shape in glyph.nodes.iter_mut().filter_map(|n| n.shape.as_mut()) {

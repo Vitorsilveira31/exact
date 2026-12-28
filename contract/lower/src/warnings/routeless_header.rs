@@ -1,6 +1,4 @@
-//! A screen heading at the top of an app with no navigation route stays
-//! in the page on iOS. A keyed root alone is not a route: the repair needs
-//! a separately keyed screen whose first child is the header.
+//! The iOS navigation bar needs both a router and a keyed screen inside a navigation root.
 
 use super::nested_header::WRAPPERS;
 use super::width::{last, rows};
@@ -11,7 +9,8 @@ use contract_types::Checked;
 
 pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let view = &checked.expanded.root.view;
-    if has_route(view, &NavPlace::Outside, true) {
+    let keyed = has_route(view, &NavPlace::Outside, true);
+    if keyed && checked.file.routes.is_some() {
         return;
     }
     let styles = &checked.file.styles;
@@ -36,9 +35,14 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         }
         if tag == "header" {
             if !none_or_computed(&rows, "appearance") && headings(children, &[]) == Some(1) {
+                let repair = match (checked.file.routes.is_some(), keyed) {
+                    (false, true) => "The root and screen have keys, but the app declares no `routes`. Add a `routes nav` declaration with a home route and use its entry id for the screen's `navigationKey`.",
+                    (false, false) => "Declare `routes nav` with a home route. Make the first element a navigation root holding a separately keyed screen (both have `navigationKey`), with the header as the screen's first child.",
+                    (true, _) => "Make the first element a navigation root holding a separately keyed screen (both have `navigationKey`), with the header as the screen's first child.",
+                };
                 out.push(LowerError {
                     id: "lower-header-routeless",
-                    message: "this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance=\"none\"` on the header to keep it drawn as written (`contract vocab navigation-stack`)".into(),
+                    message: format!("on iOS this `header` stays in the page. {repair} To keep the header in the page, set `appearance=\"none\"` on it (`contract vocab navigation-stack`)"),
                     span: node.span(),
                 });
             }

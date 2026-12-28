@@ -577,3 +577,61 @@ fn an_ordinary_list_key_is_not_a_visit_context() {
         Some(exact_plan::PlanError::BadReference { field: "each", .. })
     ));
 }
+
+#[test]
+fn restoration_tracks_only_the_top_visits_existing_lookup() {
+    use crate::VisitLookup::*;
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/" Home
+  article "/articles/:id" Reader
+component App:
+  action another:
+    nav = push(nav, "/articles/b")
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      button "Another" press=another testId="push"
+      button "Leave" press=leave testId="back"
+      outlet
+component Home:
+  view:
+    text "Home"
+component Reader:
+  props:
+    id: string
+  resource position = lookup(id) as shape number else empty()
+  view:
+    text position.toString()
+"#,
+    )
+    .unwrap();
+    for cancel in [false, true] {
+        let mut session = chat_session(&plan, "/articles/a");
+        let [first] = session.take_calls().try_into().ok().unwrap();
+        let selected = |session: &Session| session.restoration_lookup(0).unwrap().1;
+        assert_eq!(selected(&session), Pending(first.capability));
+        let press = |session: &mut Session, name| {
+            let target = session.target(name).unwrap();
+            session.dispatch(target, EventKind::Press, None).unwrap();
+        };
+        press(&mut session, "push");
+        let [second] = session.take_calls().try_into().ok().unwrap();
+        assert_eq!(selected(&session), Pending(second.capability));
+        if cancel {
+            press(&mut session, "back");
+            assert!(session.settle_work(second.capability, None).is_err());
+            assert_eq!(selected(&session), Pending(first.capability));
+        }
+        session
+            .settle_work(first.capability, Some(Value::Number(41.)))
+            .unwrap();
+        if !cancel {
+            assert_eq!(selected(&session), Pending(second.capability));
+            session.settle_work(second.capability, None).unwrap();
+        }
+        assert_eq!(selected(&session), if cancel { Ready } else { Failed });
+        assert!(session.take_calls().is_empty());
+    }
+}

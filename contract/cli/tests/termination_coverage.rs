@@ -159,6 +159,7 @@ fn maxima_apply_to_host_observations_and_published_baked_answers() {
         description: None,
         push: true,
         frequent: false,
+        press: None,
         android: None,
     };
 

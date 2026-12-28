@@ -171,6 +171,17 @@ component App:
 
 #[test]
 fn a_header_or_a_bottom_toolbar_selects_the_bars_of_a_page_that_uikit_presents() {
+    let keyed = r#"component App:
+  view:
+    main navigationKey="0":
+      column navigationKey="0":
+        header:
+          h1 "Books"
+"#;
+    for (routes, presented) in [("", false), ("routes nav:\n  home \"/\"\n", true)] {
+        let (_, plan) = compile_ios_plan(&format!("{routes}{keyed}"));
+        assert_eq!(crate::selection::headers::presented(&plan), presented);
+    }
     let selects = |root: &str, page: &str, header: &str| {
         let header = header.replace('\n', "\n          ");
         let (_, plan) = compile_ios_plan(&format!(
@@ -257,6 +268,16 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             .unwrap()
             .0
     };
+    let named = compile(
+        &source
+            .replace(
+                "column navigationKey",
+                r#"column anchor-name="--field" navigationKey"#,
+            )
+            .replace(r#"testId="menu""#, r#"position-anchor="--field""#),
+    );
+    assert!(!crate::selection::popover_anchor(&named));
+    assert!(!crate::selection::popover_side(&named));
     let history = source.replace("header:", "head title=\"History\"\n          header:");
     let conditional = source.replace(
         "h2 \"Page\"",
@@ -719,6 +740,19 @@ component App:
         let (dir, plan) = compile_ios_plan(&source);
         let admitted = admit_ios_plan(&plan, dir.path(), false);
         assert_eq!(admitted.is_ok(), legal, "{rows}: {admitted:?}");
+        if legal {
+            let named = contract::compile(
+                &source
+                    .replace(
+                        "column navigationKey",
+                        r#"column anchor-name="--field" navigationKey"#,
+                    )
+                    .replace(r#"id="card""#, r#"id="card" position-anchor="--field""#),
+            )
+            .unwrap();
+            assert!(!crate::selection::popover_anchor(&named));
+            assert!(!crate::selection::popover_side(&named));
+        }
     }
 }
 

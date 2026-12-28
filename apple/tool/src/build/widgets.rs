@@ -52,7 +52,7 @@ fn placed(ctx: &SwiftLinkInputs<'_>) -> PathBuf {
 }
 
 /// What Xcode reads of App Intents in a Swift module.
-const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "Resolver", "TransientEntity"]"#;
+const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "LiveActivityIntent", "Resolver", "TransientEntity"]"#;
 
 fn collect(ctx: &SwiftLinkInputs<'_>, args: &mut Vec<String>, target: &str) {
     collect_values(ctx.out, args, target, "protocols.json");
@@ -78,6 +78,10 @@ fn app_sources<'a>(ctx: &'a SwiftLinkInputs<'_>) -> Vec<(PathBuf, &'a str)> {
     }
     if let Some(tools) = &ctx.own.tools {
         files.push((ctx.out.join("AppTools.swift"), &tools.swift));
+    }
+    if ctx.own.activity_presses {
+        let press = include_str!("../../../activities/Press.swift");
+        files.push((ctx.out.join("ActivityPress.swift"), press));
     }
     files
 }
@@ -270,6 +274,8 @@ pub(crate) fn check_shortcuts(
         .any(|r| plan.str(r.source) == exact_plan::PLACED_WIDGETS)
     {
         "placedWidgets"
+    } else if activities::pressed(manifest) {
+        "press of live_activities"
     } else {
         return Ok(());
     };

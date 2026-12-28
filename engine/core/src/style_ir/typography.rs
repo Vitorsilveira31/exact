@@ -139,7 +139,7 @@ pub struct TypographyRows {
     pub hyphens: u8,
     /// `0` = `auto`, `1` = `balance`, `2` = `pretty` (CSS Text 4 `text-wrap-style`).
     pub text_wrap_style: u8,
-    /// Two trim bits, three edge bits and the vertical writing bit.
+    /// Two trim bits, three edge bits, vertical writing and two numeric transition bits.
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
@@ -159,7 +159,12 @@ impl TypographyRows {
     }
 
     pub fn writing_mode(&self) -> u8 {
-        self.text_box >> 5
+        (self.text_box >> 5) & 1
+    }
+
+    #[cfg(exact_numerals)]
+    pub fn content_transition(&self) -> u8 {
+        self.text_box >> 6
     }
 }
 
@@ -169,6 +174,10 @@ impl ComputedStyle {
     pub fn typography(&self) -> TypographyRows {
         let mut rows = self.measurement_typography().unwrap_or_default();
         rows.decoration = self.decoration();
+        #[cfg(exact_numerals)]
+        if let Some(V::Keyword(mode)) = self.extension(P::CONTENT_TRANSITION) {
+            rows.text_box |= (mode as u8) << 6;
+        }
         rows
     }
 

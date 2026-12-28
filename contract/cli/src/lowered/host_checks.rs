@@ -43,57 +43,73 @@ pub(super) fn selection_actions(
                     editor = None;
                     continue;
                 };
+                let has = |name| attrs.iter().any(|a| a.name == name);
+                let command = word(attrs, "command");
+                let scan = command == Some("capture-text-from-camera")
+                    || (editor.is_some()
+                        && word(attrs, "commandfor") == editor
+                        && command.is_none()
+                        && has("command"));
+                let keyboard = word(attrs, "toolbarPlacement") == Some("keyboard");
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
-                let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
+                let (attr, value) = if scan {
+                    ("command", "capture-text-from-camera")
+                } else if keyboard {
+                    ("toolbarPlacement", "keyboard")
+                } else if let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu))
+                {
+                    ("-exact-menu", menu)
+                } else {
                     editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
                 };
-                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                let target = if scan { "commandfor" } else { "aria-controls" };
+                let fix = if scan && !matches!(host, None | Some("ios")) {
+                    "requires iOS. Omit the button and let the person type or paste here."
+                } else if scan && command.is_none() {
+                    "must be literal on a button whose commandfor names a text field."
+                } else if scan
+                    && (tag != "button"
+                        || has("press")
+                        || has("aria-controls")
+                        || has("popovertarget")
+                        || has("-exact-menu")
+                        || has("toolbarPlacement"))
+                {
+                    "needs a button with commandfor. Leave off aria-controls and put any other action or placement on a separate button."
+                } else if keyboard && !matches!(host, None | Some("ios")) {
+                    "requires iOS. Omit the placement and use a page button on this host."
+                } else if keyboard
+                    && (tag != "button"
+                        || !has("press")
+                        || has("-exact-menu")
+                        || has("command")
+                        || has("commandfor")
+                        || has("popovertarget"))
+                {
+                    "needs a button with press=. Use a separate button for a menu, command or popover."
+                } else if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
-                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
-                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else if editor.is_none_or(str::is_empty) || word(attrs, target) != editor {
+                    &format!(
+                        "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's {target} to it."
+                    )
                 } else {
                     continue;
                 };
                 return Err(contract_lower::LowerError {
                     id: "lower-menu-placement",
-                    message: format!(r#"`-exact-menu="{menu}"` {fix}"#),
+                    message: format!(r#"`{attr}="{value}"` {fix}"#),
                     span: attrs
                         .iter()
                         .rev()
-                        .find(|a| a.name == "-exact-menu")
+                        .find(|a| a.name == attr)
                         .map_or(node.span(), |a| a.span),
                 });
             }
         }
     }
     Ok(())
-}
-
-/// An iOS app with collections opens only at its first page, so its icon has no menu. `dock` keeps
-/// the row for the Mac (LLP 1133.023 D1).
-pub(super) fn icon_rows(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
-    use contract_syntax::Node;
-    if host != Some("ios") || file.collections().is_empty() {
-        return Ok(());
-    }
-    let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
-    let marked = nodes.find_map(|node| {
-        let Node::Element { attrs, .. } = node else {
-            return None;
-        };
-        let place = attrs.iter().rev().find(|a| a.name == "-exact-menu")?;
-        let words = word(attrs, "-exact-menu")?;
-        let (_, names) = contract_syntax::menu_words(words);
-        names.contains(&"icon").then_some(place.span)
-    });
-    marked.map_or(Ok(()), |span| {
-        Err(contract_lower::LowerError {
-            id: "lower-menu-placement",
-            message: r#"`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac"#.into(),
-            span,
-        })
-    })
 }
 
 /// AppKit shows a command with `alternate` in the place of the one above it while Option is held. It
@@ -170,13 +186,26 @@ pub(super) fn sidebar_tabs(
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::Node;
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
-        let Node::Element { attrs, .. } = node else {
+        let Node::Element { tag, attrs, .. } = node else {
             continue;
         };
-        if word(attrs, "toolbarPlacement") != Some("sidebar-adaptable") {
+        let Some(placement @ ("sidebar" | "sidebar-collapsed" | "sidebar-adaptable")) =
+            word(attrs, "toolbarPlacement")
+        else {
             continue;
-        }
-        let fix = if word(attrs, "role") != Some("tablist") {
+        };
+        let fix = if placement != "sidebar-adaptable" {
+            if !matches!(host, None | Some("ios")) {
+                "requires iOS 18 or later. Remove the placement and show ordinary links on this host."
+            } else if !matches!(
+                (tag.as_str(), placement),
+                ("column", "sidebar") | ("section", "sidebar-collapsed")
+            ) {
+                "needs a sidebar column with named sections. Put sidebar on the column and sidebar-collapsed on a section."
+            } else {
+                continue;
+            }
+        } else if word(attrs, "role") != Some("tablist") {
             r#"needs the root `row role="tablist"`"#
         } else if !matches!(host, None | Some("ios" | "macos")) {
             r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
@@ -185,7 +214,7 @@ pub(super) fn sidebar_tabs(
         };
         return Err(contract_lower::LowerError {
             id: "lower-attr-value",
-            message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
+            message: format!(r#"toolbarPlacement="{placement}" {fix}"#),
             span: (attrs.iter().rev())
                 .find(|a| a.name == "toolbarPlacement")
                 .map_or(node.span(), |a| a.span),

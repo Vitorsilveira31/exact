@@ -115,5 +115,5 @@ fun main() {
     for (name in listOf("", "..%2Fprivate.png", "private.png")) {
         refuses<FileNotFoundException> { provider.openFile(Uri.parse("content://${copied.authority}/$name"), "r") }
     }
-    activity.cacheDir.deleteRecursively()
+    listOf(activity.cacheDir, activity.filesDir).forEach(File::deleteRecursively)
 }

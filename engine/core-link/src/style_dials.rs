@@ -117,6 +117,7 @@ fn ramps(
     let mut ramps = Vec::new();
     let layers = first.layers().iter().zip(second.layers()).rev();
     for (layer, (first, second)) in layers.enumerate() {
+        let [first, second] = [first.spaced(), second.spaced()];
         for dark in [false, true] {
             let Some(((how, ours), (_, theirs))) = first.mixed(dark).zip(second.mixed(dark)) else {
                 continue;

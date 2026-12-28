@@ -11,6 +11,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn make_door(session_id: u64, target: Target, binding: Binding, granted: bool) -> ModuleDoor {
+    door_for_slice(session_id, target, binding, granted, CORE)
+}
+
+fn door_for_slice(
+    session_id: u64,
+    target: Target,
+    binding: Binding,
+    granted: bool,
+    slice: &str,
+) -> ModuleDoor {
     let mut grants = SessionGrants::default();
     if granted {
         grants.capabilities.insert("clipboard.read".into());
@@ -21,7 +31,7 @@ fn make_door(session_id: u64, target: Target, binding: Binding, granted: bool) -
         PACKAGE_ID,
         "default",
         binding,
-        BTreeSet::from(["core".into()]),
+        BTreeSet::from([slice.into()]),
         true,
         PermissionState::Granted,
     )
@@ -809,4 +819,63 @@ fn seeded_copy_before_the_length_check_is_refused() {
         .unwrap_err();
     println!("refused: {err}");
     assert!(err.contains("was copied 1 time(s)"), "{err}");
+}
+
+#[test]
+fn ordered_copy_requires_a_grant_and_a_press() {
+    let mut host = L1SessionHost::new(PACKAGE_ID, "default", Binding::Double, ClipboardReducer);
+    let cards = json!([
+        {"text":"A","type":"x-exact/card","data":"one"},
+        {"text":"B","type":"x-exact/card","data":"two"}
+    ]);
+    let mut write = |grant, active, items: Json| {
+        let mut door = door_for_slice(1, Target::Ios, Binding::Double, grant, ITEMS);
+        host.call(
+            &mut door,
+            &mut HostCoordinatorRegistry::default(),
+            WRITE_ITEMS,
+            BTreeMap::from([(ITEMS.into(), items)]),
+            1,
+            CallOrigin::UserGesture,
+            active,
+            true,
+            None,
+        )
+    };
+    assert!(matches!(
+        write(false, true, cards.clone()),
+        Err(DoorError::GrantDenied { .. })
+    ));
+    assert!(matches!(
+        write(true, false, cards.clone()),
+        Err(DoorError::UserActivationRequired { .. })
+    ));
+    for excess in [
+        Json::Array(vec![cards[0].clone(); 257]),
+        json!([{"type":"x-exact/card","text":"A","data":"a".repeat(MAX_READ_BYTES+1)}]),
+    ] {
+        assert!(matches!(
+            write(true, true, excess),
+            Err(DoorError::InvalidArgument { .. })
+        ));
+    }
+    write(true, true, cards.clone()).unwrap();
+    assert_eq!(host.state.session[ITEMS], cards);
+    assert_eq!(host.state.durable, json!({}));
+}
+
+#[test]
+fn items_refusal_names_the_call_and_plain_text_alternative() {
+    use exact_module_schema::support::DeclaredSupportStatus;
+    for target in [Target::Android, Target::Linux, Target::Web, Target::Windows] {
+        let door = door_for_slice(1, target, Binding::Double, true, ITEMS);
+        let state = door.availability(PACKAGE_ID, ITEMS, &BTreeMap::new());
+        let DeclaredSupportStatus::DeclaredRefusal { reason } = state.declared_support else {
+            panic!("accepted writeItems on {target:?}");
+        };
+        assert!(
+            reason.contains(WRITE_ITEMS) && reason.contains("copyText"),
+            "{reason}"
+        );
+    }
 }

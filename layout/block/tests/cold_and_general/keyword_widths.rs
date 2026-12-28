@@ -101,8 +101,8 @@ fn trees(container: &BoxStyle, item: &BoxStyle) -> Vec<Node> {
 /// Gives the item of one of the [`trees`] another style. A text stays one.
 fn restyle(tree: Node, to: &BoxStyle) {
     let mut to = to.clone();
-    let Node(item, is_text, _) = &tree.2[0];
-    if *is_text {
+    let Node(item, source, _) = &tree.2[0];
+    if *source != Source::None {
         (to.display, to.leaf_sizing) = (item.display, item.leaf_sizing);
     }
     assert_edit(tree, &[0], to);

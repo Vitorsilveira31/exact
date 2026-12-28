@@ -97,6 +97,18 @@ pub struct ResourceTable {
     pub(super) retired: RetiredTable,
 }
 impl ResourceTable {
+    /// A replay with no resource mutations visits no validation entries.
+    pub fn unchanged(&self) -> ResourceChanges {
+        ResourceChanges {
+            generation: self.generation,
+            entries: BTreeMap::new(),
+            #[cfg(debug_assertions)]
+            visited: std::cell::Cell::new(0),
+            #[cfg(debug_assertions)]
+            kept: std::cell::Cell::new(0),
+        }
+    }
+
     pub fn new(generation: u32, capabilities: Capabilities) -> Self {
         Self {
             generation,

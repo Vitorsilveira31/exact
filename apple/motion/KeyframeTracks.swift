@@ -146,6 +146,11 @@ extension MotionEasingSpec {
 }
 
 extension MotionAnimSpec {
+  func timelineTime(_ progress: Double) -> Double {
+    let delay = Double(delayMs) / 1000
+    return infinite ? max(0, delay) : progress * max(0, delay + activeDuration)
+  }
+
   var discrete: Bool {
     guard case .steps = easing else { return false }
     return stops.allSatisfy { $0.easing == nil }

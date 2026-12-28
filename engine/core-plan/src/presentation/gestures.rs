@@ -106,6 +106,12 @@ pub fn drag_clauses(spec: &str) -> (bool, bool) {
         .unwrap_or_default()
 }
 
+/// AppKit moves a box only for a swipe. A standalone pan reports its travel.
+#[cfg(not(exact_core_product))]
+pub fn may_swipe(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_gesture(plan, node) && known_gesture(plan, node).is_none_or(|dsl| classify_drag(dsl).0)
+}
+
 /// A computed gesture may gain a pan after launch.
 #[cfg(not(exact_core_product))]
 pub fn may_recognize_pan(plan: &Plan, node: &NodesRow) -> bool {

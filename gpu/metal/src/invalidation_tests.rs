@@ -440,7 +440,8 @@ fn a_mesh_pipeline_refuses_other_draws_at_their_command() {
     let table = ResourceTable::new(1, Capabilities::default());
     let objects = Map::default();
     let check = |programs| {
-        let mut checks = Checks::new(&frame, &objects, |_, _| None).with_mesh_programs(programs);
+        let programs = mesh::Programs::unkeyed(programs);
+        let mut checks = Checks::new(&frame, &objects, |_, _| None).with_mesh_programs(&programs);
         validate_native(&frame, &table, |c, view| checks.command(c, view)).map(|_| ())
     };
     assert_eq!(check(&[]), Ok(()));

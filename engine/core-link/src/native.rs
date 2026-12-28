@@ -333,6 +333,7 @@ pub fn enable_plan_updates(links: &mut String) {
         SAFE_ALIGNMENT,
         FIXED_BOXES,
         TEXT_FIT,
+        NUMERALS,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,
@@ -706,6 +707,7 @@ pub fn admit_ios_product(
         links,
         with_images,
         archive != IosArchive::Origin,
+        archive != IosArchive::Standalone,
         intents && archive == IosArchive::Standalone,
         sites,
     )
@@ -718,6 +720,7 @@ pub(super) fn admit_product(
     mut links: super::Links,
     with_images: bool,
     product: bool,
+    collection: bool,
     intents: bool,
     sites: &mut ProductGaps,
 ) -> Result<(Admission, u32), String> {
@@ -739,6 +742,13 @@ pub(super) fn admit_product(
             sites.insert(site);
         }
     })?;
+    if collection {
+        for key in ["command.openURL.reply", "command.canOpenURL"] {
+            if let Some(&count) = admission.used.get(key) {
+                admission.missing.insert(key.into(), count);
+            }
+        }
+    }
     if intents && host == AdmissionHost::UIKit {
         admission.missing.remove("table.tools");
     }

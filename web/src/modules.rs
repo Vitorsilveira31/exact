@@ -9,7 +9,7 @@ use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
-    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_TEXT, WRITE_URL,
+    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
     device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
@@ -368,7 +368,8 @@ impl Modules {
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "markup", html || link);
                         let source = select_template(&source, "html", html);
-                        select_template(&source, "link", link).into_bytes()
+                        let source = select_template(&source, "link", link);
+                        select_template(&source, "image", calls(WRITE_IMAGE)).into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -1095,6 +1096,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         let urls = &mut configs.entry(extension.clone()).or_default()["images"];
         urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
     }
+    if copies_pictures(plan) && !plan.facts.asset_urls.is_empty() {
+        let urls = plan.facts.asset_urls.iter();
+        let urls: Value = urls
+            .filter(|(name, _)| crate::assets::picture(name).is_some())
+            .map(|(name, url)| (name.clone(), format!("/{url}")))
+            .collect();
+        configs.entry("clipboard".into()).or_default()["images"] = urls;
+    }
     let configs = crate::sanitize::escape_inline_script(
         &serde_json::to_string(&configs).unwrap_or_else(|_| "{}".into()),
     );
@@ -1241,6 +1250,12 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     } else {
         extension
     }
+}
+
+/// Whether the app copies pictures by their address.
+pub(crate) fn copies_pictures(plan: &Plan) -> bool {
+    let mut rows = plan.modules.iter();
+    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == WRITE_IMAGE)
 }
 
 /// The page's name for the module of an operation.

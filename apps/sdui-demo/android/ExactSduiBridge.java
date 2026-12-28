@@ -295,6 +295,9 @@ public final class ExactSduiBridge implements AutoCloseable {
         long handle, String artifactId, boolean largeDetent
     );
     public static native int nativeDismissArtifactSheet(long handle);
+    public static native int nativeReceiveArtifactEvent(
+        long handle, String text, boolean userGesture
+    );
     public static native byte[] nativeCopyLastTextsJson(long handle);
     public static native byte[] nativeCopyProjectedSceneJson(long handle);
     public static native byte[] nativeCopyArenaProjectedSceneJson(long handle, int arenaId);

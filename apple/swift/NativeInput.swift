@@ -72,7 +72,8 @@ extension SessionView {
     if !accepted && reportError { refuse(sessionError()) }
     guard queued else { return false }
     #if RESIDENT
-      hostWitness.delivered()
+      // Images can finish loading during a press. Their results are not additional user inputs.
+      if kind != .load && kind != .imageerror { hostWitness.delivered() }
     #endif
     return true
   }

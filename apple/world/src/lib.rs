@@ -105,6 +105,7 @@ pub type FaultSink = Arc<dyn Fn(&str) + Send + Sync>;
 /// A session's side channels, handed to a registered world's constructor.
 #[derive(Clone)]
 pub struct Sides {
+    turns: Option<Box<Turns>>,
     status: Arc<Status>,
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
@@ -132,9 +133,39 @@ pub struct Sides {
     pub(crate) seed: hosted::Seed,
 }
 
+#[derive(Clone)]
+struct Turns {
+    revision: fn(&Sim) -> u64,
+    last: u64,
+    clocks: AppleClocks,
+    status: Arc<Status>,
+}
+
+impl Turns {
+    fn changed(&mut self, sim: &Sim) -> bool {
+        let next = (self.revision)(sim);
+        std::mem::replace(&mut self.last, next) != next
+    }
+}
+
 impl Sides {
+    /// Capture the whole world after a frame changes this value in either
+    /// direction. Choose a cheap read of committed state, such as a turn
+    /// counter. A directory-backed mount writes the capture asynchronously.
+    /// A displayed result can precede the durable write.
+    pub fn with_save_revision(mut self, revision: fn(&Sim) -> u64) -> Self {
+        self.turns = Some(Box::new(Turns {
+            revision,
+            last: 0,
+            clocks: AppleClocks::new(),
+            status: self.status.clone(),
+        }));
+        self
+    }
+
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
+            turns: None,
             status: Arc::default(),
             anchors: Arc::default(),
             haptics: Arc::default(),
@@ -482,9 +513,8 @@ impl WorldSession {
     }
 
     /// Mounts a row of a world table, handing it the session's side channels.
-    /// With a directory of the app's, the frame thread reads the world's save
-    /// from it and writes each new save there whole (A14); without one, saves
-    /// stay with the session.
+    /// With an app directory the mount restores and replaces whole saves
+    /// there (A14). Without one the session keeps them in memory.
     pub fn start_row(
         row: &WorldRow,
         window: AppleWindow,
@@ -701,6 +731,7 @@ impl WorldSession {
                 ending.0.refuse(Refusal(msg.clone()));
                 ending.0.report_terminal_fault(&msg);
             }
+            ending.0.finish_saves();
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();
         };
@@ -759,7 +790,7 @@ impl WorldSession {
         ended
     }
 
-    /// The newest whole save the world handed its host (A14), kept by the session.
+    /// The newest capture, even if its write is pending or failed (A14).
     pub fn saved(&self) -> Option<Vec<u8>> {
         self.status.saved()
     }

@@ -125,6 +125,7 @@ extension SessionView {
       removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov)
         || (whole && !revision.nodes.contains { $0.node == hov })
     }
+    let landLabels = captureLabels(self, snapshot, !whole)
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged =
       whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
@@ -657,6 +658,7 @@ extension SessionView {
     // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
+    landLabels?()
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
@@ -1147,6 +1149,7 @@ extension SessionView {
         ? MacInlineRuns() : MacInlineRuns(self, snapshot, id, rawText, &fonts)
       textView.axHidden = linkText != nil || axHidden
       if linkText == nil { nameMacText(textView, snapshot, id) }
+      bindMacNumber(textView, rawText.isEmpty ? 0 : clampInfo.numeric >> 6)
       textView.applyTextBox(ts)
       textView.configure(
         text: rawText, font: font,
@@ -1389,6 +1392,10 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 @inline(__always) private func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
 @inline(__always) private func macButtonEnable<T>(_: T, _: Bool, _: inout Bool) {}
 
+@inline(__always) private func captureLabels(_: some NSView, _: Snapshot, _: Bool) -> (() -> Void)?
+{
+  nil
+}
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
 @inline(__always) private func beginMotionUpdate(_: some NSView, _: SceneRevision) -> () -> Void {
   {}

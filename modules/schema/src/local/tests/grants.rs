@@ -73,7 +73,7 @@ fn seeded_location_recording_takes_one_grant_on_ios_and_android() {
 }
 
 #[test]
-fn seeded_launch_needs_the_app_its_provider_and_a_phone() {
+fn seeded_launch_needs_the_app_its_provider_and_a_supported_host() {
     const LAUNCH: &str = "app.launch";
     let app = App::new();
     let doc = |grants: &[&str]| serde_json::json!({"packages":["local/scanner"], "grants":grants});
@@ -90,21 +90,26 @@ fn seeded_launch_needs_the_app_its_provider_and_a_phone() {
     let unused = provider_release(&app, grants[0], &doc(&grants)).unwrap_err();
     assert!(unused.contains(&format!("Remove {LAUNCH} ")), "{unused}");
     provider_release(&app, LAUNCH, &doc(&[LAUNCH])).unwrap();
+    let empty = exact_plan::Plan::default();
+    assert!(release(&app.0, &empty, Target::Macos).unwrap().is_none());
+    let unused = release(&app.0, &empty, Target::Ios).unwrap_err();
+    assert!(unused.contains("Remove app.launch"), "{unused}");
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
-    for target in [Target::Macos, Target::Web] {
-        let error = load(&app.0, "local/scanner", target).unwrap_err();
-        assert!(
-            error.contains("app.launch requires iOS or Android"),
-            "{error}"
-        );
+    let error = load(&app.0, "local/scanner", Target::Web).unwrap_err();
+    assert!(
+        error.contains("app.launch requires iOS, macOS or Android"),
+        "{error}"
+    );
+    for target in [Target::Macos, Target::Android] {
+        let release = || release_for(&app.0, target, "map", &["local/scanner"]);
+        app.file("app.json", &doc(&[LAUNCH]).to_string());
+        release().unwrap();
+        app.file("app.json", &doc(&[]).to_string());
+        let missing = release().unwrap_err();
+        assert!(missing.contains(&format!("Add {LAUNCH} ")), "{missing}");
     }
-    let android = || release_for(&app.0, Target::Android, "map", &["local/scanner"]);
-    android().unwrap();
-    app.file("app.json", &doc(&[]).to_string());
-    let missing = android().unwrap_err();
-    assert!(missing.contains(&format!("Add {LAUNCH} ")), "{missing}");
 }
 
 #[test]

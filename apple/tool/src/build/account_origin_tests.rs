@@ -440,7 +440,7 @@ fn account_sources_require_the_selected_account_archive() {
     origin.check_view(false, true).unwrap();
     assert!(origin.check_view(false, false).is_err());
 
-    // A URL opener that waits for a reply is unavailable on every UIKit product.
+    // The account archive cannot return a URL result.
     let text = fs::read_to_string(&source)
         .unwrap()
         .replace("column:", "column id=\"status\":")

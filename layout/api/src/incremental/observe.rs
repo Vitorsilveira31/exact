@@ -432,6 +432,19 @@ const OWN: u8 = 128;
 const EARLIER: u8 = 16;
 /// A positioned box may have left since the last run.
 const LEFT: u8 = 32;
+/// An edit has left a newer record of the box waiting.
+#[cfg(debug_assertions)]
+const WAITS: u8 = 64;
+
+#[cfg(debug_assertions)]
+impl ObservedNode {
+    pub(crate) fn waits(&self) -> bool {
+        self.flags & WAITS != 0
+    }
+    pub(crate) fn mark_waiting(&mut self, waits: bool) {
+        self.flags = self.flags & !WAITS | if waits { WAITS } else { 0 };
+    }
+}
 
 impl ObservedNode {
     /// Whether the layouts among the answers are not all of the run `run_serial`, so that
@@ -769,7 +782,18 @@ impl crate::job::JobState {
 
     /// Whether a boundary held below `node` since its accepted layout was made.
     pub(crate) fn holds_patched(&self, node: NodeKey) -> bool {
-        (self.caches.observation(&node)).is_some_and(|o| o.held.below())
+        // Of a box whose record waits, the older one can answer: at most, the box is asked again.
+        (self.caches.last_observation(&node)).is_some_and(|o| o.held.below())
+    }
+
+    /// The record of `node`, or `None` while a newer one waits: the box is then asked again. A
+    /// reader that can meet such a box comes here.
+    #[inline]
+    pub(crate) fn written(&self, node: NodeKey) -> Option<&ObservedNode> {
+        if self.deferred.waits(node) {
+            return None;
+        }
+        self.caches.observation(&node)
     }
 
     /// `left` counts the children still to visit; a box or a child that changes takes 16.

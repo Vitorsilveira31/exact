@@ -23,7 +23,7 @@ const ROOT = resolve(import.meta.dir, "../../..");
 const HERE = resolve(import.meta.dir, "betapkg_web_browser");
 const PACKAGES = ["auth-session", "background", "clipboard", "contacts", "device", "in-app-browser", "keyboard", "local-auth", "local-server", "location", "media", "notifications", "oauth", "passkeys", "photos", "sign-in", "webview"];
 const FRAME_ORIGIN = "https://frame.exact.test";
-const CSP = `default-src 'self'; script-src 'self'; connect-src 'self' blob:; frame-src ${FRAME_ORIGIN}; img-src 'self' blob:; media-src 'self' blob:`;
+const CSP = `default-src 'self'; script-src 'self'; connect-src 'self' blob: http://localhost:*; frame-src ${FRAME_ORIGIN}; img-src 'self' blob:; media-src 'self' blob:`;
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Beta packages</title>
 <button id="gesture">gesture</button>
 <div id="root-a"><input id="input-a"></div><div id="root-b"><input id="input-b"></div>
@@ -57,7 +57,7 @@ const ENGINES = {
       },
     },
     permissions: [],
-    skips: ["clipboard: a read inside a click returns what was written", "clipboard: HTML pastes as plain text", "clipboard: an address pastes as text and as a named link"],
+    skips: ["clipboard: a read inside a click returns what was written", "clipboard: HTML pastes as plain text", "clipboard: an address pastes as text and as a named link", "clipboard: a copied photo is an upright PNG", "clipboard: a copied photo names no place", "clipboard: a copied PNG is upright"],
   },
 };
 
@@ -83,6 +83,8 @@ const server = Bun.serve({
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === "/") return html(PAGE, { "content-security-policy": CSP });
+    const picture = { "/photo.jpg": "assets/photo.jpg", "/turned.png": "assets/turned.png", "/damaged.png": "damaged.png" }[path];
+    if (picture) return new Response(Bun.file(resolve(ROOT, "modules/packages/clipboard/tests/image", picture)));
     if (path === "/driver.mjs") return js(readFileSync(resolve(HERE, "driver.mjs")));
     if (path === "/callback.mjs") return js(readFileSync(resolve(HERE, "callback.mjs")));
     if (path === "/callback.html") return html('<!doctype html><script type="module" src="/callback.mjs"></script>', { "content-security-policy": "script-src 'self'" });
@@ -195,7 +197,7 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 181;
+const EXPECTED_CHECKS = 187;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
@@ -215,6 +217,8 @@ const SEEDS = [
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
+  { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["return new Uint8Array(await png.arrayBuffer());", "return PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
+  { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !hasExif(bytes))", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
   { tag: "clipboard-activation", file: "clipboard/web/clipboard.mjs", edits: [["if (needsActivation && call.userActivation !== true) {", "if (false) {"]], fails: "clipboard: a read without user activation is refused" },
   { tag: "device-listener", file: "device/web/device.mjs", edits: [['win.removeEventListener("online", onNetworkSignal);', ""]], fails: "device: destroy leaves no listener or interval" },
   { tag: "device-global", file: "device/web/device.mjs", edits: [['export const PACKAGE_ID = "@exact/device";', 'export const PACKAGE_ID = "@exact/device";\nglobalThis.exactDeviceLeak = 1;']], fails: "device: device.mjs loads with no global added" },

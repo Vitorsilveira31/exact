@@ -582,7 +582,7 @@ impl Packages {
         if self.providers.is_empty() {
             return Ok(Err("the app has no Swift module".into()));
         }
-        if !self.can_register() {
+        if !self.can_register() || self.launches() {
             let uses =
                 "app.launch, app.spotlight, notifications that open a page, background tasks, launch files, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
@@ -686,7 +686,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without background tasks, launch files, temporary files, app.launch or app.spotlight");
+            "the installed host supports only local providers without background tasks, launch files, temporary files, reminder paths, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -746,7 +746,7 @@ impl Packages {
     }
 
     /// Whether a provider runs at launch.
-    pub(in crate::build) fn launches(&self) -> bool {
+    pub fn launches(&self) -> bool {
         !self.launch.is_empty()
     }
 
@@ -873,7 +873,7 @@ impl Packages {
     }
 
     pub fn can_reuse_host(&self) -> bool {
-        !self.providers.is_empty() && self.can_register()
+        !self.providers.is_empty() && self.can_register() && !self.launches()
     }
 
     fn can_register(&self) -> bool {
@@ -884,7 +884,6 @@ impl Packages {
             && !self.reminder_paths
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
-            && self.launch.is_empty()
             && self.spotlight.is_none()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
@@ -1114,13 +1113,21 @@ impl Packages {
             }
             registry.push_str("  }\n}\n");
         }
-        if !self.launch.is_empty() {
+        if installed || self.installed_abi || self.launches() {
+            let visibility = if separate {
+                "@inline(never) public "
+            } else {
+                ""
+            };
             writeln!(
                 registry,
-                "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n{}}}",
+                "@MainActor {visibility}func launchRegisteredModules(_ resolve: @MainActor (ExactModule.Type) -> ExactModule?) {{\n{}}}",
                 self.launch
             )
             .unwrap();
+            if !separate {
+                registry.push_str(LAUNCH_HOST);
+            }
         }
         if let Some(module) = &self.spotlight {
             writeln!(registry, "@MainActor func appSpotlightRoute(_ id: String) -> String {{ {module}SpotlightRoute(id) }}").unwrap();
@@ -1152,7 +1159,7 @@ impl Packages {
         if self.calls {
             sources.push(host.join("NativeCalls.swift"));
         }
-        if !self.launch.is_empty() {
+        if sdk != "macosx" && (self.installed_abi || self.launches()) {
             sources.push(host.join("ModuleLaunch.swift"));
         }
         if self.views {
@@ -1294,6 +1301,9 @@ impl Packages {
             if self.calls {
                 registry.push_str(super::calls::HOST);
             }
+            if self.installed_abi {
+                registry.push_str(LAUNCH_HOST);
+            }
         }
         let path = ctx.out.join("AppModules.swift");
         fs::write(&path, registry).map_err(|e| e.to_string())?;
@@ -1310,3 +1320,5 @@ mod tests;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "registration_tests.rs"]
 mod registration_tests;
+
+const LAUNCH_HOST: &str = "@MainActor func launchAppModules(_ host: AppModuleHost) { launchRegisteredModules(host.module) }\n";

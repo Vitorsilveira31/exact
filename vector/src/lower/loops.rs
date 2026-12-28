@@ -84,13 +84,23 @@ fn read_name(plan: &Plan, code: exact_plan::Code) -> Option<&str> {
 }
 
 impl<const META: bool> Lowering<'_, META> {
+    // Inside a group or an item, each arm supplies templates just like a loop body.
+    // Only the mounted arm contributes scene nodes to the host's ordered copies.
+    fn draws_region(&self, site: u32, region: &RegionsRow) -> bool {
+        region.kind == RegionKind::Each
+            || (region.kind == RegionKind::When
+                && matches!(self.catalogue, Catalogue::Uikit | Catalogue::Appkit)
+                && (self.scratch.in_loop || self.plan.node(NodesId(site)).node_type == NodeType::SvgGroup as u8)
+                && !matches!(value(self.plan, region.key), Value::Str(_)))
+    }
+
     /// Refuses the regions of a place, which is in `site`. Only a definition refuses loops.
     pub(super) fn refuse_regions(&mut self, site: u32, place: Place, loops: bool) {
         let (plan, tree) = (self.plan, self.tree);
         let regions = at(&tree.regions, place);
         for &(_, _, r) in regions {
             let each = r.kind == RegionKind::Each;
-            if each && loops {
+            if loops && self.draws_region(site, r) {
                 continue;
             }
             if let (false, Value::Str(diagnostic)) = (each, value(plan, r.key)) {
@@ -115,7 +125,7 @@ impl<const META: bool> Lowering<'_, META> {
     /// Draws what stands in a place of `site` into the group `parent` of the record.
     pub(super) fn draw(&mut self, site: u32, place: Place, parent: Option<u16>, inherited: &Inherited) {
         let tree = self.tree;
-        let mut loops = at(&tree.regions, place).iter().filter(|r| r.2.kind == RegionKind::Each).peekable();
+        let mut loops = at(&tree.regions, place).iter().peekable();
         for &(_, order, node) in at(&tree.nodes, place) {
             while let Some(r) = loops.next_if(|r| r.1 < order) {
                 self.repeat(site, r.2, parent, inherited);
@@ -130,6 +140,9 @@ impl<const META: bool> Lowering<'_, META> {
     /// A group holds the items of a loop, so they keep their place among its siblings. The scene
     /// orders a loop inside an item with that item's other parts.
     fn repeat(&mut self, site: u32, region: &RegionsRow, parent: Option<u16>, inherited: &Inherited) {
+        if !self.draws_region(site, region) {
+            return;
+        }
         let outermost = !self.scratch.in_loop;
         let mut group = parent;
         if outermost {

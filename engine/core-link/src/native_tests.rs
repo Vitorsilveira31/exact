@@ -964,10 +964,7 @@ component App
         );
     }
     let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
-    assert!(
-        mac.contains("animation_timeline") || mac.contains("animation-timeline"),
-        "{mac}"
-    );
+    assert!(mac.contains("scroll_timeline_name"), "{mac}");
 }
 
 #[test]

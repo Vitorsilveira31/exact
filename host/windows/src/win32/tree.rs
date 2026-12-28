@@ -69,6 +69,7 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
                         targets: port.targets.clone(),
                         tx: RefCell::new(Some(port.tx.clone())),
                         previous: Default::default(),
+                        exposed: RefCell::default(),
                         editor: RefCell::default(),
                     });
                     let simple = root.to_interface::<IRawElementProviderSimple>();
@@ -127,6 +128,8 @@ struct Root {
     /// None once the window has gone.
     tx: RefCell<Option<Sender<Message>>>,
     previous: RefCell<Arc<Tree>>,
+    /// Openings that have appeared in the accessible tree, including those now covered.
+    exposed: RefCell<std::collections::HashSet<Id>>,
     editor: RefCell<Option<Editor>>,
 }
 
@@ -141,11 +144,13 @@ struct Root {
     IRangeValueProvider,
     IScrollProvider,
     IScrollItemProvider,
+    IWindowProvider,
     Agile = false
 )]
 struct Node {
     root: ComObject<Root>,
     id: Id,
+    closing: bool,
 }
 
 /// The window over the focused field.
@@ -208,7 +213,11 @@ impl Root_Impl {
     fn node(&self, element: Option<&Element>) -> Result<ComObject<Node>> {
         let id = element.ok_or_else(Error::empty)?.id;
         let root = self.to_object();
-        Ok(ComObject::new(Node { root, id }))
+        Ok(ComObject::new(Node {
+            root,
+            id,
+            closing: false,
+        }))
     }
 
     fn fragment(&self, element: Option<&Element>) -> Result<IRawElementProviderFragment> {
@@ -373,6 +382,9 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 unsafe { text.ok_or_else(Error::empty)?.GetPatternProvider(id) }
             }
             (UIA_InvokePatternId, Kind::Button | Kind::Link) => self.pattern::<IInvokeProvider>(),
+            (UIA_WindowPatternId, Kind::Dialog) if self.id.opening != 0 => {
+                self.pattern::<IWindowProvider>()
+            }
             (UIA_TogglePatternId, Kind::Toggle) => self.pattern::<IToggleProvider>(),
             (UIA_SelectionItemPatternId, Kind::Tab | Kind::Radio) => {
                 self.pattern::<ISelectionItemProvider>()
@@ -486,6 +498,10 @@ fn live(e: &Element) -> LiveSetting {
 impl IRawElementProviderFragment_Impl for Node_Impl {
     fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
         let tree = self.root.tree()?;
+        // UI Automation walks to the root to match a subtree listener after removal.
+        if self.closing && direction == NavigateDirection_Parent {
+            return Ok(self.root.to_interface());
+        }
         let at = tree.place(self.id).ok_or_else(retired)?;
         let element = &tree.items[at as usize];
         if direction == NavigateDirection_Parent && element.parent.is_none() {
@@ -513,13 +529,31 @@ impl IRawElementProviderFragment_Impl for Node_Impl {
         };
         let id = tree.items[next.ok_or_else(Error::empty)? as usize].id;
         let root = self.root.clone();
-        Ok(ComObject::new(Node { root, id }).to_interface())
+        Ok(ComObject::new(Node {
+            root,
+            id,
+            closing: false,
+        })
+        .to_interface())
     }
 
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
         let id = self.id;
         let (low, high) = (id.session as u32, (id.session >> 32) as u32);
-        let parts = [UiaAppendRuntimeId, id.node, id.generation, low, high];
+        let parts = [
+            UiaAppendRuntimeId,
+            id.node,
+            id.generation,
+            low,
+            high,
+            id.opening as u32,
+            (id.opening >> 32) as u32,
+        ];
+        let parts = if id.opening == 0 {
+            &parts[..5]
+        } else {
+            &parts[..]
+        };
         unsafe {
             let ids = SafeArrayCreateVector(VT_I4, 0, parts.len() as u32);
             if ids.is_null() {
@@ -559,6 +593,65 @@ impl IRawElementProviderFragment_Impl for Node_Impl {
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
         Ok(self.root.to_interface())
+    }
+}
+
+impl Node {
+    fn dialog(&self) -> Result<()> {
+        self.read(|e, _| e.kind == Kind::Dialog && e.id.opening != 0)?
+            .then_some(())
+            .ok_or_else(retired)
+    }
+}
+
+impl IWindowProvider_Impl for Node_Impl {
+    fn Close(&self) -> Result<()> {
+        self.dialog()?;
+        self.act(Action::CloseDialog)
+    }
+
+    fn SetVisualState(&self, state: WindowVisualState) -> Result<()> {
+        self.dialog()?;
+        if state != WindowVisualState_Normal {
+            return Err(code(UIA_E_INVALIDOPERATION));
+        }
+        Ok(())
+    }
+
+    fn WaitForInputIdle(&self, _: i32) -> Result<BOOL> {
+        // A painted dialog has no separate message loop. Publication makes it ready.
+        self.dialog()?;
+        Ok(true.into())
+    }
+
+    fn CanMaximize(&self) -> Result<BOOL> {
+        self.dialog()?;
+        Ok(false.into())
+    }
+
+    fn CanMinimize(&self) -> Result<BOOL> {
+        self.dialog()?;
+        Ok(false.into())
+    }
+
+    fn IsModal(&self) -> Result<BOOL> {
+        self.dialog()?;
+        Ok(true.into())
+    }
+
+    fn IsTopmost(&self) -> Result<BOOL> {
+        self.dialog()?;
+        Ok(false.into())
+    }
+
+    fn WindowVisualState(&self) -> Result<WindowVisualState> {
+        self.dialog()?;
+        Ok(WindowVisualState_Normal)
+    }
+
+    fn WindowInteractionState(&self) -> Result<WindowInteractionState> {
+        self.dialog()?;
+        Ok(WindowInteractionState_ReadyForUserInteraction)
     }
 }
 
@@ -789,8 +882,32 @@ impl IScrollItemProvider_Impl for Node_Impl {
 fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
     let tree = root.watch.tree();
     let previous = root.previous.replace(tree.clone());
+    let mut exposed = root.exposed.borrow_mut();
+    let closed: Vec<_> = previous
+        .dialogs
+        .iter()
+        .copied()
+        .filter(|id| !tree.dialogs.contains(id) && exposed.remove(id))
+        .collect();
+    let opened = tree
+        .dialogs
+        .last()
+        .copied()
+        .filter(|&id| tree.at(id).is_some() && exposed.insert(id));
+    drop(exposed);
     if !listening {
         return;
+    }
+    for id in closed {
+        let node = ComObject::new(Node {
+            root: root.clone(),
+            id,
+            closing: true,
+        });
+        let element = node.to_interface::<IRawElementProviderSimple>();
+        unsafe {
+            let _ = UiaRaiseAutomationEvent(&element, UIA_Window_WindowClosedEventId);
+        }
     }
     let ids = |tree: &Tree| tree.items.iter().map(|e| e.id).collect::<Vec<_>>();
     if ids(&tree) != ids(&previous) {
@@ -809,6 +926,7 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
         let node = ComObject::new(Node {
             root: root.clone(),
             id,
+            closing: false,
         });
         let element = node.to_interface::<IRawElementProviderSimple>();
         let event = |id| unsafe {
@@ -817,6 +935,9 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
         let turned = |property, from: VARIANT, to: VARIANT| unsafe {
             let _ = UiaRaiseAutomationPropertyChangedEvent(&element, property, &from, &to);
         };
+        if opened == Some(id) {
+            event(UIA_Window_WindowOpenedEventId);
+        }
         // Windows reports the focus of the editor's own window.
         if e.focused && node.editor().is_none() && root.active() {
             if active || !last.is_some_and(|p| p.focused) {

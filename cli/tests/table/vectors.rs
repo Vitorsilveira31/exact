@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run};
+use super::{android::run_app, finding, finding_sites, run};
 
 #[test]
 fn every_window_host_draws_a_loop_in_a_drawing_or_in_its_group() {
@@ -155,6 +155,27 @@ fn android_draws_shapes_that_follow_data() {
             assert!(issue.expected.as_deref().unwrap().contains(fix), "{shape}");
         }
     }
+}
+
+#[test]
+fn a_view_box_from_state_names_the_way_out() {
+    let source = "component App:
+  state x = 0
+  action go:
+    x = x + 1
+  view:
+    column:
+      button \"Go\" press=go
+      svg width=20 height=20 viewBox=`${x} 0 20 20`:
+        path d=\"M0 0L9 9\" stroke=\"red\"
+";
+    for host in ["android", "ios", "macos"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let said = format!("{:?}", out.findings);
+        assert!(said.contains("compute the points in its units"), "{said}");
+    }
+    assert_eq!(run_app("exact check web", source).exit_code, 0);
 }
 
 #[test]
@@ -385,9 +406,16 @@ fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() 
         let hide = "hide it with a value: fill=(on ? colour : \"none\")";
         let named = ["an `if` on `whole` inside an SVG", hide];
         refused(&twice, &named, &[11, 13]);
-        refused(&grouped, &named, &[12]);
+        if matches!(host, "ios" | "macos") {
+            for nested in [&grouped, &chosen] {
+                let (code, text) = check(nested);
+                assert_eq!(code, 0, "{host}: {text}");
+            }
+        } else {
+            refused(&grouped, &named, &[12]);
+            refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
+        }
         let repairs = [&painted, &around, &sized, &joined, &each, &sized_items];
-        refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
         for repair in repairs {
             let (code, text) = check(repair);
             assert_eq!(code, 0, "{host}: {text}");

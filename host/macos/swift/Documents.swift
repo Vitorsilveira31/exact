@@ -130,7 +130,7 @@ extension SessionView: NSMenuItemValidation {
       controller.addDocument(document)
       document.makeWindowControllers()
       document.updateChangeCount(.changeDone)
-      document.showWindows()
+      showMacDocument(document)
     } catch {
       NSApp.presentError(error)
     }

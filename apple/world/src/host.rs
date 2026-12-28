@@ -51,6 +51,91 @@ fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Refusals kept for the view to take; later ones wait for room.
 pub const MAX_PENDING_REFUSALS: usize = 8;
 
+type Wake = Arc<dyn Fn() + Send + Sync>;
+type Bytes = Arc<Vec<u8>>;
+
+#[derive(Default)]
+struct Saves {
+    last: Option<Bytes>,
+    disk: Option<Box<Disk>>,
+}
+
+struct Disk {
+    store: Arc<SaveStore>,
+    failed: Arc<AtomicBool>,
+    worker: Option<Worker>,
+}
+
+struct Worker {
+    pending: Arc<Mutex<Option<Bytes>>>,
+    signal: std::sync::mpsc::SyncSender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Disk {
+    fn submit(&mut self, bytes: Bytes, status: &Arc<Status>, wake: &Wake) -> Result<(), Refusal> {
+        if self.worker.is_none() {
+            let (signal, receive) = std::sync::mpsc::sync_channel(1);
+            let pending = Arc::new(Mutex::new(None::<Bytes>));
+            let slot = pending.clone();
+            let store = self.store.clone();
+            let failed = self.failed.clone();
+            let status = status.clone();
+            let wake = wake.clone();
+            let thread = std::thread::Builder::new()
+                .name("world-save".into())
+                .spawn(move || {
+                    while receive.recv().is_ok() {
+                        let next = lock(&slot).take();
+                        if let Some(bytes) = next {
+                            report_write(store.keep(&bytes), &failed, &status, &*wake);
+                        }
+                    }
+                })
+                .map_err(|why| {
+                    Refusal(format!(
+                        "cannot start save writer ({why}), free resources and retry"
+                    ))
+                })?;
+            self.worker = Some(Worker {
+                pending,
+                signal,
+                thread,
+            });
+        }
+        let worker = self.worker.as_ref().unwrap();
+        *lock(&worker.pending) = Some(bytes);
+        // A full channel already promises a read of the latest slot.
+        if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = worker.signal.try_send(()) {
+            return Err(Refusal("save writer stopped, reopen the world".into()));
+        }
+        Ok(())
+    }
+
+    fn drain(&mut self, status: &Status) {
+        if let Some(worker) = self.worker.take() {
+            drop(worker.signal);
+            if worker.thread.join().is_err() {
+                status.refuse(Refusal("save writer stopped, retry the save".into()));
+            }
+        }
+    }
+}
+
+fn report_write(
+    result: Result<(), Refusal>,
+    failed: &AtomicBool,
+    status: &Status,
+    wake: &dyn Fn(),
+) {
+    if !failed.swap(result.is_err(), Ordering::Relaxed) {
+        if let Err(why) = result {
+            status.refuse(why);
+            wake();
+        }
+    }
+}
+
 /// What a session's frame thread reports to its session: readiness, the
 /// pictures shown, refusals, whether the mount has ended, and the stored save
 /// (A14). The session owns it, so a save outlives the frame thread that wrote it.
@@ -67,7 +152,7 @@ pub(crate) struct Status {
     terminal_fault_reported: AtomicBool,
     refusal: Mutex<Option<Refusal>>,
     untaken: Mutex<VecDeque<Refusal>>,
-    saved: Mutex<Option<Vec<u8>>>,
+    saved: Mutex<Saves>,
     aside: Mutex<Option<Vec<u8>>>,
     fault_sink: Mutex<Option<crate::FaultSink>>,
     #[cfg(all(target_vendor = "apple", exact_world_snapshot))]
@@ -114,40 +199,68 @@ impl Status {
         lock(&self.untaken).pop_front()
     }
     pub(crate) fn saved(&self) -> Option<Vec<u8>> {
-        lock(&self.saved).clone()
+        let last = lock(&self.saved).last.clone();
+        last.as_deref().cloned()
     }
     pub(crate) fn aside(&self) -> Option<Vec<u8>> {
         lock(&self.aside).clone()
     }
-    /// Replaces the stored save whole, or keeps each distinct refused envelope
-    /// aside, and writes either to the session's store if it has one. If
-    /// setting aside fails, the store inhibits replacing `world.save` so the
-    /// refused bytes are not overwritten. A write that fails is a refusal; the
-    /// save is still kept here.
-    fn envelope(
-        &self,
-        bytes: &[u8],
-        aside: Option<&Refusal>,
-        store: Option<&SaveStore>,
-        wake: &(dyn Fn() + Send + Sync),
-    ) {
-        let written = match aside {
-            Some(why) => {
-                lock(&self.aside).get_or_insert_with(|| bytes.to_vec());
-                self.refuse(why.clone());
-                wake();
-                store.map(|store| store.set_aside(bytes))
+    fn install(&self, store: Option<SaveStore>) {
+        lock(&self.saved).disk = store.map(|store| {
+            Box::new(Disk {
+                store: Arc::new(store),
+                failed: Arc::default(),
+                worker: None,
+            })
+        });
+    }
+
+    pub(crate) fn finish_saves(&self) {
+        let disk = lock(&self.saved).disk.take();
+        if let Some(mut disk) = disk {
+            disk.drain(self);
+        }
+    }
+
+    pub(crate) fn foreground(self: &Arc<Self>, bytes: Result<Vec<u8>, Refusal>, wake: &Wake) {
+        let result = bytes.and_then(|bytes| {
+            let mut saves = lock(&self.saved);
+            let bytes = Arc::new(bytes);
+            saves.last = Some(bytes.clone());
+            match saves.disk.as_mut() {
+                Some(disk) => disk.submit(bytes, self, wake),
+                None => Ok(()),
             }
-            None => {
-                *lock(&self.saved) = Some(bytes.to_vec());
-                store.map(|store| store.keep(bytes))
-            }
-        };
-        if let Some(Err(why)) = written {
+        });
+        if let Err(why) = result {
             self.refuse(why);
             wake();
         }
     }
+
+    fn envelope(&self, bytes: &[u8], aside: Option<&Refusal>, wake: &dyn Fn()) {
+        // Only the frame thread submits saves. Readers can still take the
+        // newest capture while a lifecycle flush waits for the writer.
+        let disk = lock(&self.saved).disk.take();
+        if let Some(why) = aside {
+            lock(&self.aside).get_or_insert_with(|| bytes.to_vec());
+            self.refuse(why.clone());
+            wake();
+        } else {
+            lock(&self.saved).last = Some(Arc::new(bytes.to_vec()));
+        }
+        if let Some(mut disk) = disk {
+            disk.drain(self);
+            let written = if aside.is_some() {
+                disk.store.set_aside(bytes)
+            } else {
+                disk.store.keep(bytes)
+            };
+            report_write(written, &disk.failed, self, wake);
+            lock(&self.saved).disk = Some(disk);
+        }
+    }
+
     fn output(&self, value: Output, wake: &(dyn Fn() + Send + Sync)) {
         match value {
             Output::RecordReady => wake(),
@@ -174,7 +287,6 @@ pub struct AppleMetalHost {
     clocks: AppleClocks,
     status: Arc<Status>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    store: Option<SaveStore>,
 }
 
 #[cfg(target_vendor = "apple")]
@@ -187,6 +299,7 @@ impl AppleMetalHost {
         wake: Arc<dyn Fn() + Send + Sync>,
         store: Option<SaveStore>,
     ) -> Self {
+        status.install(store);
         let mut executor =
             exact_gpu_metal::MetalFrameExecutor::new(SURFACE).with_capabilities(capabilities);
         if let Some(host_layer) = host {
@@ -201,7 +314,6 @@ impl AppleMetalHost {
             clocks,
             status,
             wake,
-            store,
         }
     }
 }
@@ -294,8 +406,7 @@ impl FrameHost<exact_gpu_metal::MetalDevice> for AppleMetalHost {
     }
 
     fn envelope(&mut self, bytes: &[u8], aside: Option<&Refusal>) -> Result<(), Refusal> {
-        self.status
-            .envelope(bytes, aside, self.store.as_ref(), &*self.wake);
+        self.status.envelope(bytes, aside, &*self.wake);
         Ok(())
     }
 
@@ -469,7 +580,6 @@ mod headless {
         clocks: AppleClocks,
         status: Arc<Status>,
         wake: Arc<dyn Fn() + Send + Sync>,
-        store: Option<SaveStore>,
     }
 
     impl HeadlessHost {
@@ -479,6 +589,7 @@ mod headless {
             wake: Arc<dyn Fn() + Send + Sync>,
             store: Option<SaveStore>,
         ) -> Self {
+            status.install(store);
             Self {
                 pacer: HeadlessPacer {
                     clocks,
@@ -490,7 +601,6 @@ mod headless {
                 clocks,
                 status,
                 wake,
-                store,
             }
         }
         #[cfg(test)]
@@ -534,8 +644,7 @@ mod headless {
         }
         fn close_lost(&mut self, _device: &mut NullDevice) {}
         fn envelope(&mut self, bytes: &[u8], aside: Option<&Refusal>) -> Result<(), Refusal> {
-            self.status
-                .envelope(bytes, aside, self.store.as_ref(), &*self.wake);
+            self.status.envelope(bytes, aside, &*self.wake);
             Ok(())
         }
         fn output(&mut self, value: Output) {
@@ -631,4 +740,52 @@ mod headless {
             assert!(d.replies.is_empty() && d.replies.capacity() <= 4);
         }
     }
+}
+
+#[test]
+fn foreground_writes_coalesce_and_a_flush_orders_failures_and_retries() {
+    use std::fs;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let dir = std::env::temp_dir().join(format!("world-writer-{}", std::process::id()));
+    let store = SaveStore::open(&dir, "world").unwrap();
+    store.keep(b"old").unwrap();
+    let block = dir.join("world.save.partial");
+    fs::create_dir(&block).unwrap();
+    let status = Arc::new(Status::default());
+    status.install(Some(store));
+    let (failed, seen) = channel();
+    let (resume, wait) = channel();
+    let wait = Mutex::new(wait);
+    let wake: Wake = Arc::new(move || {
+        failed.send(()).unwrap();
+        lock(&wait).recv_timeout(Duration::from_secs(15)).unwrap();
+    });
+    status.foreground(Ok(vec![1]), &wake);
+    seen.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert!(status.take_refusal().is_some());
+    for turn in [2, 3] {
+        status.foreground(Ok(vec![turn]), &wake);
+    }
+    let pending = lock(&status.saved)
+        .disk
+        .as_ref()
+        .unwrap()
+        .worker
+        .as_ref()
+        .unwrap()
+        .pending
+        .clone();
+    assert_eq!(**lock(&pending).as_ref().unwrap(), [3]);
+    resume.send(()).unwrap();
+    status.envelope(&[4], None, &|| panic!("duplicate failure"));
+    assert_eq!(fs::read(dir.join("world.save")).unwrap(), b"old");
+    assert_eq!(status.saved().unwrap(), [4]);
+    assert!(status.take_refusal().is_none());
+    fs::remove_dir(block).unwrap();
+    status.foreground(Ok(vec![5]), &wake);
+    status.envelope(&[6], None, &|| panic!("retry failed"));
+    status.finish_saves();
+    assert_eq!(fs::read(dir.join("world.save")).unwrap(), [6]);
+    fs::remove_dir_all(dir).unwrap();
 }

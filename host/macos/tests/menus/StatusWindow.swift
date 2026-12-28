@@ -19,6 +19,12 @@ extension ExactMacAppDelegate {
       let pinItem = status.items[pin], let direct = pinItem.button,
       let tools = status.items[tray], let symbol = tools.button
     else { fatalError("no native buttons") }
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        precondition(
+          pinItem.expandedInterfaceDelegate == nil && tools.expandedInterfaceDelegate == nil)
+      }
+    #endif
     func press(_ name: String) {
       guard host.performAccessiblePress(find(name)) else { fatalError("press \(name)") }
     }
@@ -37,18 +43,25 @@ extension ExactMacAppDelegate {
     }
     guard let initial = tools.menu,
       initial.items.prefix(3).map(\.title) == ["Mute", "", "Pin message"],
-      initial.items.suffix(2).map(\.title) == ["Reset formatting", "Show window"],
+      initial.items.suffix(3).map(\.title) == ["Reset formatting", "Archive", "Show window"],
       initial.items[1].isSeparatorItem, initial.items[0].state == .off, initial.items[2].isEnabled
     else {
       fatalError(
         "status menu \(String(describing:tools.menu?.items)) rows \(collectAppContextMenuItems(scene,find("tools")))"
       )
     }
+    let archive = initial.items[initial.items.count - 2]
+    precondition(archive.image != nil && archive.accessibilityLabel() == "Folder Archive Personal")
+    if #available(macOS 14.4, *) { precondition(archive.subtitle == "Personal") }
+    #if compiler(>=6.4)
+      if #available(macOS 27, *) { precondition(archive.preferredImageVisibility == .visible) }
+    #endif
     if #available(macOS 14, *) {
       guard initial.presentationStyle == .regular, let palette = initial.items[3].submenu,
         palette.presentationStyle == .palette,
         palette.items.map(\.title) == ["Left", "Center", "Right"],
-        palette.items.allSatisfy({ $0.image != nil && $0.accessibilityLabel() == $0.title }),
+        palette.items.allSatisfy({ $0.image != nil }),
+        palette.items.map({ $0.accessibilityLabel() }) == ["Align left", "Center", "Right"],
         initial.items[4].submenu == nil
       else { fatalError("alignment palette \(initial.items)") }
       palette.presentationStyle = .regular

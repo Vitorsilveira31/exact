@@ -38,9 +38,14 @@ private final class ArtifactSheet: UIViewController {
 }
 
 private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandler {
+  /// Whether the app may hear a text, by the rules of the host library.
+  var admits: ((_ text: String, _ tapped: Bool) -> Bool)?
   var onEvent: ((String) -> Void)?
   private var start = 0.0
   private var count = 0
+  private var lastClick = 0.0
+  /// A tap counts for five seconds, as in Chromium, or until it has let one event through.
+  private var tappedAt = -Double.infinity
 
   func userContentController(
     _ userContentController: WKUserContentController,
@@ -48,16 +53,22 @@ private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandl
   ) {
     guard message.name == ExactSduiSessionBridge.artifactBridgeName else { return }
     guard message.frameInfo.isMainFrame else { return }
-    guard let body = message.body as? String,
-      body.utf8.count <= ExactSduiSessionBridge.maxArtifactEventBytes
-    else { return }
     let now = ProcessInfo.processInfo.systemUptime
+    if let click = message.body as? Double {
+      // A label passes a click on to its control. WebKit gives both the same time.
+      if click != lastClick { tappedAt = now }
+      lastClick = click
+      return
+    }
+    guard let body = message.body as? String else { return }
     if now - start >= 1 {
       start = now
       count = 0
     }
     count += 1
-    if count <= 64 { onEvent?(body) }
+    guard count <= 64, admits?(body, now - tappedAt < 5) == true else { return }
+    tappedAt = -.infinity
+    onEvent?(body)
   }
 }
 
@@ -91,7 +102,6 @@ public final class ExactSduiSessionBridge {
   fileprivate static let artifactBridgeName = "exactArtifactBridge"
   /// WebKit would treat a sandboxed about:blank as secure and give the document more interfaces.
   fileprivate static let artifactAddress = URL(string: "exact:document")!
-  fileprivate static let maxArtifactEventBytes = 4096
   private static let artifactRuleListId = "exact-sdui-artifact-jail"
   private static let artifactContentWorld = WKContentWorld.world(name: "exact-sdui-artifact")
   /// The document has the same call as on Android and reaches no message handler. The call raises an
@@ -103,10 +113,16 @@ public final class ExactSduiSessionBridge {
       },
     };
     """
+  /// It sends the time of each click by a person, also with a key or a screen reader. A click by the
+  /// document's own script is not trusted, and no listener of the document runs before this one.
+  ///
   /// Its count keeps an endless sender from filling the app's memory. It is on `window` because this
   /// script runs again after `document.open()`, which removes the listener. The handler counts too,
   /// because a document can get a new window from a `javascript:` address.
   private static let artifactListener = """
+    addEventListener("click", ({ isTrusted, timeStamp }) => {
+      if (isTrusted) webkit.messageHandlers.exactArtifactBridge.postMessage(timeStamp);
+    }, true);
     window.sent ??= { start: -1000, count: 0 };
     addEventListener("exactArtifactBridge", ({ detail: text }) => {
       if (typeof text !== "string" || text.length > 4096) return;
@@ -475,6 +491,9 @@ public final class ExactSduiSessionBridge {
 
   /// Present one ephemeral jailed `WKWebView` inside a `.medium()` / `.large()` detent sheet
   /// (`LLP 1020` §1–§2, `LLP 1210.000` D7). Never mounts live WebViews inside recycled chat rows.
+  ///
+  /// `onWidgetEvent` gets the JSON `{"action": text, "payload": object}` of the document, once for
+  /// each tap, and only for an action that `registerAction` names.
   public func presentArtifactSheet(
     from presenter: UIViewController,
     artifactId: String,
@@ -494,6 +513,7 @@ public final class ExactSduiSessionBridge {
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
 
     let handler = ArtifactScriptMessageHandler()
+    handler.admits = { [weak self] text, tapped in self?.admits(text, tapped) == true }
     handler.onEvent = onWidgetEvent
     scriptMessageHandler = handler
     config.userContentController.add(
@@ -584,6 +604,22 @@ public final class ExactSduiSessionBridge {
     if let raw {
       _ = exact_sdui_dismiss_artifact_sheet(raw)
     }
+  }
+
+  private func admits(_ text: String, _ tapped: Bool) -> Bool {
+    let status = withUtf8Bytes(text) { ptr, count in
+      exact_sdui_receive_artifact_event(raw, ptr, count, tapped)
+    }
+    let reason: String
+    switch status {
+    case Self.ok: return true
+    case Self.errProfileMismatch: reason = "no tap came before it"
+    case Self.errInvalidArg: reason = "registerAction does not name its action"
+    case Self.errBudgetExceeded: reason = "it is longer than 4096 bytes"
+    default: reason = #"it is not {"action": text, "payload": object}"#
+    }
+    NSLog("Dropped a text of the artifact: %@", reason)
+    return false
   }
 
   private func detachArtifactWebView() {

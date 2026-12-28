@@ -51,22 +51,35 @@ class LinkMenu: UIContextMenuInteraction {
         && live.hrefValue(self.id) == destination && root.node == menu.node
         && root.generation == menu.generation && self.navigationItem === item
     }
+    // Refresh from this opening without dispatching the context action again.
+    func present(
+      _ host: SessionView, _ link: LinkMenu, _ scene: Snapshot,
+      _ complete: ([UIMenuElement]) -> Void
+    ) {
+      let items = menuElements(host, scene, menu, of: link.id, valid: valid)
+      _ = OpenMenu(host, link, items) { [weak link] host in
+        guard let host, let link, let live = host.snapshot, valid(live) else { return (nil, []) }
+        return (link.title(host), menuElements(host, live, menu, of: link.id, valid: valid))
+      }
+      complete(items)
+    }
     let provider: Provider = { [weak host, weak self] complete in
       guard let host, let self, let current = host.snapshot, host.acknowledgement == nil,
         valid(current)
       else { return complete([]) }
       guard let (aim, value) = self.action(host, point) else {
-        return complete(menuElements(host, current, menu, of: self.id, valid: valid))
+        return present(host, self, current, complete)
       }
       guard let target = current.nativeTarget(aim),
         host.postNativeInput(target, .contextmenu, value: value)
       else { return complete([]) }
       // A repeated aim may succeed without changing any row.
-      host.runPosted(shown: true, immediately: host.canResolveMenuNow) { [weak host] delivered in
-        guard delivered, let host, let applied = host.snapshot, valid(applied) else {
+      host.runPosted(shown: true, immediately: host.canResolveMenuNow) {
+        [weak host, weak self] delivered in
+        guard delivered, let host, let self, let applied = host.snapshot, valid(applied) else {
           return complete([])
         }
-        complete(menuElements(host, applied, menu, of: self.id, valid: valid))
+        present(host, self, applied, complete)
       }
     }
     let preview = PreviewID { [weak self] link, scene in link === self && valid(scene) }
@@ -114,11 +127,19 @@ class LinkMenu: UIContextMenuInteraction {
   }
 
   func source(_ host: SessionView) -> ExactSceneNode? {
-    guard let control = view as? UIControl, control.window != nil, control.isEnabled,
-      host.views[id] === control, let snapshot = host.snapshot,
-      snapshot.acceptsTarget(id, generation: generation),
+    guard let view, view.window != nil, (view as? UIControl)?.isEnabled != false,
+      host.views[id] === view, let snapshot = host.snapshot,
       let binding: ExactSceneContextMenu = snapshot.row(id, .contextmenu)
     else { return nil }
+    if view is UIControl {
+      guard snapshot.acceptsTarget(id, generation: generation) else { return nil }
+    } else {
+      // A plain row receives context events without accepting a control press.
+      guard let row = snapshot.node(id), row.generation == generation, !snapshot.inert(id),
+        row.flags & (SceneFlag.nativeContextMenu | SceneFlag.disabled)
+          == SceneFlag.nativeContextMenu
+      else { return nil }
+    }
     return snapshot.node(binding.target)
   }
 
@@ -132,7 +153,6 @@ class LinkMenu: UIContextMenuInteraction {
 
 @MainActor
 func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {
-  guard view is UIControl else { return }
   let current = view.interactions.first { $0 is LinkMenu } as? LinkMenu
   let binding: ExactSceneContextMenu? = node.flatMap { node in
     host.snapshot.flatMap { holdMenu($0, node.node) == nil ? $0.row(node.node, .contextmenu) : nil }

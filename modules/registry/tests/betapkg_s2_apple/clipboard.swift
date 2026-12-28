@@ -20,6 +20,8 @@ final class ExactClipboardModule {
   var localOnly: Bool?
   var item: [String: Any]?
 
+  func discardCopy() {}
+
   func setItems(_ items: [[String: Any]], options: [UIPasteboard.OptionsKey: Any]) {
     localOnly = options[.localOnly] as? Bool
     item = items.first

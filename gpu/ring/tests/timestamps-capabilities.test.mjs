@@ -177,6 +177,25 @@ test('RingDevice.capabilities maps granted features and recover fails closed if 
   device.free();
 });
 
+test('recovery preserves granted storage formats even though they have no wire capability bit', async () => {
+  const first = mockGpu(['texture-formats-tier1']);
+  let next = mockGpu([]);
+  const device = new RingDevice(first.raw, { request: async () => next.raw });
+  try {
+    for (const format of ['R8Unorm', 'Rg16Float', 'R32Uint']) assert(device.supportsStorageWrite(format));
+    assert(!device.supportsStorageWrite('Bc4RUnorm'));
+    first.raw.destroy();
+    await device.lost();
+    await assert.rejects(() => device.recover(), /lacks granted capabilities/);
+    assert(next.isDestroyed());
+    assert.equal(device.generation(), 1);
+    next = mockGpu(['texture-formats-tier1']);
+    await device.recover();
+    assert(device.supportsStorageWrite('Rg16Float'));
+    assert.equal(device.generation(), 2);
+  } finally { device.free(); }
+});
+
 async function runTimestampCheck(seedDropNanos = false) {
   const g = mockGpu(['timestamp-query'], {
     ticksByPass: i => i === 0 ? [1000n, 1750n] : [5000n, 4900n], // pass 1 valid 750ns, pass 2 non-monotonic -> null

@@ -5,7 +5,7 @@
 //! select the path reader for a static device product.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use exact_plan::{ArmsId, BindingKind, NodesId, Opcode, Plan, RegionKind, RegionsRow};
 use exact_svg_parse::{
@@ -258,11 +258,40 @@ struct Definition {
     used: bool,
 }
 
+type Definitions<'a> = BTreeMap<&'a str, BTreeMap<Option<ArmsId>, Definition>>;
+
+// Each loop or conditional arm has its own definitions. Stop at the svg even
+// when the entire drawing stands inside a loop.
+fn scope(plan: &Plan, (arm, mut parent): loops::Place) -> Option<ArmsId> {
+    let mut scope = arm;
+    while let Some(site) = parent {
+        let node = plan.node(site);
+        if node.node_type == NodeType::Svg as u8 {
+            return None;
+        }
+        (scope, parent) = (node.arm, node.parent);
+    }
+    scope
+}
+
+fn definition<'d>(plan: &Plan, defs: &'d mut Definitions<'_>, site: u32, id: &str) -> Option<&'d mut Definition> {
+    let named = defs.get_mut(id)?;
+    let mut place = inside(site);
+    loop {
+        let arm = scope(plan, place);
+        if named.contains_key(&arm) {
+            return named.get_mut(&arm);
+        }
+        let region = plan.region(plan.arm(arm?).region);
+        place = (region.arm, region.parent);
+    }
+}
+
 #[derive(Default)]
 struct Scratch<'a> {
     refusals: Vec<Refusal>,
     record: Record,
-    definitions: std::collections::BTreeMap<&'a str, Definition>,
+    definitions: Definitions<'a>,
     references: Vec<(u32, Option<u16>, StyleId, String)>,
     /// Gradient references in reading order, and the nodes each paints.
     paints: Vec<(u32, StyleId, String)>,
@@ -418,7 +447,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                             ),
                         }
                     }
-                    _ => self.refuse(site, "a viewBox bound to state", "Write the viewBox as a literal"),
+                    _ => self.refuse(site, "a viewBox bound to state", "Write the viewBox as a literal and compute the points in its units, as in d=`M${x - panX} ${y}`"),
                 },
                 Some(PropId::PreserveAspectRatio) => match v {
                     Value::Str(s) => match aspect(s) {
@@ -509,7 +538,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut definitions = std::mem::take(&mut self.scratch.definitions);
         for (site, target, style, id) in std::mem::take(&mut self.scratch.references) {
             let kind = if style == StyleId::SvgMask { NodeType::SvgMask } else { NodeType::SvgClipPath };
-            let Some(def) = definitions.get_mut(id.as_str()).filter(|d| d.kind == kind) else {
+            let Some(def) = definition(self.plan, &mut definitions, site, &id).filter(|d| d.kind == kind) else {
                 self.bad_clip(site, style, &format!("with missing {} {id:?}", kind.svg_tag().unwrap()));
                 continue;
             };
@@ -528,7 +557,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             }
             clips.insert(index, def.shapes.clone());
         }
-        for (id, def) in definitions {
+        for (id, def) in definitions.into_iter().flat_map(|(id, defs)| defs.into_values().map(move |d| (id, d))) {
             if !def.used {
                 self.refuse_binding(
                     def.site,
@@ -565,15 +594,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let supported =
             matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse);
         let gradient = matches!(ty, NodeType::SvgLinearGradient | NodeType::SvgRadialGradient);
-        if self.scratch.in_loop && (container || gradient) {
-            return self.refuse(
-                site,
-                format!("<{}> inside a loop", ty.svg_tag().unwrap()),
-                "Write the definition once, beside the loop",
-            );
-        }
         if gradient && clip.is_none() && self.catalogue == Catalogue::Uikit {
-            return self.gradient(site, ty, inherited);
+            let rows = self.scratch.record.rows.len();
+            self.gradient(site, ty, inherited);
+            self.check_definition_rows(site, rows);
+            return;
         }
         if clip.is_some() && (!supported || ty == SvgGroup) {
             return self.refuse(site, "a definition containing more than plain shapes", "Use literal shape geometry");
@@ -737,6 +762,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         let rows = self.scratch.record.rows.len();
         let mut paint = self.paint(site, &b, inherited);
+        if definition {
+            self.check_definition_rows(site, rows);
+        }
         let list = self.transitions(site, ty, definition);
         paint.motion = Self::paint_motion(&b, &list, inherited.motion);
         let outline_motion = self.outline_motion(site, ty, &b, radius, &list);
@@ -974,7 +1002,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let problem = match name {
             Some(id) if !id.is_empty() => {
                 let definition = Definition { site, kind, shapes, gradient, used: false };
-                if self.scratch.definitions.insert(id, definition).is_none() {
+                let named = self.scratch.definitions.entry(id).or_default();
+                if named.insert(scope(self.plan, inside(site)), definition).is_none() {
                     return;
                 }
                 format!("duplicate id {id:?}")
@@ -983,6 +1012,17 @@ impl<'a, const META: bool> Lowering<'a, META> {
         };
         let fix = "Give each definition a unique literal id";
         self.refuse_binding(site, BindingKind::Prop, PropId::Id as u16, problem, fix);
+    }
+
+    // Definitions have no part template to supply a row when an arm mounts.
+    fn check_definition_rows(&mut self, site: u32, before: usize) {
+        if self.scratch.in_loop && self.scratch.record.rows.len() > before {
+            self.refuse(
+                site,
+                "a paint that needs a live value inside a repeated or conditional SVG definition",
+                "Use a literal colour, or set color on a group around the gradient and its shapes and use stop-color=\"currentColor\"",
+            );
+        }
     }
 
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {

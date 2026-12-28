@@ -141,10 +141,12 @@ fn a_drawing_follows_the_appearance_and_the_contrast_of_its_view() {
     use std::{fs, process::Command};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    let plan = contract::compile(DRAWING).unwrap();
+    let drawing = DRAWING.replace("  view:", "  state on = true\n  view:")
+        + "      rect width=20 height=20 fill=(on ? \"-exact-secondary-label\" : \"#abcdef\")\n";
+    let plan = contract::compile(&drawing).unwrap();
     let bytes = exact_vector::bake_uikit(&plan).unwrap();
     fs::write(path.join("drawing"), &bytes[12..]).unwrap();
-    let colours = swift(&exact_vector::uikit_system_colors(&plan));
+    let colours = swift(&vectors(&plan));
     fs::write(path.join("colours.swift"), colours).unwrap();
     let sdk = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
@@ -188,4 +190,77 @@ fn a_drawing_follows_the_appearance_and_the_contrast_of_its_view() {
     build("draw", &["-D", "VECTOR_SYSTEM_COLOURS"]);
     // A reader without the colours refuses the drawing.
     build("refuse", &[]);
+}
+
+#[test]
+fn a_bound_fill_keeps_the_role_even_when_a_literal_has_the_same_pair() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_core_plan::{native_tables::NativeTables, StyleColumn};
+    use exact_engine_api::{
+        Acknowledgement, Answered, Engine, Event, Measurement, Metrics, Question, StyledPlatform,
+        Verdict, Viewport,
+    };
+    struct Text;
+    impl StyledPlatform for Text {
+        fn measure(&self, _: &Measurement<'_>) -> Metrics {
+            Metrics::new(40., 20., 15.)
+        }
+    }
+    let plan = contract::compile(r##"theme:
+  ink="-exact-secondary-label"
+component App:
+  state system = false
+  action toggle:
+    system = !system
+  view:
+    column:
+      svg width=20 height=20:
+        rect testId="sample" width=20 height=20 fill=(system ? "ink" : "light-dark(#3c3c4399, #ebebf599)")
+      button "Toggle" press=toggle testId="toggle"
+"##).unwrap();
+    let id = role("-exact-secondary-label");
+    let product = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(product.contains(&format!("VectorColor::Role({id})")));
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 390.,
+            height: 844.,
+            font: 17.,
+        },
+        platform: Box::new(Text),
+        column: StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic_images(inputs.column);
+    links.native = Some(&NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::selected(plan.clone(), 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut find = |id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("{id}")
+        };
+        node
+    };
+    let (sample, toggle) = (find("sample"), find("toggle"));
+    let literal = (1, 0x3c3c4399, 0xebebf599);
+    for (step, expected) in [literal, (2, id.into(), id.into()), literal]
+        .into_iter()
+        .enumerate()
+    {
+        if step != 0 {
+            assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        if let Some(revision) = engine.take_revision().unwrap() {
+            let header = &revision.header;
+            let seen = Acknowledgement::new(header.session, header.revision, header.generation);
+            assert_eq!(engine.acknowledge(seen), Verdict::Accepted);
+        }
+        let rows = engine.image_and_vector_rows().unwrap().1;
+        assert_eq!(
+            rows.iter().find(|row| row.node == sample).unwrap().fill,
+            expected
+        );
+    }
+    assert_eq!(vectors(&plan), BTreeSet::from([id]));
 }

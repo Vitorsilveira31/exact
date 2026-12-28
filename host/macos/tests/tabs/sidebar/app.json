@@ -1,1 +1,1 @@
-{ "app": { "name": "Sidebar", "id": "org.exact.sidebar" } }
+{ "app": { "name": "Sidebar", "id": "org.exact.sidebar" }, "host": { "macos": { "window": { "minHeight": 360 } } } }

@@ -25,7 +25,9 @@ The published guide is `docs/site/pages/sdui.md` (`/docs/examples/sdui`).
    - Launches an interactive orbital double-pendulum `<canvas>` on a separate sandbox origin with
      a CSP that allows no request (`connect-src 'none'`), `<= 60%` viewport height clamping on Web and
      Android (medium and large sheet detents on iOS), `WidgetEvent` posting of at most 4 KiB on
-     Web and iOS (the standalone Android Java demo omits the JS bridge listener), and an in-sandbox
+     Web and iOS (the standalone Android Java demo omits the JS bridge listener). The iOS sheet and
+     that of `sdui/android/ExactSduiBridge.kt` pass one registered event for each tap and drop plain
+     text. The artifact also has an in-sandbox
      exfiltration probe (`fetch` + `localStorage`). The CSP does not cover WebRTC. Only the iOS sheet
      and `sdui/android/ExactSduiBridge.kt` remove it, so in the Web frame and the Java demo an
      artifact can reach a server.

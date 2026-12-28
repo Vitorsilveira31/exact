@@ -201,6 +201,7 @@ pub(crate) fn unreachable(
                 None => {
                     found.push(Found {
                         parameter: row.parameter,
+                        role: role("AccentColor") == Some(set),
                         span: set,
                         line: first.line,
                         parts: Vec::new(),
@@ -254,6 +255,8 @@ pub(crate) fn unreachable(
 /// host and control that does not honour it.
 struct Found<'t> {
     parameter: &'static str,
+    /// The design's `AccentColor` sets it.
+    role: bool,
     span: Span,
     line: u32,
     parts: Vec<Part<'t>>,
@@ -300,7 +303,16 @@ impl Found<'_> {
                 )
             }
         };
-        format!("{body} (the first at line {}){}", self.line, self.stop())
+        // A token of another name reaches no control, so it promises nothing on one.
+        let instead = match self.role {
+            true => ". The other controls take it, so leave it if the platform's look is fine on these; for a colour of your own boxes and text alone, name the token otherwise, as in `brand.accent`",
+            false => "",
+        };
+        format!(
+            "{body} (the first at line {}){instead}{}",
+            self.line,
+            self.stop()
+        )
     }
 
     /// What ships each native target and how to stop. An app made by

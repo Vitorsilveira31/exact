@@ -3,18 +3,13 @@ import UIKit
 // Resolve names when the mounted tree changes. A scroll callback visits only
 // the consumers of that scroller, including siblings reached through a scope.
 @MainActor final class ScrollTimelines: NSObject {
-  private struct Binding {
-    let timeline: MotionTimeline
-    let specs: [MotionAnimSpec]
-  }
-
-  private var rows: [UInt32: Binding] = [:]
+  private var rows: [UInt32: TimelineBinding] = [:]
   private var targets: [UInt32: [(node: UInt32, view: ViewTimeline?)]] = [:]
   private weak var session: SessionView?
   private let delegated = NSHashTable<UIScrollView>.weakObjects()
 
   func update(_ id: UInt32, _ timeline: MotionTimeline?, _ enter: [MotionAnimSpec]) -> Bool {
-    rows[id] = timeline.map { Binding(timeline: $0, specs: enter) }
+    rows[id] = timeline.map { TimelineBinding(timeline: $0, specs: enter) }
     return (timeline?.consumer ?? 0) != 0
   }
 
@@ -58,37 +53,8 @@ import UIKit
         self, selector: #selector(preferenceChanged(_:)),
         name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
-    func scopes(_ id: UInt32, _ name: UInt32) -> Bool {
-      guard let scope = rows[id]?.timeline.scope else { return false }
-      return scope.first == 0 || scope.contains(name)
-    }
-    // A name exported by two descendants is inactive. A nested scope
-    // shields its own sources from an outer scope with the same name.
-    var exported: [UInt32: [UInt32: [UInt32]]] = [:]
+    let resolve = timelineResolver(rows, snapshot)
     targets.removeAll(keepingCapacity: true)
-    for (id, row) in rows where row.timeline.source != 0 {
-      let name = row.timeline.source
-      var parent = snapshot.parent(id)
-      while let node = UInt32(exactly: parent) {
-        if scopes(node, name) {
-          exported[node, default: [:]][name, default: []].append(id)
-          break
-        }
-        parent = snapshot.parent(node)
-      }
-    }
-    func resolve(_ id: UInt32, _ name: UInt32) -> UInt32? {
-      var cursor = Int64(id)
-      while let node = UInt32(exactly: cursor) {
-        if rows[node]?.timeline.source == name { return node }
-        if scopes(node, name) {
-          guard let ids = exported[node]?[name], ids.count == 1 else { return nil }
-          return ids[0]
-        }
-        cursor = snapshot.parent(node)
-      }
-      return nil
-    }
     withoutMotionActions {
       for (id, row) in rows where row.timeline.consumer != 0 {
         let view = ViewTimeline(row.timeline.consumer, id, session, snapshot)
@@ -113,10 +79,7 @@ import UIKit
       releaseDelegates()
       for id in targets.keys {
         if rows[id]?.timeline.drag == true {
-          let offset =
-            gestureMotionPose(session, id)?.transform.offset
-            ?? gestureMotionTarget(session, id)?.offset ?? .zero
-          follow(id, offset, host, session)
+          follow(id, gestureDragOffset(session, id), host, session)
         } else if let scroll = session.views[id] as? UIScrollView {
           seek(id, scroll, host, session)
         }
@@ -130,13 +93,8 @@ import UIKit
     let at = Double(source.horizontal ? offset.x : offset.y)
     for (node, _) in consumers {
       guard let row = rows[node] else { continue }
-      let t = row.timeline
-      let (a, b) = (Double(t.start), Double(t.end))
-      // A range that descends runs forwards as the drag moves left or up.
-      let progress = a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
-      // A drag has no length to take a percentage of.
       host.seek(
-        node, specs: row.specs, progress: t.percentMask == 0 ? progress : nil, byFinger: true,
+        node, specs: row.specs, progress: row.timeline.dragProgress(at), byFinger: true,
         on: session)
     }
   }

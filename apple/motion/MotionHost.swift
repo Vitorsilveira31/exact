@@ -1222,8 +1222,7 @@ final class MotionHost: NSObject {
           before = spec.finalBefore
           directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
         } else {
-          let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)
-          let time = spec.infinite ? max(0, Double(spec.delayMs) / 1000) : progress * end
+          let time = spec.timelineTime(progress)
           before = spec.beforeFlag(at: time)
           directed = Self.directedProgress(spec, atLocalTime: time)
         }

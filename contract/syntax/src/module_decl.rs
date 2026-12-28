@@ -59,6 +59,8 @@ pub struct ModuleDecl {
     pub handler: Option<String>,
     /// A live source: the module announces when its answer changes.
     pub live: bool,
+    /// A finite read from an app module whose provider declares no network access.
+    pub local_read: bool,
     /// Whether a call may show the platform's prompt: `always`,
     /// `when-prompt` (a source, while the state is `prompt`) or `never`.
     pub request: String,

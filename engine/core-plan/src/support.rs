@@ -277,7 +277,10 @@ pub(crate) fn lookup_for(
         "style.symbol_effect" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
-        "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"
+        "style.content_transition"
+        | "style.font_variant_caps"
+        | "style.symbol_variant"
+        | "style.allows_tightening"
             if !apple =>
         {
             None
@@ -308,13 +311,13 @@ pub(crate) fn lookup_for(
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
-        // The Android canvas and the GTK window follow a drag but no scroller.
+        // AppKit, Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
         | "style.drag_timeline"
-            if !uikit && !canvas && host != crate::AdmissionHost::Gtk =>
+            if !apple_canvas && host != crate::AdmissionHost::Gtk =>
         {
             None
         }
@@ -367,6 +370,8 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
 pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
+/// What an action asks of a point, which a host that shows the engine's own layout answers.
+pub const POINT_KEYS: [&str; 2] = ["stdlib.elementFromPoint", "stdlib.elementsFromPoint"];
 /// The rows that show in a list, which a host answers from its own scroll reports.
 pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";
 
@@ -381,10 +386,15 @@ pub(crate) fn node(id: u8) -> Option<Lower> {
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     if let Some(name) = key.strip_prefix("stdlib.") {
         return exact_plan::Stdlib::from_name(name)
-            // Only a host that reports scrollers and reads fields answers these two.
+            // Only a host that reports scrollers and reads fields answers these.
             .filter(|f| {
-                use exact_plan::Stdlib::{RangeFrame, ScrollMetrics};
-                !matches!(f, RangeFrame | ScrollMetrics) && exact_core_eval::calls::supports(*f)
+                use exact_plan::Stdlib::{
+                    ElementFromPoint, ElementsFromPoint, RangeFrame, ScrollMetrics,
+                };
+                !matches!(
+                    f,
+                    ElementFromPoint | ElementsFromPoint | RangeFrame | ScrollMetrics
+                ) && exact_core_eval::calls::supports(*f)
             })
             .map(|_| Literal);
     }

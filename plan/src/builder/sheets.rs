@@ -1,6 +1,14 @@
 use super::*;
 
 impl PlanBuilder {
+    /// Record an explicit logical position for a modal sheet.
+    pub fn route_sheet_placement(&mut self, route: RoutesId, word: &str) {
+        let placement = self.str(word);
+        self.plan
+            .route_sheet_placements
+            .push(RouteSheetPlacementsRow { route, placement });
+    }
+
     /// Request form or page sizing for a modal sheet (LLP 1212 D3).
     pub fn route_sheet_size(&mut self, route: RoutesId, form: bool, width: Option<f64>) {
         self.plan

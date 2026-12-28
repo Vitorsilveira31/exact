@@ -982,12 +982,28 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
       button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : picked == "date" ? "priority" : "automatic") testId="open"
       column id="m" role="menu" popover="auto" aria-label=`Sorting by ${picked}` testId="menu":
         row role="group" aria-label="Library" testId="library":
-          button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title"
+          button press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title" flex-direction=(picked == "date" ? "column" : "row"):
+            text "Title"
+            text "A to Z"
           hr testId="rule"
-          button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date"
+          button press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date":
+            text "Date"
+            text "Newest"
+            image "symbol:sf/calendar" alt=""
         column role="group" aria-labelledby="mine" testId="presets":
           text "Your presets" id="mine"
-          button "Any" press=pick("any") popovertarget="m" popovertargetaction="hide" testId="any"
+          button press=pick("any") popovertarget="m" popovertargetaction="hide" testId="any" appearance="none" flex-direction="row":
+            image "symbol:sf/folder" alt="Folder"
+            text "Any"
+            text "folder"
+        button popovertarget="n" testId="more" flex-direction="row":
+          text "Other"
+          text "orders"
+      column id="n" role="menu" popover="auto":
+        button "Size" press=pick("size") popovertarget="n" popovertargetaction="hide"
+      button press=pick("title") testId="outside" flex-direction="row":
+        text "First"
+        text "Second"
 "#;
     for (from, to) in [
         ("action=\"hide\" testId=\"date\"", "action=\"show\""),
@@ -1030,6 +1046,19 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         h.scene.row::<exact_scene::Text>(heading).unwrap().1,
         "Your presets"
     );
+    let any = h.node("any");
+    assert_eq!(
+        h.scene.item(any).unwrap().node.kind,
+        exact_scene::Kind::Pressable as u32
+    );
+    // Only a written row joins two texts. The symbol after the texts of a block does not.
+    let horizontal = |h: &mut Host, id: &str| {
+        let node = h.node(id);
+        let face = h.scene.row::<exact_scene::ButtonFace>(node);
+        face.is_some_and(|(face, _)| face.flags & 256 != 0)
+    };
+    assert!(horizontal(&mut h, "any") && horizontal(&mut h, "more"));
+    assert!(!horizontal(&mut h, "outside"));
     for (choice, order) in [("title", 1), ("date", 2), ("any", 0), ("title", 1)] {
         let row = h.node(choice);
         assert_eq!(h.scene.row::<DialogPart>(row).unwrap().0.owner, menu);
@@ -1037,6 +1066,8 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         h.apply(&Op::Present);
         let opener = h.scene.row::<Invocation>(open).unwrap().0;
         assert_eq!((opener.target, opener.menu_order), (menu, order));
+        assert!(!horizontal(&mut h, "date"));
+        assert_eq!(horizontal(&mut h, "title"), choice != "date");
         assert_eq!(h.scene.name(menu), Some(format!("Sorting by {choice}")));
         assert_eq!(h.scene.name(open).as_deref(), Some("Sort"));
     }
@@ -1211,8 +1242,13 @@ component App:
 fn rows_and_a_button_share_one_menu_that_waits_for_them() {
     use crate::failure_tests::{Host, Op};
     use exact_scene::{ContextMenu, DialogPart, Invocation};
-    for place in ["inside", "around"] {
-        let source = shared_menu_app(place);
+    for (place, opener) in [
+        ("inside", r#"link href="/detail""#),
+        ("around", r#"link href="/detail""#),
+        ("inside", "row"),
+        ("around", "column"),
+    ] {
+        let source = shared_menu_app(place).replace(r#"link href="/detail""#, opener);
         let plan = contract::compile(&source).unwrap();
         let mut h = Host::new(&plan);
         h.apply(&Op::Open("/"));

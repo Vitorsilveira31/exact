@@ -179,6 +179,22 @@ pub(super) fn face<const HARDWARE: bool>(
                 finish::<HARDWARE>(frame, batch, native);
                 draw_face(frame, radii);
             }
+            if kind == Kind::Switch {
+                let row = view.snapshot.row::<Authored>(id);
+                let on = row.is_some_and(|(row, _)| row.state & state::CHECKED != 0);
+                let track = bounds.inset([2; 4]);
+                let width = track.h.min(track.w / 2);
+                let x = track.x + if on { track.w - width } else { 0 };
+                let thumb = Rect::new(x, track.y, width, track.h);
+                let thumb = grid.rect(thumb.mirror(bounds, flags & flag::LAYOUTRTL != 0));
+                let corners = grid.radii([(width / 2, width / 2); 4]);
+                let queue = |quads: &mut Vec<Quad>| solid(quads, thumb, corners, clip, edge);
+                if !HARDWARE || !batch.as_deref_mut().is_some_and(queue) {
+                    finish::<HARDWARE>(frame, batch, native);
+                    frame.fill(thumb, corners, clip, edge);
+                }
+                return CONTROL_RADII;
+            }
             let label = label(view.snapshot, id);
             #[cfg(feature = "artwork")]
             let bounds = artwork::icon::<HARDWARE>(

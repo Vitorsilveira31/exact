@@ -20,6 +20,8 @@ component App:
         svg width=24 height=24 viewBox="0 0 24 24" stroke="currentColor" stroke-width=2 fill="none" testId="plus" aria-label="Add":
           path d="M12 5v14M5 12h14"
         image "symbol:sf/star.fill" width=24 height=24 aria-label="Favorite" testId="star"
+      row:
+        text (heavy ? "100" : "99") aria-label=(heavy ? "Goal 100" : "Goal 99") font-size=22 font-weight=(heavy ? 700 : 400) font-variant-numeric="tabular-nums" -exact-content-transition="numeric" testId="goal"
       button press=toggle testId="switch":
         text (heavy ? "Regular" : "Heavy") testId="caption"
       text "Title" role="heading" font-size=31 font-weight=(heavy ? 700 : 400) testId="heading"

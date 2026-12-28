@@ -3,7 +3,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {until, webPublisher} from './support/browser.mjs';
 import {site} from './adoption/sites.mjs';
 
 const cli=webPublisher(process.env.EXACT_WEB_PUBLISHER);
@@ -744,9 +744,10 @@ test.each(engines)('%s: changing Markdown and its field keep the lists, quotes a
 
 test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the rest stays source',async engine=>{
   const app=mkdtempSync(join(tmpdir(),'exact-long-markdown-')),out=join(app,'site');
-  // Fills `limit` bytes, with `end` as the last of them.
-  const fill=(limit,end)=>'p'.repeat(limit-end.length-1)+'\n'+end;
-  const windows=fill(16384,'a\r\n\r\n\r\n')+'z',blank='\r\n'+'b'.repeat(16384);
+  const limit=65536;
+  // Fills the limit, with `end` as its last bytes.
+  const fill=end=>'p'.repeat(limit-end.length-1)+'\n'+end;
+  const windows=fill('a\r\n\r\n\r\n')+'z',blank='\r\n'+'b'.repeat(limit);
   let browser,server;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
@@ -795,16 +796,16 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     await put('**ready**');
     await live.getByText('ready',{exact:true}).waitFor();
 
-    // 1,000 items of four pieces each are within both limits.
+    // 1,000 items of four pieces each are within the limit.
     await put(Array(1000).fill('- **b** it').join('\n'));
     expect([await items(),await live.locator('li').count()]).toEqual([1000,1000]);
     expect([await text(field),await text(live)].some(s=>s.includes('**'))).toBe(false);
 
-    // The limit counts the 9 bytes of a line, not its 5 units.
-    const line='- 日本\n',full=line.repeat(2300)+'\n**end**';
+    // The limit counts the 123 bytes of a line, not its 43 units.
+    const words='日本'.repeat(20),line='- '+words+'\n',full=line.repeat(600)+'\n**end**';
     await put(full);
-    const cut=Math.floor(16384/9);
-    expect([await items(),await live.locator('li').count()]).toEqual([2300,cut]);
+    const cut=Math.floor(limit/123);
+    expect([await items(),await live.locator('li').count()]).toEqual([cut,cut]);
     const rest=full.slice(cut*line.length);
     expect(await live.evaluate(n=>[n.lastElementChild.tagName,n.lastElementChild.textContent])).toEqual(['DIV',rest]);
     // A selection across the end of the formatted part keeps its source offsets.
@@ -816,18 +817,18 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     });
     const at=cut*line.length;
     await page.waitForFunction(()=>document.querySelector('[data-testid=selected]').textContent);
-    expect(await text(page.getByTestId('selected'))).toBe(`${at-line.length+2}/${at+3} 日本\n- 日`);
+    expect(await text(page.getByTestId('selected'))).toBe(`${at-line.length+2}/${at+3} ${words}\n- 日`);
 
-    // The field stops at 64 KiB. Its last lines stay editable source.
+    // The last lines of the field stay editable source.
     const long='- **b** it\n'.repeat(6000)+'**end**';
     await put(long);
-    const drawn=Math.floor(65536/11);
+    const drawn=Math.floor(limit/11);
     expect(await items()).toBe(drawn);
     expect(await field.evaluate(n=>[...n.children].at(-1).textContent)).toBe('**end**');
     await page.keyboard.type('!');
     expect(await field.evaluate(n=>[n.value,n.selectionStart])).toEqual([long+'!',long.length+1]);
     // One line over the limit has no whole line to format.
-    await put('**a** '+'b'.repeat(16384));
+    await put('**a** '+'b'.repeat(limit));
     expect(await live.evaluate(n=>[n.childElementCount,n.textContent.slice(0,6)])).toEqual([0,'**a** ']);
 
     // A table has no limit of its own. Filling short rows has one.
@@ -843,9 +844,9 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
 
     // The break before the rest is outside a table and the marker of an item.
     const tail=node=>node.evaluate(n=>[n.querySelector('table')?.textContent,n.lastElementChild.textContent]);
-    await put(fill(65536,'| a | b |\n|---|---|\n')+'| 1 | 2 |');
+    await put(fill('| a | b |\n|---|---|\n')+'| 1 | 2 |');
     expect(await tail(table)).toEqual(['ab','| 1 | 2 |']);
-    await put(fill(16384,'- a\n- \n')+'- b');
+    await put(fill('- a\n- \n')+'- b');
     expect(await live.locator('li').last().evaluate(n=>[n.firstElementChild.textContent,n.textContent])).toEqual(['','\n']);
     // Blank lines at the limit belong to the rest, also with CRLF.
     await page.getByRole('button',{name:'Windows'}).click();
@@ -854,20 +855,71 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     await page.getByRole('button',{name:'Blank'}).click();
     expect(await live.evaluate(n=>[n.childElementCount,n.textContent.slice(0,3)])).toEqual([0,'\r\nb']);
     // A part that shows nothing, here an opening fence, leaves the rest whole.
-    await put('```\n'+'b'.repeat(16384));
-    expect(await text(live)).toBe('\n'+'b'.repeat(16384));
+    await put('```\n'+'b'.repeat(limit));
+    expect(await text(live)).toBe('\n'+'b'.repeat(limit));
     // A preview without words before the limit shows the source and has no title.
     const preview=page.getByTestId('preview');
     for(const start of ['\n','```\n']){
       await put('Title');
       expect(await preview.getAttribute('title')).toBe('Title');
-      await put(start+'b'.repeat(65536));
+      await put(start+'b'.repeat(limit));
       expect((await text(preview)).slice(0,start.length+1)).toBe(start+'b');
       expect(await preview.getAttribute('title')).toBe(null);
     }
     expect(errors).toEqual([]);
   }finally{
     server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test.each(engines)('%s: a page without a field draws links and tables, and a development page names a link that is off',async engine=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-read-links-')),out=join(app,'site');
+  const body='## Trail\n\n[Map](https://example.org/map)\n\n| a |\n|---|\n| b |';
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Reader',app:{name:'Reader',id:'dev.exact.reader'},
+      data:['markdown-links','markdown-source-selection','markdown-tables'],web_live_markdown:true}));
+    browser=await suiteBrowser(engine);
+    const on=' data-markdown-links="true" data-markdown-tables="true" data-markdown-source-selection="true"';
+    for(const [options,dev] of [['',false],['',true],[on,true]]){
+      writeFileSync(join(app,'app.contract'),`component App:
+  state body = ""
+  state at = ""
+  action open:
+    body = ${JSON.stringify(body)}
+  action pick(s: Selection):
+    at = body.slice(s.start)
+  view:
+    column:
+      button "Open" press=open
+      text body testId="body" markup="markdown" selectionchange=pick${options}
+      text at testId="at"
+      text body testId="again" markup="markdown"${options}
+`);
+      const built=Bun.spawnSync([cli,'--static-web','build',app,...dev?['--dev']:[],'--out',out,'--json']);
+      expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+      const page=await browser.newPage(),said=[];
+      page.setDefaultTimeout(4000);
+      page.on('pageerror',e=>said.push(e.message));
+      page.on('console',m=>{if(m.type()==='warning')said.push(m.text());});
+      await page.goto('file://'+out+'/index.html');
+      await page.getByRole('button',{name:'Open'}).click();
+      const text=page.getByTestId('body');
+      if(options){
+        await text.getByRole('heading',{name:'Trail'}).waitFor();
+        expect(await text.getByRole('link',{name:'Map'}).getAttribute('href')).toBe('https://example.org/map');
+        expect(await text.locator('td').textContent()).toBe('b');
+        // A click reports its place in the source.
+        await text.getByRole('heading').click({position:{x:1,y:8}});
+        await until(async()=>await page.getByTestId('at').textContent()===body.slice(3),'source offset');
+      }else await text.getByText('## Trail').waitFor();
+      const warned=dev&&!options?[expect.stringContaining('set data-markdown-links="true"')]:[];
+      expect(said).toEqual(warned);
+      await page.close();
+    }
+  }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
   }

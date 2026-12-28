@@ -1,8 +1,8 @@
 check = "cargo test -p exact-apple-tool --test scene_admission -- --ignored --test-threads=1"
 
-builds = "Links standalone UIKit simulator products and stamps the prepared resident host."
+builds = "Builds the landmark tests and development session archives in the private target, links UIKit simulator products and stamps the prepared resident host."
 
-exclusive = ["simulator"]
+exclusive = ["simulator", "build:apple-session"]
 
 prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 

@@ -70,7 +70,11 @@ fn build_fixture(app: &str, source: &Directory, development: bool) -> Result<(Di
 }
 
 fn stage_source(app: &str, server_origin: &str) -> Result<Directory> {
-    stage_http_fixture(app, include_str!("late_scroll.contract"), server_origin)
+    stage_http_fixture(
+        app,
+        include_str!("late_http_scroll.contract"),
+        server_origin,
+    )
 }
 
 fn stage_http_fixture(app: &str, template: &str, server_origin: &str) -> Result<Directory> {
@@ -383,7 +387,7 @@ fn read(
 
 #[test]
 fn an_impossible_literal_navigation_scroll_is_a_build_diagnostic() {
-    let source = include_str!("late_scroll.contract");
+    let source = include_str!("late_http_scroll.contract");
     let closed = source.replace(
         r#"id="body""#,
         r#"id=(generation == 0 ? "body" : "results")"#,
@@ -510,4 +514,20 @@ fn search_and_summary_share_one_navigation_entry() -> Result<()> {
         }
     }
     device.delete()
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restoration_balances_each_returning_scene() -> Result<()> {
+    let out = Directory::create(std::env::temp_dir().join(invocation_name()))?;
+    let run = out.0.join("restore");
+    let status = std::process::Command::new("swiftc")
+        .arg(root().join("apple/restoration/RestorationInterval.swift"))
+        .arg(root().join("apple/tool/tests/navigation/Restore.swift"))
+        .arg("-o")
+        .arg(&run)
+        .status()?;
+    assert!(status.success());
+    assert!(std::process::Command::new(run).status()?.success());
+    Ok(())
 }

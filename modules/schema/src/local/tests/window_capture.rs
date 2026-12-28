@@ -2,6 +2,9 @@
 #[path = "../install/window-capture/encoding.rs"]
 mod encoding;
 
+#[path = "../install/window-capture/packet.rs"]
+mod packet;
+
 #[path = "../install/window-capture/queue.rs"]
 mod queue;
 
@@ -12,26 +15,89 @@ use queue::{Next, Queue};
 use std::time::{Duration, Instant};
 
 #[test]
-fn only_the_hevc_consumer_needs_the_encoder_bindings() {
+fn the_installed_video_probe_omits_audio_and_encoder_bindings() {
     let files: std::collections::HashMap<_, _> = crate::local::install::files("window-capture")
         .unwrap()
         .into_iter()
         .collect();
-    for file in ["rust/encoder.rs", "rust/encoding.rs", "rust/nv12.rs"] {
+    for file in [
+        "rust/encoder.rs",
+        "rust/encoding.rs",
+        "rust/nv12.rs",
+        "rust/audio.rs",
+        "rust/packet.rs",
+    ] {
         assert!(files.contains_key(file), "{file}");
     }
     let manifest: toml::Table = files["rust/Cargo.toml"].parse().unwrap();
-    let windows = &manifest["target"]["cfg(windows)"]["dependencies"]["windows"];
-    let probe = windows["features"].as_array().unwrap();
-    for binding in ["Win32_Media_MediaFoundation", "Win32_System_Variant"] {
-        assert!(!probe.contains(&toml::Value::from(binding)), "{binding}");
-        let hevc = manifest["features"]["hevc"].as_array().unwrap();
-        assert!(hevc.contains(&toml::Value::from(format!("windows/{binding}"))));
+    let deps = &manifest["target"]["cfg(windows)"]["dependencies"];
+    let video = deps["windows"]["features"].as_array().unwrap();
+    let features = &manifest["features"];
+    assert!(features["default"].as_array().unwrap().is_empty());
+    for (feature, binding) in [
+        ("hevc", "Win32_Media_MediaFoundation"),
+        ("hevc", "Win32_System_Variant"),
+        ("audio", "Win32_Media_Audio"),
+    ] {
+        assert!(!video.contains(&toml::Value::from(binding)), "{binding}");
+        let enabled = features[feature].as_array().unwrap();
+        assert!(enabled.contains(&toml::Value::from(format!("windows/{binding}"))));
     }
-    assert!(manifest["features"]["default"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert_eq!(deps["windows-core"]["optional"].as_bool(), Some(true));
+    assert!(!files["module.contract"].contains("windowAudioScope"));
+}
+
+#[test]
+fn audio_keeps_the_video_clock_across_resize_and_silence_until_stop() {
+    use packet::{Frames, Sample};
+    let mut seen = Vec::new();
+    let mut packets = packet::Packets::new(|s: Sample<'_>| {
+        let data = match s.frames {
+            Frames::Pcm(stereo) => Some(stereo[0]),
+            Frames::Silence(n) => {
+                assert_eq!(n, 480);
+                None
+            }
+        };
+        seen.push((s.capture_time, data, s.discontinuity));
+    });
+    let mut audio = |video: &Queue<u64>, time, frames, gap| {
+        packets.lend(time, frames, gap, video.ended().is_some());
+    };
+    let mut video = Queue::default();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let size = (480, 270);
+    let large = (640, 360);
+    let origin = 6_000_000_000_u64;
+    video.start(size, start);
+    video.offer(origin, size, start);
+    let Next::Frame(first) = video.next(start) else {
+        panic!()
+    };
+    let pcm = || Frames::Pcm(&[[11, -12]; 480]);
+    audio(&video, Some(first + 17), pcm(), false);
+    video.offer(origin + 100_000, large, at(10));
+    assert!(matches!(video.next(at(110)), Next::Resize(_)));
+    assert!(matches!(video.next(at(1010)), Next::Pause));
+    audio(&video, Some(6_010_100_000), Frames::Silence(480), true);
+    // A bad timestamp must not become a packet at time zero.
+    audio(&video, None, pcm(), false);
+    video.offer(origin + 12_000_000, large, at(1200));
+    let Next::Frame(next) = video.next(at(1200)) else {
+        panic!()
+    };
+    audio(&video, Some(next + 17), pcm(), false);
+    video.stop("window-closed");
+    audio(&video, Some(6_012_100_017), pcm(), false);
+    assert_eq!(
+        seen,
+        [
+            (6_000_000_017, Some([11, -12]), false),
+            (6_010_100_000, None, true),
+            (6_012_000_017, Some([11, -12]), true),
+        ]
+    );
 }
 
 #[test]
@@ -209,4 +275,42 @@ fn joining_a_failed_worker_during_capture_leaves_finish_failed() {
     };
     assert_eq!(worker.join("panic"), Err("output"));
     assert_eq!(worker.finish(Duration::ZERO, "shutdown"), Err("shutdown"));
+}
+
+#[test]
+fn window_audio_scope_is_a_read_on_both_desktop_providers() {
+    use crate::{codegen, local, Target};
+    let app = super::App::new();
+    let id = "local/window-capture";
+    app.file(
+        "app.json",
+        r#"{"packages":["local/window-capture"],"grants":["device.window-capture"]}"#,
+    );
+    for (path, mut text) in local::install::files("window-capture").unwrap() {
+        if path == "module.contract" {
+            text = text
+                .replace(
+                    "module:",
+                    "enum WindowAudioScope = \"application\" | \"process-tree\"\n\nmodule:",
+                )
+                .replace(
+                    "  stream",
+                    "  read windowAudioScope() -> WindowAudioScope\n  stream",
+                );
+        }
+        app.file(&format!("modules/window-capture/{path}"), &text);
+    }
+    let schema = local::load(&app.0, id, Target::Windows).unwrap();
+    let rust = codegen::generate_rust_provider(&schema, Target::Windows).unwrap();
+    assert!(rust.contains("fn window_audio_scope("));
+    assert!(rust.contains(r#"WindowAudioScope::ProcessTree => "process-tree""#));
+    let mac = local::load(&app.0, id, Target::Macos).unwrap();
+    let swift = codegen::generate_swift6(&mac, "core", "ExactModules").unwrap();
+    assert!(swift.content.contains("func windowAudioScope("));
+}
+
+#[test]
+fn a_closed_window_takes_priority_over_an_audio_error() {
+    assert_eq!(packet::audio_error(false), "window-closed");
+    assert_eq!(packet::audio_error(true), "audio-unavailable");
 }

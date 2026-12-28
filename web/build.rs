@@ -38,6 +38,7 @@ fn main() {
         ("reader", &["reader"][..]),
         ("mapped", &["mapped"]),
         ("editor", &["editor"]),
+        ("links", &["editor", "links"]),
         ("moves", &["editor", "moves"]),
         ("handles", &["editor", "moves", "handles"]),
         ("atom-handles", &["editor", "atoms", "moves", "handles"]),

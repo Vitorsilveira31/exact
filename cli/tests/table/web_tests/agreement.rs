@@ -213,3 +213,140 @@ test "down":
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn an_action_finds_the_elements_under_a_point() {
+    let app = r#"component App:
+  state one = ""
+  state all = ""
+  action look(id: string, x: number, y: number):
+    let at = frame(id)
+    one = (match elementFromPoint(at.x + x, at.y + y) { case some(id) => id, case none => "none" })
+    all = elementsFromPoint(at.x + x, at.y + y).join(" ")
+  action ask:
+    showModal("ask")
+  action turned(e: ToggleEvent):
+    one = e.newState
+  view:
+    column:
+      column id="page" width=390 height=340 flex-shrink=0:
+        row id="card" height=40:
+          text "Inside" width=100
+          text "Own" id="own" width=100
+        row height=40:
+          text "Loose"
+        column id="box" testId="box" overflow="auto" height=60:
+          column id="long" height=120 flex-shrink=0:
+            for name in ["a", "b", "c"] key=name:
+              row id=`row-${name}` height=40:
+                text name
+            view position="fixed" z-index=1 right=0 bottom=0 width=20 height=20
+            view id="note" popover="manual" toggle=turned margin=0 width=40 height=20 position="absolute" top=100 left=300:
+              text "Note"
+        view position="relative" height=40 id="stack":
+          text "Under" id="under" position="absolute" top=0 left=0 width=100 height=40
+          view position="absolute" top=0 left=0 width=50 height=40
+          view id="glass" pointer-events="none" position="absolute" top=0 left=0 width=100 height=40:
+            view id="pane" width=100 height=40
+        view position="relative" height=40 id="pile":
+          view id="high" z-index=2 position="absolute" top=0 left=0 width=50 height=40
+          view id="low" z-index=1 position="absolute" top=0 left=0 width=50 height=40
+        row id="far" height=20 position="relative":
+          text "Out" position="absolute" top=40 left=0 width=60 height=20
+        view height=60 inert=true id="asleep"
+        view id="cut" overflow="hidden" width=50 height=20:
+          view id="wide" width=200 height=20 flex-shrink=0
+        view id="mark" position="absolute" right=0 bottom=0 width=20 height=20
+        view id="tip" popover="manual" toggle=turned width=100 height=50 position="absolute" top=0 left=0:
+          text "Tip"
+        dialog id="ask" aria-label="Ask" width=100 height=100:
+          button "Corner" testId="corner" press=look("page", 380, 330)
+      row flex-wrap="wrap" width=390:
+        button "Look" testId="inside" press=look("card", 5, 5)
+        button "Look" testId="own" press=look("own", 5, 5)
+        button "Look" testId="loose" press=look("card", 300, 45)
+        button "Look" testId="row" press=look("box", 5, 5)
+        button "Look" testId="below" press=look("box", 90, 65)
+        button "Look" testId="under" press=look("stack", 70, 5)
+        button "Look" testId="cover" press=look("stack", 20, 5)
+        button "Look" testId="pile" press=look("pile", 5, 5)
+        button "Look" testId="far" press=look("far", 5, 45)
+        button "Look" testId="asleep" press=look("asleep", 5, 45)
+        button "Look" testId="cut" press=look("cut", 5, 5)
+        button "Look" testId="past" press=look("cut", 70, 5)
+        button "Look" testId="nowhere" press=look("page", -5000, 5)
+        button "Look" testId="mark" press=look("mark", 5, 5)
+        button "Look" testId="tip" press=look("tip", 5, 5)
+        button "Turn" testId="turn" popovertarget="tip"
+        button "Look" testId="note" press=look("page", 305, 105)
+        button "Flip" testId="flip" popovertarget="note"
+        button "Ask" testId="open" press=ask
+"#;
+    let suite = r#"test "one point":
+  tap "inside"
+  expect state one == "card"
+  expect state all == "card page"
+  tap "own"
+  expect state one == "own"
+  expect state all == "own card page"
+  tap "loose"
+  expect state one == "page"
+  expect state all == "page"
+  tap "row"
+  expect state one == "row-a"
+  expect state all == "row-a long box page"
+  tap "below"
+  expect state one == "under"
+  expect state all == "under stack page"
+  tap "under"
+  expect state one == "under"
+  expect state all == "under stack page"
+  tap "cover"
+  expect state one == "stack"
+  expect state all == "under stack page"
+  tap "pile"
+  expect state one == "high"
+  expect state all == "high low pile page"
+  tap "far"
+  expect state one == "far"
+  expect state all == "far page"
+  tap "asleep"
+  expect state one == "page"
+  expect state all == "page"
+  tap "cut"
+  expect state one == "wide"
+  expect state all == "wide cut page"
+  tap "past"
+  expect state one == "page"
+  expect state all == "page"
+  tap "nowhere"
+  expect state one == "none"
+  expect state all == ""
+  tap "own"
+  expect state one == "card" // wrong
+test "scrolled":
+  tap "box" drag 0 -40
+  tap "row"
+  expect state all == "row-b long box page"
+  tap "mark"
+  expect state all == "long mark"
+test "popover":
+  tap "turn"
+  expect state one == "open"
+  tap "tip"
+  expect state one == "tip"
+test "popover of a scrolled box":
+  tap "box" drag 0 -40
+  tap "flip"
+  expect state one == "open"
+  tap "note"
+  expect state one == "note"
+test "dialog":
+  tap "open"
+  tap "corner"
+  expect state one == "ask"
+  expect state all == "ask"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}

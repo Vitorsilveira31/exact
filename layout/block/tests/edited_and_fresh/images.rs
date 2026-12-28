@@ -1003,7 +1003,12 @@ fn an_image_of_given_width_follows_its_source_and_the_box_around_it() {
         |s, _| s.min_size[1] = px(45.),
     ];
     let absolute: fn(&mut BoxStyle) = |s| (s.position, s.inset[0]) = (Position::Absolute, px(4.));
-    for around in [style(Display::Block), flex(FlexDirection::Column)] {
+    // A column as wide as its content, in the middle of the grid.
+    let cells = BoxStyle {
+        justify_content: JustifyContent::Center,
+        ..style(Display::Grid)
+    };
+    for around in [style(Display::Block), flex(FlexDirection::Column), cells] {
         // As wide as its column, or as its content.
         for align_self in [AlignSelf::Stretch, AlignSelf::FlexStart] {
             for size in [
@@ -1213,6 +1218,39 @@ fn a_row_does_not_prove_its_height_where_an_image_takes_its_width_from_it() {
     }
 }
 
+/// A grid stretches an image only where a style says `stretch`. The height of the row then gives the
+/// image a width, so a definite height can change the columns.
+#[test]
+fn a_grid_that_stretches_an_image_has_no_natural_height() {
+    const STRETCH: GridAlignment = GridAlignment::Standard(AlignSelf::Stretch);
+    let cases: [(fn(&mut BoxStyle, &mut BoxStyle), bool); 6] = [
+        (|_, _| {}, true),
+        (|_, image| image.align_self = AlignSelf::Center, true),
+        (|_, image| image.align_self = AlignSelf::Stretch, false),
+        (|grid, _| grid.align_items = AlignItems::Stretch, false),
+        (|_, image| image.grid_item.align_self = STRETCH, false),
+        (|grid, _| grid.grid_container.align_items = STRETCH, false),
+    ];
+    for width in [LengthValue::Auto, LengthValue::Percent(1.)] {
+        for (n, (change, natural)) in cases.into_iter().enumerate() {
+            let mut image = sized(width, LengthValue::Auto);
+            image.leaf_sizing = LeafSizing::Replaced {
+                ratio_from_host: true,
+            };
+            let mut s = style(Display::Grid);
+            change(&mut s, &mut image);
+            let mut tree = SimpleTree::default();
+            let grid = tree.insert(None, s.clone());
+            let image = tree.insert(Some(grid), image);
+            tree.set_measured_leaf(image, tree.epoch(image), source(loaded(6, 3)))
+                .unwrap();
+            let arena = FragmentArena::default();
+            let is_natural = natural_height_item(&tree, &arena, grid, &s);
+            assert_eq!(is_natural, natural, "case {n}, {width:?}");
+        }
+    }
+}
+
 /// A column of texts, with `beside` among them, on a page that gives the column its width.
 fn article(beside: Node, texts: usize) -> Node {
     let mut inside = vec![text(style(Display::Block), 9), beside];
@@ -1359,5 +1397,38 @@ fn an_image_in_a_column_is_as_large_after_an_edit_as_in_a_fresh_layout() {
                 }
             }
         }
+    }
+}
+
+/// An image that makes its cell higher costs what a text does there, and one as high as the image
+/// before costs the same beside any number of cells.
+#[test]
+fn an_image_of_given_width_in_a_cell_is_replaced_at_the_cost_of_a_text() {
+    let charges = |inside: &Node, count, edits: [i32; 2]| {
+        let centred = BoxStyle {
+            justify_content: JustifyContent::Center,
+            ..style(Display::Grid)
+        };
+        let cells = (0..count).map(|_| node(centred.clone(), vec![inside.clone()]));
+        let tree = block(vec![node(grid(Display::Grid, 1), cells.collect())]);
+        let edits = edits.map(|n| Edit::Text(3, n));
+        assert_kept(&tree, &edits);
+        assert_fresh(tree, &edits)[0][1..].to_vec()
+    };
+    let mut image = sized(LengthValue::Percent(1.), LengthValue::Auto);
+    image.max_size[0] = px(30.);
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let image = Node(image, loaded(6, 3), vec![]);
+    let words = text(style(Display::Block), 3);
+    for count in [4, 40] {
+        let images = charges(&image, count, [loaded(8, 4), loaded(3, 6)]);
+        let words = charges(&words, count, [4, 12]);
+        let near = |(image, words): (&u32, &u32)| 10 * image <= 11 * words;
+        assert!(
+            images.iter().zip(&words).all(near),
+            "{count}: {images:?} {words:?}"
+        );
     }
 }

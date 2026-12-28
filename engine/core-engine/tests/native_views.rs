@@ -378,8 +378,10 @@ fn image_result(kind: NativeEvent, expected: &str) {
 #[test]
 fn field_insets_follow_the_content_box_through_restyle() {
     let manifest = r#"{"name":"Fields","app":{"id":"org.example.fields","name":"Fields"}}"#;
-    let fields = include_str!("../../../apps/apple-fields/app.contract");
-    check_field_insets(compile_app(manifest, fields).unwrap());
+    let fields = include_str!("../../../apps/apple-fields/app.contract")
+        .replace("use Roles from \"./roles.contract\" by platform\n", "")
+        .replace("      Roles(stage=stage)\n", "");
+    check_field_insets(compile_app(manifest, &fields).unwrap());
     let area = fields.replacen("input value=", "textarea value=", 1);
     assert_ne!(fields, area);
     check_field_insets(compile_app(manifest, &area).unwrap());

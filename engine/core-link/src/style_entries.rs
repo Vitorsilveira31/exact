@@ -83,8 +83,14 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut accents = BTreeSet::new();
     let accented =
         styles.paint.is_some_and(|paint| paint.keeps_accent_roles()) && plan_uses_accent_color(p);
-    let follows =
-        |role: &u8| accented && (!terminal_surface || style::terminal_pair(p, *role).is_some());
+    let follows = |role: &u8| {
+        accented
+            && if terminal_surface {
+                style::terminal_pair(p, *role).is_some()
+            } else {
+                style::accent_pair(p, *role).is_some()
+            }
+    };
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();

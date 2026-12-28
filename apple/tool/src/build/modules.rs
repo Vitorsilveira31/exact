@@ -75,7 +75,7 @@ pub use http_links::{
     APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
-mod activities;
+pub(crate) mod activities;
 pub mod measured;
 mod page;
 mod products;

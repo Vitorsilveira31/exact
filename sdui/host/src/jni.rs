@@ -10,9 +10,9 @@ use crate::ffi::{
     exact_sdui_copy_projected_scene_json, exact_sdui_deliver_x3rs_frame,
     exact_sdui_deliver_x3rs_stream, exact_sdui_dismiss_artifact_sheet, exact_sdui_host_create,
     exact_sdui_host_destroy, exact_sdui_mount_x3wd_widget, exact_sdui_open_artifact_sheet,
-    exact_sdui_register_action, exact_sdui_register_component, exact_sdui_remote_get_island_number,
-    exact_sdui_remote_invoke_server_action, exact_sdui_remote_push_begin,
-    exact_sdui_remote_push_feed, exact_sdui_remote_resume_cursor,
+    exact_sdui_receive_artifact_event, exact_sdui_register_action, exact_sdui_register_component,
+    exact_sdui_remote_get_island_number, exact_sdui_remote_invoke_server_action,
+    exact_sdui_remote_push_begin, exact_sdui_remote_push_feed, exact_sdui_remote_resume_cursor,
     exact_sdui_remote_set_island_number, exact_sdui_set_quarantine_path, exact_sdui_unmount_arena,
     exact_sdui_widget_lower_chart, exact_sdui_widget_lower_chart_scene,
     exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
@@ -498,6 +498,15 @@ pub unsafe fn dismiss_artifact_sheet(raw: jlong) -> jint {
 
 /// # Safety
 /// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn receive_artifact_event(raw: jlong, text: &str, user_gesture: jboolean) -> jint {
+    let Some(ptr) = handle_from_jlong(raw) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    unsafe { exact_sdui_receive_artifact_event(ptr, text.as_ptr(), text.len(), user_gesture) }
+}
+
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
 pub unsafe fn copy_last_texts_bytes(raw: jlong) -> Option<Vec<u8>> {
     let ptr = handle_from_jlong(raw)?.cast_const();
     copy_sized(|out_ptr, out_cap, out_len| unsafe {
@@ -590,7 +599,7 @@ pub fn optional_byte_array(env: &mut Env<'_>, bytes: Option<Vec<u8>>) -> Result<
     }
 }
 
-/// Export all 29 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
+/// Export all 30 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
 /// Android `cdylib` (`LLP 1210.000`, `LLP 1219.002`, `LLP 1220.000`, `LLP 1222.000`, `LLP 1222.001`, `P9`).
 #[macro_export]
 macro_rules! android_sdui_jni {
@@ -808,6 +817,13 @@ macro_rules! android_sdui_jni {
                 Ok(unsafe { dismiss_artifact_sheet(handle) })
             });
 
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeReceiveArtifactEvent(
+                env, handle: jlong, text: JString<'frame>, user_gesture: jboolean
+            ) -> jint {
+                let text = text.try_to_string(env)?;
+                Ok(unsafe { receive_artifact_event(handle, &text, user_gesture) })
+            });
+
             $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeCopyLastTextsJson(
                 env, handle: jlong
             ) -> jbyteArray {
@@ -859,8 +875,9 @@ macro_rules! android_sdui_jni {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffi::{SDUI_ERR_BUDGET_EXCEEDED, SDUI_ERR_INVALID_DATA, SDUI_ERR_PROFILE_MISMATCH};
 
-    // Expand all 29 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
+    // Expand all 30 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
     crate::android_sdui_jni!();
 
     #[test]
@@ -888,6 +905,27 @@ mod tests {
             unsafe { open_artifact_sheet(handle, "sim-1", true) },
             SDUI_OK
         );
+        for (text, tapped, status) in [
+            (r#"{"action":"open_note","payload":{}}"#, true, SDUI_OK),
+            (
+                r#"{"action":"open_note","payload":{}}"#,
+                false,
+                SDUI_ERR_PROFILE_MISMATCH,
+            ),
+            (
+                r#"{"action":"other","payload":{}}"#,
+                true,
+                SDUI_ERR_INVALID_ARG,
+            ),
+            ("open_note", true, SDUI_ERR_INVALID_DATA),
+            (&"a".repeat(4097), true, SDUI_ERR_BUDGET_EXCEEDED),
+        ] {
+            assert_eq!(
+                unsafe { receive_artifact_event(handle, text, tapped) },
+                status,
+                "{text}"
+            );
+        }
         assert_eq!(unsafe { dismiss_artifact_sheet(handle) }, SDUI_OK);
         let texts = unsafe { copy_last_texts_bytes(handle) }.expect("texts json");
         assert_eq!(texts, b"[]");

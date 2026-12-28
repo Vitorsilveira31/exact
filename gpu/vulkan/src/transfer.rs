@@ -32,7 +32,7 @@ struct Chunk {
     buffer: ffi::Buffer,
     used: usize,
     recycled: bool,
-    prepared: usize,
+    prepared: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -201,7 +201,7 @@ impl Transfers {
                     buffer,
                     used: 0,
                     recycled,
-                    prepared: 0,
+                    prepared: false,
                 });
                 0
             }
@@ -216,18 +216,18 @@ impl Transfers {
 
     pub fn prepare(&mut self, span: Span, encoder: &ffi::Encoder, count: &mut Counters) {
         let chunk = &mut self.chunks[span.chunk];
-        let end = span.offset + span.len;
-        if chunk.recycled && chunk.prepared < end {
+        // Spans never overlap in one submission. Cover the previous submission
+        // once, including spans reserved after this first copy.
+        if chunk.recycled && !chunk.prepared {
             let both = Scope(
                 Stage::ALL_TRANSFER,
                 Access::TRANSFER_READ | Access::TRANSFER_WRITE,
             );
-            let barrier =
-                buffer_barrier(&chunk.buffer, chunk.prepared as u64..end as u64, both, both);
+            let barrier = buffer_barrier(&chunk.buffer, 0..chunk.buffer.size, both, both);
             encoder.barrier(&[barrier], &[]);
             count.barrier_calls(1);
             count.buffer_barriers(1);
-            chunk.prepared = end;
+            chunk.prepared = true;
         }
     }
 

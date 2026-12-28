@@ -11,6 +11,7 @@ extension ExactClipboardModule {
       throw ModuleCallError.declaredRefusal(reason: "A copy needs the app in front")
     }
     UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
+    discardCopy()
   }
 }
 

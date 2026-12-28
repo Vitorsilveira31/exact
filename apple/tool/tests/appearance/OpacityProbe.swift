@@ -11,6 +11,7 @@ extension Snapshot {
     node.tier { $0 == .transform && transform?.node == node.node }
   }
   func inert(_ id: UInt32) -> Bool { false }
+  func role(_ id: UInt32) -> SceneRole { .none }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
 }
 extension SessionView {

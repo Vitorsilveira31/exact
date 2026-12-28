@@ -5,7 +5,7 @@ function editorRuns(field){
   field._pairs=[];field._lines=field._indents=null;
   if(!source)return [];
   if(!liveReader/*atoms{*/?.parse||field._atoms?.plain/*}else{*//*}atoms*/)return plain();
-  const value=readerPart(source,65536),rows=value!==undefined&&liveMarkdown(value,'editor',3);
+  const value=readerPart(source),rows=value!==undefined&&liveMarkdown(value,'editor',3);
   if(!rows)return plain();
   const [syntax,pairs,content]=editorFacts({value},'projection');
   const pieces=[

@@ -1086,3 +1086,26 @@ fn rows_above_a_maximum_height_follow_what_reads_them() {
         );
     }
 }
+
+/// 0 page > 1 grid > { 2, 3, 4 texts, more texts }. Text 4 is as high as its row after each edit.
+/// With a percentage `min-height` it lets the row begin lower, so that three rows share the free
+/// space in two rounds, and the first two get other parts of an odd number of units.
+#[test]
+fn rows_share_the_free_space_anew_when_an_item_loses_its_minimum_height() {
+    let length = |v| GridTrackSize::Length(px(v));
+    let grows = GridTrackSize::MinMax(Box::new((length(0.), length(200.))));
+    for (height, more) in [(100., 2), (102., 1), (103., 2)] {
+        let mut grid = sized(LengthValue::Auto, px(height));
+        grid.display = Display::Grid;
+        grid.grid.columns = vec![length(40.)];
+        grid.grid.rows = vec![grows.clone(), grows.clone()];
+        let texts = vec![text(style(Display::Block), 1); 3 + more];
+        let page = node(style(Display::Block), vec![node(grid, texts)]);
+        let mut bare = style(Display::Block);
+        bare.leaf_sizing = LeafSizing::BlockText;
+        let mut full = bare.clone();
+        full.min_size[1] = LengthValue::Percent(1.);
+        let edits = [&full, &bare, &full, &bare].map(|s| Edit::Style(4, s.clone()));
+        assert_fresh(page, &edits);
+    }
+}

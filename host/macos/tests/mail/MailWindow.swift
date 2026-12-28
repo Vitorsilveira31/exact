@@ -898,13 +898,34 @@ extension ExactMacAppDelegate {
         guard host.triggerContextMenu(for: id, at: .zero) else { fatalError("missing menu \(row)") }
         until("menu for \(row)") { !host.lastContextMenuItems.isEmpty }
         let items = host.lastContextMenuItems
-        guard items.map(\.title) == ["Archive \(row)", "Select thread"],
+        guard items.prefix(2).map(\.title) == ["Archive \(row)", "Select thread"],
           items[0].enabled == (row != 198), items[1].checked == (row == 198)
         else { fatalError("row \(row) received \(items)") }
       }
       let menus = host.menuHostStorage as! MacMenuHost
       showMenu(198)
       let earlier = menus.activeContextMenu!
+      precondition(earlier.items.count == 6)
+      let personal = earlier.items[2]
+      let work = earlier.items[3]
+      precondition(personal.state == .on && earlier.items[4].title == "Rename folder")
+      precondition(personal.accessibilityLabel() == "Folder Archive Personal")
+      precondition(work.accessibilityLabel() == "Smart folder Archive Work")
+      for (index, item) in earlier.items.enumerated() where index >= 2 {
+        precondition(item.image != nil, "missing symbol on \(item.title)")
+        #if compiler(>=6.4)
+          if #available(macOS 27, *) {
+            precondition(item.preferredImageVisibility == (index < 4 ? .visible : .automatic))
+          }
+        #endif
+      }
+      if #available(macOS 14.4, *) {
+        precondition(personal.title == "Archive" && personal.subtitle == "Personal")
+        precondition(work.title == "Archive" && work.subtitle == "Work")
+        precondition(earlier.items[4].subtitle == nil)
+      } else {
+        precondition(personal.title == "Archive Personal" && work.title == "Archive Work")
+      }
       precondition(!earlier.items[0].isEnabled && earlier.items[1].state == .on)
       precondition(host.triggerContextMenu(for: find("avatar-198")!, at: .zero))
       showMenu(199)

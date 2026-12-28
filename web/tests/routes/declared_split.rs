@@ -690,7 +690,7 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
     let source = CONTRACT.replace(
         r#"sheet "/sheet""#,
         r#"extra "/extra" modal sizing="form" width=640 render=build
-    sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
+    sheet "/sheet" modal sizing="form" width=640 -exact-sheet-placement="leading" detents="fit-content""#,
     );
     // A split that the route declares also takes panes keyed by address.
     let mut by_url = source.clone();
@@ -709,6 +709,10 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
         for dev in [false, true] {
             let html = fs::read_to_string(publish(&app, dev).join("sheet/index.html")).unwrap();
             let sheet = pane(&html, "sheet");
+            assert!(
+                sheet.contains(r#"data-sheet-placement="leading""#),
+                "{sheet}"
+            );
             assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
             assert!(
                 sheet.contains(r#"navigationdetent="fit-content""#),
@@ -748,6 +752,29 @@ fn only_the_sheet_route_can_replace_its_column_attributes() {
         let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
         assert!(!page.contains("routeSheet") && !page.contains("data-sheet-resize"));
     }
+}
+
+#[test]
+fn placed_sheet_without_a_width_uses_local_insets() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = CONTRACT
+        .replace(
+            r#"sheet "/sheet""#,
+            r#"sheet "/sheet" modal -exact-sheet-placement="trailing""#,
+        )
+        .replace(
+            r#"testId="sheet-heading""#,
+            r#"testId="sheet-heading" padding-top="var(--exact-safe-area-inset-top)""#,
+        );
+    app_at(temp.path(), &source);
+    let html = fs::read_to_string(publish(temp.path(), false).join("sheet/index.html")).unwrap();
+    let local = html
+        .contains("[data-sheet-placement],[navigationdetent])){--exact-safe-area-inset-top:0px");
+    let fallback = html.contains("var(--sheet-width,35rem)");
+    assert!(
+        local && !fallback,
+        "local insets {local}, width fallback {fallback}"
+    );
 }
 
 #[test]

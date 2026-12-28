@@ -1,0 +1,30 @@
+component App:
+  state sentence = "a red book"
+  state word = "red"
+  state code = ""
+  state first = true
+  state hidden = false
+  state locked = false
+  action hide:
+    hidden = !hidden
+  action lock:
+    locked = !locked
+  action next:
+    first = false
+  view:
+    column padding=48 gap=8 width="100%":
+      if first:
+        textarea id="sentence" bind=sentence maxlength=11 readonly=locked aria-label="Sentence" width=240 height=60
+        button "Scan custom" appearance="none" aria-label="Scan custom" opacity=0.8 commandfor="sentence" command="capture-text-from-camera"
+        button "Scan Text" display=(hidden ? "none" : "flex") opacity=0.8 commandfor="sentence" command="capture-text-from-camera"
+      input id="word" bind=word maxlength=4 aria-label="Word" width=240 height=40
+      button "Scan word" commandfor="word" command="capture-text-from-camera"
+      if !first:
+        input id="code" bind=code -exact-text-axis="vertical" field-sizing="content" width=200 aria-label="Code"
+        button "Scan code" commandfor="code" command="capture-text-from-camera"
+        text `Code: ${code}`
+      button "Hide" press=hide
+      button "Lock" press=lock
+      button "Next" press=next
+      text `Sentence: ${sentence}`
+      text `Word: ${word}`

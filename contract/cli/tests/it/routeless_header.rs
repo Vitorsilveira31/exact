@@ -153,7 +153,7 @@ fn only_routes_in_the_expanded_view_suppress_the_warning() {
         let src = format!("{}component Home\n  view\n    column navigationKey=\"home\"\n", app(&view));
         assert_eq!(warnings(&src).len(), 1, "a lone root is not a route: {src}");
         let routed = src.replacen("    column", "    column navigationKey=\"root\"", 1);
-        assert!(warnings(&routed).is_empty(), "{routed}");
+        assert!(warnings(&format!("routes nav\n  home \"/\"\n{routed}")).is_empty(), "{routed}");
     }
     for key in [
         "navigationKey=\"home\"",
@@ -164,7 +164,11 @@ fn only_routes_in_the_expanded_view_suppress_the_warning() {
     }
     let repaired = screen(&screen(HEADER).replacen("column", "column navigationKey=\"home\"", 1))
         .replacen("column", "column navigationKey=\"home\"", 1);
-    assert!(warnings(&app(&repaired)).is_empty());
+    let keyed = app(&repaired);
+    let (_, notes) = contract::compile_warned(&keyed);
+    let warning = notes.iter().find(|note| note.id == ID).unwrap();
+    assert!(warning.message.contains("routes nav"), "{warning}");
+    assert!(warnings(&format!("routes nav\n  home \"/\"\n{keyed}")).is_empty());
 }
 
 #[test]

@@ -169,6 +169,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             clipboard_writer: false,
             clipboard_pictures: false,
             show_picker: false,
+            url_results: false,
             scroll_phase_and_flash: false,
             gesture_bridge: false,
             svg_vectors: false,
@@ -176,6 +177,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             custom_fonts: false,
             module_readers: false,
             module_app_code: false,
+            module_launch: false,
             plan_readers: false,
             native_tabs: false,
             surface_set: ArtifactSurfaceSet {

@@ -80,6 +80,16 @@ fn android_canvas_admits_linear_and_radial_layers_and_refuses_other_forms() {
             "AndroidCanvas admission mismatch for `{css}`: {:?}",
             report.missing
         );
+        assert_eq!(
+            exact_core_link::emit_android(&plan).is_ok(),
+            accepted,
+            "{css}"
+        );
+        assert_eq!(
+            exact_core_link::check_android_source_plan(&plan, "").is_ok(),
+            accepted,
+            "{css}"
+        );
         if accepted {
             assert_eq!(
                 exact_core_link::plan_uses_gradient(&plan),
@@ -119,7 +129,7 @@ fn android_canvas_admits_linear_and_radial_layers_and_refuses_other_forms() {
 }
 
 #[test]
-fn apple_hosts_paint_radial_gradients_and_layers() {
+fn apple_hosts_paint_every_form_and_layers() {
     for (css, accepted, layered) in [
         ("linear-gradient(red, blue)", true, false),
         (
@@ -137,11 +147,20 @@ fn apple_hosts_paint_radial_gradients_and_layers() {
             true,
             true,
         ),
-        ("radial-gradient(red 5px, blue)", false, true),
-        ("conic-gradient(red, blue)", false, true),
-        ("repeating-linear-gradient(red, blue 20%)", false, true),
+        ("radial-gradient(red 5px, blue)", true, true),
+        ("linear-gradient(red -5px, blue 20px)", true, true),
+        ("linear-gradient(90deg, red 0px, blue 1e38px)", false, true),
+        ("linear-gradient(red -1e38px, blue)", false, true),
+        ("linear-gradient(red -16777216px, blue 16777216px)", true, true),
+        ("conic-gradient(from 90deg at 25% 10px, red, blue)", true, true),
+        ("repeating-linear-gradient(red, blue 20%)", true, true),
         (
             "linear-gradient(red, blue), conic-gradient(red, blue)",
+            true,
+            true,
+        ),
+        (
+            "repeating-linear-gradient(red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red 9px)",
             false,
             true,
         ),
@@ -155,7 +174,14 @@ fn apple_hosts_paint_radial_gradients_and_layers() {
             assert_eq!(code.is_ok(), accepted, "{css}: {code:?}");
             if let Ok(code) = code {
                 assert_eq!(
-                    code.contains("LinearFill::radial(") || code.contains(".below("),
+                    [
+                        "LinearFill::radial(",
+                        "LinearFill::conic(",
+                        ".placed_by(",
+                        ".below("
+                    ]
+                    .iter()
+                    .any(|call| code.contains(call)),
                     layered,
                     "{css}"
                 );

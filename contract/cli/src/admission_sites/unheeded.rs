@@ -12,6 +12,20 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let Some(id) = node.bindings.iter().find(shared) else {
                 continue;
             };
+            if node.node_type == NodeType::Text as u8
+                && exact_core_plan::node_bindings(plan, &node).any(|b| {
+                    b.is_style(StyleId::LayoutTransition)
+                        && b.direct_text(plan).is_none_or(|text| {
+                            exact_motion::Transitions::parse(text).is_ok_and(|rows| {
+                                rows.matching(exact_motion::Property::Layout)
+                                    .and_then(|row| row.native())
+                                    .is_some_and(|t| t.duration + t.delay > 0.)
+                            })
+                        })
+                })
+            {
+                continue;
+            }
             let message = if target == "ios" {
                 let page = |parent| {
                     exact_core_plan::node_bindings(plan, &plan.node(parent))
@@ -24,13 +38,13 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 {
                     continue;
                 }
-                "iOS moves a `sharedElement` only between two screens of a stack. On one screen the element shows in its new place at once."
+                "On one iOS screen, this `sharedElement` appears in its new place at once. It can move between screens of a stack."
             } else {
-                "macOS shows a `sharedElement` in its new place at once."
+                "macOS shows this `sharedElement` in its new place at once."
             };
             let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
             let instead = if node.node_type == NodeType::Text as u8 {
-                " To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`."
+                " To move a label on one screen, give both texts the same name and an `-exact-layout-transition`."
             } else if node.node_type == NodeType::Image as u8 {
                 " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
             } else {
@@ -38,6 +52,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             };
             uses.push((site, format!("{message}{instead}")));
         }
+    }
+    if matches!(target, "ios" | "macos") {
+        uses.extend(dead_links(plan, target));
     }
     let reader = match target {
         "ios" => "iOS",
@@ -189,4 +206,44 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
         }
     }
     heard
+}
+
+/// The Markdown texts that show a web link of their own code as plain words. A link that arrives
+/// in state or in a reply cannot be known here, unless the text asks for links.
+fn dead_links(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+    use exact_core_plan::BindingKey as _;
+    let holds = |binding: &exact_plan::BindingsRow, part: &str| {
+        exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|op| {
+            op.is_ok_and(|op| {
+                op.op == Opcode::Str && plan.str(StrId(op.args[0] as u32)).contains(part)
+            })
+        })
+    };
+    let reader = if target == "ios" { "iOS" } else { "macOS" };
+    let mut uses = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let find = |test: &dyn Fn(&exact_plan::BindingsRow) -> bool| {
+            node.bindings.iter().find(|&id| test(&plan.binding(id)))
+        };
+        let markdown =
+            |b: &exact_plan::BindingsRow| b.is_prop(PropId::Markup) && holds(b, "markdown");
+        if node.node_type != NodeType::Text as u8 || find(&markdown).is_none() {
+            continue;
+        }
+        let asks =
+            find(&|b| b.is_prop(PropId::Dataset) && holds(b, "markdown-links") && holds(b, "true"));
+        let selects = find(&|b| exact_core_plan::selection_binding(plan, b)).is_some();
+        let written =
+            find(&|b| b.is_prop(PropId::Text) && (holds(b, "](http://") || holds(b, "](https://")));
+        let id = match (asks, written) {
+            (Some(_), _) if selects => continue,
+            (Some(id), _) | (None, Some(id)) => id,
+            _ => continue,
+        };
+        uses.push((
+            AdmissionSite::NodeBinding(NodesId(index as u32), id),
+            format!("{reader} shows a link in this Markdown as plain words that cannot be pressed. To make it a link, write `user-select=\"text\" data-markdown-links=\"true\"` on the `text` and add \"markdown-links\" to `data` in app.json."),
+        ));
+    }
+    uses
 }

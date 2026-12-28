@@ -113,6 +113,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             langs: state.layout_reads.langs || hooked,
             #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
             scrollers: state.layout_reads.scrollers || hooked,
+            #[cfg(any(exact_point_reads, not(exact_core_product)))]
+            points: state.layout_reads.points || hooked,
+        }
+    }
+
+    /// Install the boxes that an action can find under a point.
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub fn set_action_points(&mut self, points: exact_scene::points::Points) {
+        if let Some(state) = self.state.as_mut() {
+            state.action_geometry.get_or_insert_default().points = Some(points);
         }
     }
 

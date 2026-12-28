@@ -47,6 +47,11 @@ final class Snapshot {
     }
   }
 
+  func draws(_ id: UInt32, in record: VectorRecord) -> Bool {
+    guard let template = record.parts[paints[id]!.site - paints[svg]!.site] else { return false }
+    return record.nodes[template.nodes.lowerBound].shape != nil
+  }
+
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ ids: [UInt32]) -> [UInt32] {
     precondition(ids == [svg])
@@ -175,6 +180,7 @@ func shapes(_ layer: CALayer) -> [CAShapeLayer] {
 
 @MainActor func play(_ name: String, steps: Int, on screen: Screen) -> [String] {
   let host = Host(read(name))
+  let record = try! VectorRecord.decode(read(name), at: 12).0
   var wrong: [String] = []
   // The old layers stay alive, so that no new one gets the address of one of them.
   var before: (scene: Snapshot, layers: [CAShapeLayer], outlines: [ObjectIdentifier: CGPath])?
@@ -191,9 +197,8 @@ func shapes(_ layer: CALayer) -> [CAShapeLayer] {
       let changed = new.intersection(old).filter { scene.reshapes($0, since: before.scene) }
       let kept = outlines.filter { before.outlines[$0.key] != nil }
       let reshaped = kept.filter { before.outlines[$0.key]! !== $0.value }
-      // Of the elements only a group, which has a circle in it, is no shape.
-      let groups = Set(scene.order.map { scene.parent($0) })
-      let shapes = new.subtracting(old).filter { !groups.contains(Int64($0)) }
+      // Definitions and groups have scene nodes too, but no shape layer.
+      let shapes = new.subtracting(old).filter { scene.draws($0, in: record) }
       if outlines.count - kept.count != shapes.count { wrong.append("\(name) \(step) new layers") }
       if reshaped.count != changed.count { wrong.append("\(name) \(step) new outlines") }
       if name == "wide" && step == 1 {
@@ -212,7 +217,10 @@ func shapes(_ layer: CALayer) -> [CAShapeLayer] {
 @main struct Loops {
   @MainActor static func main() {
     let screen = Screen(width: width, height: height, scale: scale)
-    let wrong = play("chart", steps: 9, on: screen) + play("wide", steps: 4, on: screen)
+    // The first render of nested masks changes antialiasing by one channel
+    // level. Prime the renderer with the reference before drawing any live frame.
+    _ = screen.pixels(still(read("chart-still0")))
+    let wrong = play("chart", steps: 11, on: screen) + play("wide", steps: 4, on: screen)
     print(wrong.isEmpty ? "every step matches" : wrong.joined(separator: "; "))
     exit(wrong.isEmpty ? 0 : 1)
   }

@@ -159,7 +159,7 @@ pub(super) fn resolve_packages(
             .unwrap();
             writeln!(
                 result.launch,
-                "  if let module = host.module({module}Provider()) {{ {module}Launch(module) }}"
+                "  if let module = resolve({module}Provider()) {{ {module}Launch(module) }}"
             )
             .unwrap();
         }

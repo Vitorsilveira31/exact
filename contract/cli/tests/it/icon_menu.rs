@@ -74,7 +74,7 @@ component Notes:
 "#;
 
 #[test]
-fn an_ios_app_with_collections_refuses_icon_and_keeps_dock() {
+fn collections_accept_icon_and_dock_on_both_apple_hosts() {
     let dir = std::env::temp_dir().join(format!("exact3-icon-menu-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
@@ -83,13 +83,7 @@ fn an_ios_app_with_collections_refuses_icon_and_keeps_dock() {
         contract::compile_path_ported_for_target(&path, host).map(drop)
     };
     for place in ["icon", "menu(icon)  icon", "file icon separator"] {
-        let errors = check(place, "ios").unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.id == "lower-menu-placement"
-                && e.message.contains("without collections")
-                && e.span.line == 12),
-            "{place}: {errors:?}"
-        );
+        check(place, "ios").unwrap();
         check(place, "macos").unwrap();
     }
     for place in ["dock", "menu(My icon)"] {

@@ -85,9 +85,9 @@ try {
   async function checkedPage(){
   const page=await browser.newPage({viewport:{width:800,height:600},deviceScaleFactor:1});
   page.on('pageerror',e=>errors.push(e.message));
-  await page.exposeFunction('snapshotSurfaces',async(phase,sides)=>{
+  const snapshot=async(phase,sides)=>{
     for(const [i,side] of sides.entries()) {
-      const png=await page.locator(`#surface${i+1}`).screenshot();
+      const png=await page.locator(phase==='worker'?'#worker':`#surface${i+1}`).screenshot();
       const result=await page.evaluate(async data=>{
         const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:'image/png'}));
         const c=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=c.getContext('2d'); ctx.drawImage(bitmap,0,0);
@@ -99,7 +99,9 @@ try {
       for(const [j,n] of [52736,9600,3200].entries()) assert(Math.abs(result.counts[j]-n*(side/256)**2)<=64,`${phase} screenshot`);
       (report.surfaces??=[]).push({phase,...result});
     }
-  });
+  };
+  await page.exposeFunction('snapshotSurfaces',snapshot);
+  await page.exposeFunction('snapshotWorker',()=>snapshot('worker',[256]));
   return page;}
   let page;report.builds={};
   if(process.argv.includes('--profile')) {
@@ -119,7 +121,6 @@ try {
     result.session=await page.evaluate(async seed=> (await import('./session.mjs')).sessionChecks(seed),seed);
     result.encoded=await page.evaluate(seed=>window.encodedChecks(seed),seed);
     result.malformed=await page.evaluate(seed=>window.malformedChecks(seed),seed);
-    await page.evaluate(async()=>{const worker=document.querySelector('#worker'),other=document.querySelector('#surface1');other?.removeAttribute('id');worker.id='surface1';await window.snapshotSurfaces('worker',[256]);worker.id='worker';if(other)other.id='surface1';});
     report.builds[mode]=result;
     console.log(JSON.stringify({build:mode,functional:'PASS',malformed:result.malformed}));await page.close();
   }

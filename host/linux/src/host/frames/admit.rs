@@ -190,6 +190,8 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
             Stdlib::Frame => Some("frame"),
             Stdlib::Measure => Some("measure"),
             Stdlib::LangOf => Some("langOf"),
+            Stdlib::ElementFromPoint => Some("elementFromPoint"),
+            Stdlib::ElementsFromPoint => Some("elementsFromPoint"),
             _ => None,
         },
         _ => None,

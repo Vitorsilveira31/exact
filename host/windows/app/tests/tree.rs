@@ -336,6 +336,136 @@ fn seeded_a_client_can_complete_a_journey_without_the_pointer() {
 }
 
 #[test]
+fn a_queued_close_cannot_dismiss_a_later_opening() {
+    let mut display = open(PAGE);
+    let watch = read(&mut display);
+    act(&mut display, &watch, "Ask", Action::Press);
+    let old = named(&watch.tree(), "Sure?").id;
+    let queued = display.targets().act(old, Action::CloseDialog);
+    act(&mut display, &watch, "Sure?", Action::CloseDialog);
+    act(&mut display, &watch, "Ask", Action::Press);
+    assert!(watch.tree().at(old).is_none());
+    display.deliver(queued, |frame, _| Ok(frame)).unwrap();
+    named(&watch.tree(), "Sure?");
+}
+
+#[test]
+fn closing_a_covered_dialog_preserves_the_active_opening() {
+    let mut display = open(
+        r#"component App:
+  action stack:
+    showModal("under")
+    showModal("ask")
+  action dismiss:
+    close("under")
+  view:
+    column:
+      button "Stack" press=stack testId="ask"
+      dialog id="under" aria-label="Under":
+        button "Cancel" command="close" commandfor="under"
+      dialog id="ask" aria-label="Confirm":
+        button "Done" command="close" commandfor="ask"
+        button "Dismiss lower" press=dismiss
+"#,
+    );
+    let watch = read(&mut display);
+    act(&mut display, &watch, "Stack", Action::Focus);
+    act(&mut display, &watch, "Stack", Action::Press);
+    act(&mut display, &watch, "Dismiss lower", Action::Focus);
+    let active = named(&watch.tree(), "Confirm").id;
+    let queued = display.targets().act(active, Action::CloseDialog);
+    act(&mut display, &watch, "Dismiss lower", Action::Press);
+    assert_eq!(named(&watch.tree(), "Confirm").id, active);
+    assert!(named(&watch.tree(), "Dismiss lower").focused);
+    display.deliver(queued, |frame, _| Ok(frame)).unwrap();
+    assert!(named(&watch.tree(), "Stack").focused);
+}
+
+#[test]
+fn a_close_request_ends_when_cancel_replaces_the_opening() {
+    let mut display = open(
+        r#"component App:
+  action replace:
+    close("ask")
+    showModal("ask")
+  view:
+    column:
+      button "Ask" command="show-modal" commandfor="ask"
+      dialog id="ask" aria-label="Confirm" cancel=replace:
+        button "Done" command="close" commandfor="ask"
+"#,
+    );
+    let watch = read(&mut display);
+    act(&mut display, &watch, "Ask", Action::Press);
+    let old = named(&watch.tree(), "Confirm").id;
+    act(&mut display, &watch, "Confirm", Action::CloseDialog);
+    assert_ne!(named(&watch.tree(), "Confirm").id, old);
+}
+
+#[test]
+fn a_close_handler_can_reopen_without_accepting_an_old_close() {
+    let mut display = open(
+        r#"component App:
+  state first = true
+  action again:
+    if first:
+      first = false
+      showModal("ask")
+  view:
+    column:
+      input aria-label="Name"
+      button "Ask" command="show-modal" commandfor="ask"
+      dialog id="ask" aria-label="Confirm" close=again:
+        button "Done" command="close" commandfor="ask"
+"#,
+    );
+    let watch = read(&mut display);
+    act(&mut display, &watch, "Ask", Action::Press);
+    let old = named(&watch.tree(), "Confirm").id;
+    let queued = display.targets().act(old, Action::CloseDialog);
+    act(&mut display, &watch, "Confirm", Action::CloseDialog);
+    display.deliver(queued, |frame, _| Ok(frame)).unwrap();
+    assert_ne!(named(&watch.tree(), "Confirm").id, old);
+    act(&mut display, &watch, "Confirm", Action::CloseDialog);
+    named(&watch.tree(), "Ask");
+}
+
+#[test]
+fn reopening_in_one_action_publishes_a_new_dialog_without_an_expose() {
+    let mut display = open(
+        r#"component App:
+  action again:
+    close("ask")
+    showModal("ask")
+  view:
+    column:
+      input aria-label="Name"
+      button "Ask" command="show-modal" commandfor="ask"
+      dialog id="ask" aria-label="Confirm":
+        button "Again" press=again
+"#,
+    );
+    let watch = read(&mut display);
+    act(&mut display, &watch, "Ask", Action::Press);
+    let old = named(&watch.tree(), "Confirm").id;
+    act(&mut display, &watch, "Again", Action::Press);
+    assert_ne!(named(&watch.tree(), "Confirm").id, old);
+    act(&mut display, &watch, "Confirm", Action::CloseDialog);
+    named(&watch.tree(), "Ask");
+}
+
+#[test]
+fn a_dialog_can_require_an_explicit_button_to_close() {
+    let page = PAGE.replace("dialog id=", "dialog closedby=\"none\" id=");
+    let mut display = open(&page);
+    let watch = read(&mut display);
+    act(&mut display, &watch, "Ask", Action::Press);
+    act(&mut display, &watch, "Sure?", Action::CloseDialog);
+    act(&mut display, &watch, "Yes", Action::Press);
+    named(&watch.tree(), "People");
+}
+
+#[test]
 fn seeded_no_reader_means_no_tree() {
     let mut display = open(PAGE);
     let places = |display: &Display<Standard>| display.host.presented().unwrap().places.len();

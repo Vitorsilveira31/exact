@@ -40,6 +40,7 @@ pub struct TileProgram {
 }
 
 impl MetalDevice {
+    /// Replace all registrations with entry-name matches across every shader.
     /// Register before creating pipelines. A false result leaves portable
     /// rendering enabled on unsupported devices.
     ///
@@ -49,7 +50,37 @@ impl MetalDevice {
     /// imageblock layout and input types. Shaders must bound all accesses,
     /// including texture indices and edge-tile coordinates.
     pub unsafe fn set_tile_programs(&mut self, programs: &'static [TileProgram]) -> bool {
-        if !self.raw.supportsFamily(MTLGPUFamily::Apple7)
+        self.register_tiles(None, programs)
+    }
+
+    /// Replace the entry pairs for one shader. The first keyed registration
+    /// clears legacy matches. An empty slice removes this shader's programs.
+    ///
+    /// # Safety
+    /// Follow the requirements of [Self::set_tile_programs] for this shader.
+    /// Register before creating its pipelines.
+    pub unsafe fn set_tile_programs_for_shader(
+        &mut self,
+        key: ShaderKey,
+        programs: &'static [TileProgram],
+    ) -> bool {
+        self.register_tiles(Some(key), programs)
+    }
+
+    pub(super) fn restore_tile_programs(&mut self, previous: &Self) -> Result<(), String> {
+        for (&key, &programs) in &previous.tile_programs {
+            if !self.register_tiles(key, programs) {
+                return Err(
+                    "recovered Metal device does not support registered tile programs".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn register_tiles(&mut self, key: Option<ShaderKey>, programs: &'static [TileProgram]) -> bool {
+        if self.lost
+            || !self.raw.supportsFamily(MTLGPUFamily::Apple4)
             || cfg!(target_env = "sim")
             || !programs.iter().enumerate().all(|(i, p)| {
                 !p.vertex.is_empty()
@@ -72,7 +103,16 @@ impl MetalDevice {
         {
             return false;
         }
-        self.tile_programs = programs;
+        if key.is_none() {
+            self.tile_programs.clear();
+        } else {
+            self.tile_programs.remove(&None);
+        }
+        if programs.is_empty() {
+            self.tile_programs.remove(&key);
+        } else {
+            self.tile_programs.insert(key, programs);
+        }
         true
     }
 }
@@ -85,6 +125,7 @@ pub(super) struct TilePipeline {
 impl TilePipeline {
     pub fn prepare(
         device: &ProtocolObject<dyn MTLDevice>,
+        native: &mut NativeLibraries,
         programs: &'static [TileProgram],
         frame: &Frame,
         d: &PipelineDesc,
@@ -114,11 +155,7 @@ impl TilePipeline {
         else {
             return Ok(None);
         };
-        let data = dispatch2::DispatchData::from_bytes(program.library);
-        let lib = device
-            .newLibraryWithData_error(&data)
-            .map_err(|e| ffi::error_text(Some(&e)))?;
-        count.libraries_loaded(1);
+        let lib = native.load(device, program.library, count)?;
         let function = lib
             .newFunctionWithName(&*ffi::shader_name(program.kernel)?)
             .ok_or("missing Metal tile kernel")?;
@@ -180,10 +217,10 @@ impl TilePipeline {
                         Some(Bound::Texture(t)) => Ok(&**t),
                         _ => Err("missing tile texture"),
                     };
-                    let mut ids = [texture(sources[0])?.gpuResourceID(); MAX_TEXTURES];
+                    let mut ids = [std::mem::MaybeUninit::uninit(); MAX_TEXTURES];
                     for (id, &s) in ids.iter_mut().zip(*sources) {
                         let t = texture(s)?;
-                        *id = t.gpuResourceID();
+                        id.write(t.gpuResourceID());
                         // Indirect references need explicit residency for the tile stage.
                         enc.useResource_usage_stages(
                             ProtocolObject::from_ref(t),

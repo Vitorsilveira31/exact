@@ -1,6 +1,4 @@
-//! `lower-row-motion`: a layout transition on the row of a virtualized list. The list places a
-//! box of its own around each row, so the row keeps its place in that box when the rows change
-//! order. Animating the list's box would also animate each correction of an estimated height.
+//! Portability of layout transitions on virtualized rows.
 
 use super::width;
 use crate::LowerError;
@@ -37,7 +35,7 @@ fn warn(node: &Node, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
     }
     out.push(LowerError {
         id: "lower-row-motion",
-        message: "this is the outermost element of a row in a `list virtualized=true`, and such a row does not slide: when the rows change order, it stands in its new place at once. To slide the rows, put the `for` in a `column` inside a `scroll`, which keeps every row mounted. For many rows, let the `for` read only the rows near the screen. To animate a part inside the row, put `-exact-layout-transition` on that part".into(),
+        message: "in a `list virtualized=true`, iOS and macOS slide keyed rows of one loop that stay mounted and change order. On the web and Android the rows move immediately. For a short list that slides on all four platforms, put the `for` in a `column` inside a `scroll`".into(),
         span: *span,
     });
 }

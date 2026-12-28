@@ -440,6 +440,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let paint = paint.as_ref();
             if site.node_type != NodeType::Image as u8 {
                 let data = crate::border::resolve_vector_paint(
+                    sites.uikit,
                     kind,
                     site,
                     &row,

@@ -41,20 +41,13 @@ pub(super) fn image_child_is_simple(
         && (tree.leaf_source(node).flatten()).is_some_and(|source| !source.text_can_overflow())
 }
 
-/// Whether the sizes that are not given follow from a ratio of the source. For a percentage that
-/// does not resolve, the natural size and ratio stand in.
-fn open_sizes_are_simple(
-    s: &BoxStyle,
-    src: &dyn MeasureLeaf,
-    size: [Option<U>; 2],
-    basis: [Option<U>; 2],
-) -> bool {
+/// Whether the sizes that are not given are automatic, and so follow from the source. For a
+/// percentage that does not resolve, the natural size and ratio stand in.
+fn open_sizes_are_simple(s: &BoxStyle, size: [Option<U>; 2], basis: [Option<U>; 2]) -> bool {
     let unresolved = |v: LengthValue| v.is_percentage() && basis[0].is_none();
-    let has_ratio = || src.measure([None; 2]).is_ok_and(|m| m.ratio.is_some());
     (0..2).all(|a| size[a].is_some() || s.size[a].is_auto())
         && !unresolved(s.min_size[0])
         && !unresolved(s.max_size[0])
-        && has_ratio()
 }
 
 /// Gives the images among the items of a resolved line what a text's box does not need: a width
@@ -87,7 +80,7 @@ pub(super) fn settle_images(
             continue;
         }
         let src = tree.leaf_source(it.node).flatten()?;
-        if !open_sizes_are_simple(s, src.as_ref(), size, m.item_basis) {
+        if !open_sizes_are_simple(s, size, m.item_basis) {
             return None;
         }
         if m.a == 0 && it.target != it.nat_w {

@@ -12,7 +12,7 @@ pub use crate::style::wide::Lookup;
 use crate::style::{Color, ColorValue};
 use exact_motion::word::{split_top_level, strip_unit};
 use exact_num::{css_f32, css_f64, is_css_number};
-pub use exact_schema::gradient::{Extent, Length, RadialSize};
+pub use exact_schema::gradient::{Extent, Length, RadialSize, StopUnit};
 use std::fmt::Write as _;
 
 /// Most stops one gradient takes: a bound on what crosses to a native host.
@@ -50,15 +50,10 @@ pub struct Stop {
     pub unit: StopUnit,
 }
 
-/// A stop position before the box is known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopUnit {
-    /// Percent of the gradient line.
-    Percent,
-    /// CSS pixels along the gradient line.
-    Px,
-    /// An omitted position, distributed by CSS's fix-up.
-    Auto,
+impl Stop {
+    fn place(&mut self) -> (&mut f32, &mut StopUnit) {
+        (&mut self.at, &mut self.unit)
+    }
 }
 
 /// The gradient's shape.
@@ -1105,41 +1100,9 @@ fn stops<'a>(
         heap
     };
     if !has_px {
-        fix_up(&mut stops);
+        exact_schema::gradient::fix_up(&mut stops, Stop::place);
     }
     Ok(stops)
-}
-
-/// CSS Images 3 §3.4.3, after every position has the same unit.
-fn fix_up(stops: &mut [Stop]) {
-    let last = stops.len() - 1;
-    if stops[0].unit == StopUnit::Auto {
-        stops[0].at = 0.0;
-        stops[0].unit = StopUnit::Percent;
-    }
-    if stops[last].unit == StopUnit::Auto {
-        stops[last].at = 100.0;
-        stops[last].unit = StopUnit::Percent;
-    }
-    let mut high = f32::NEG_INFINITY;
-    for s in stops.iter_mut().filter(|s| s.unit != StopUnit::Auto) {
-        high = high.max(s.at);
-        s.at = high;
-    }
-    let mut i = 0;
-    while i < last {
-        let from = i;
-        i += 1;
-        while stops[i].unit == StopUnit::Auto {
-            i += 1;
-        }
-        let (a, b) = (stops[from].at, stops[i].at);
-        let gap = (i - from) as f32;
-        for (k, s) in stops.iter_mut().enumerate().take(i).skip(from + 1) {
-            s.at = a + (b - a) * (k - from) as f32 / gap;
-            s.unit = StopUnit::Percent;
-        }
-    }
 }
 
 fn position_number(word: &str) -> &str {

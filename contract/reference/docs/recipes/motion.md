@@ -70,9 +70,10 @@ component App:
 - Give the small and large versions of a photo the same `sharedElement` name. Include the row id
   so each name occurs only once per screen. On iOS the photo moves with the page during a push,
   a pop or a Back swipe. Android also moves it between two arms of an `if` on one screen.
-  For a label that moves without scaling on Android, put `-exact-layout-transition` on both arms.
-  On two `image` arms it also fades the picture in where its thumbnail is scrolled away or cut.
-  On macOS and within one iOS screen the element changes place at once and `exact check` warns.
+  On Android a picture fades in when its thumbnail is scrolled away or cut.
+  On macOS and within one iOS screen the picture changes place at once and `exact check` warns.
+  To move a label between two layouts on iOS, macOS or Android, give both `text` elements
+  the same `sharedElement` name and an `-exact-layout-transition`. Only the position moves.
   On the web it moves while pages slide, with `"web_routes": {"client_shell": true, "transition":
   "slide"}` in `app.json`, and is refused otherwise. Linux and Windows refuse the attribute.
 - **Expand/collapse:** keep content mounted in a clipped wrapper; toggle `height` between `"0px"` and `"auto"`. An `if` row appears at full size; siblings slide over it.

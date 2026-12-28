@@ -38,6 +38,7 @@ handlers! {
     // UIKit's accessibility focus came to the element or to one inside it, or left them both.
     "accessibilityfocuschange",
     // Whether a text ends in an ellipsis, or shows all its words again.
+    "-exact-detent-change",
     "truncationchange",
     "keydown",
     "key",
@@ -212,6 +213,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
         | "key"
         | "keycapture"
         | "keyup"
+        | "-exact-detent-change"
         | "message"
         | "navigate"
         | "error"
@@ -320,6 +322,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("keydown" | "key" | "keycapture" | "keyup", _) => {
             one("key", "string", "the key's name, `key`")
         }
+        ("-exact-detent-change", _) => one("stop", "string", "the selected sheet stop"),
         ("message", Some("iframe origins")) => Vec::new(),
         ("message", _) => one("data", "string", "the message's `data`"),
         ("error", _) => one("message", "string", "the error's `message`"),

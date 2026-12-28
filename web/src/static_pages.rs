@@ -124,34 +124,30 @@ pub(crate) fn project_node_markup(
     }
 }
 
-/// Resolve constant Markdown content for a live view node, recording any deferred
-/// non-constant row-Markdown refusal onto `census` instead of aborting static sites.
+/// Resolve constant Markdown content for a live view node. A refusal is recorded on `census`
+/// at the node, which gives it the source range of the element.
 pub(crate) fn live_node_markup(
     plan: &Plan,
     id: usize,
     census: &mut crate::census::Census,
-) -> Result<Option<crate::markup::Content>, String> {
+) -> Option<crate::markup::Content> {
     if plan.facts.replies.sites.contains(&id) {
         // The reader in the browser can draw any marker.
         census.layout_defaults.markdown.inside = true;
-        return Ok(None);
+        return None;
     }
     match crate::markup::content(plan, id) {
-        Ok(m) => Ok(m),
+        Ok(content) => content,
         Err(why) => {
-            if let Some(deferred) = census
+            let deferred = census
                 .row_markup
                 .as_ref()
                 .and_then(|bake| bake.deferred_refusal(id))
-            {
-                if census.development {
-                    return Ok(None);
-                }
-                census.refuse(format!("node:{id}"), deferred.message.clone());
-                Ok(None)
-            } else {
-                Err(why)
+                .map(|deferred| deferred.message.clone());
+            if deferred.is_none() || !census.development {
+                census.refuse(format!("node:{id}"), deferred.unwrap_or(why));
             }
+            None
         }
     }
 }

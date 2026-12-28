@@ -627,6 +627,7 @@ fn main() {
         "sdui",
         "text_language",
         "inset_clip",
+        "shared_labels",
         "box_edges",
         "scroll_clip",
         "hover_look",
@@ -709,6 +710,9 @@ fn main() {
     let mut table = read_table("tables/scene.json");
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
+    }
+    if !optional::named("shared_labels") {
+        omit(&mut table, &["tables"], "shared_labels");
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");

@@ -430,7 +430,13 @@ component App:
     let out = dir.path().join("sensitive");
     stage_package(&writer, &out);
     assert!(out.join("Write.kt").exists() && out.join("WriteClip.kt").exists());
-    for unused in ["ReadText.kt", "WriteHtml.kt", "Sanitizer.kt"] {
+    for unused in [
+        "ReadText.kt",
+        "WriteHtml.kt",
+        "WriteImage.kt",
+        "ClipboardFiles.kt",
+        "Sanitizer.kt",
+    ] {
         assert!(!out.join(unused).exists(), "{unused}");
     }
     let calls = std::fs::read_to_string(out.join("bindings_0.kt")).unwrap();

@@ -147,8 +147,7 @@ fn hit_with(view: &str, open: &[&str], (x, y): (u32, u32)) -> Option<String> {
         .find(|a| plan.str(a.name) == "read")
         .unwrap();
     let steps = lower_linked(plan.code(read.body), |op, call| match call {
-        Some(Stdlib::ElementFromPoint) => Some(calls::element_from_point),
-        Some(other) => calls::handler(other),
+        Some(function) => calls::handler(function),
         None => exact_core_eval::handler(op),
     })
     .unwrap();

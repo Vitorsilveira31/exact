@@ -467,7 +467,7 @@ fn decor(_: &Snapshot, _: u32) -> Option<Decor> {
 #[cfg(all(exact_native, exact_background_layers))]
 fn layered(s: &Snapshot, node: u32) -> bool {
     s.row::<exact_scene::LinearGradient>(node)
-        .is_some_and(|(row, _)| row.radial != 0 || row.above_count != 0)
+        .is_some_and(|(row, _)| (row.radial | row.conic | row.repeating | row.above_count) != 0)
 }
 
 #[cfg(all(exact_native, not(exact_background_layers)))]

@@ -80,15 +80,18 @@ component App:
       if show:
         textarea id="draft" testId="draft" bind=draft selectionchange=report aria-label="Draft" width=210 height=60
       textarea id="rich" testId="rich" value=rich input=imageEdited selectionchange=imageSelected markup="markdown" aria-label="Rich" width=210 height=60
-      scroll testId="excerpt" width=210 height=20 flex-shrink=0 aria-label="Excerpt":
-        text "a🌊z\nmid\u{2028}end" user-select="text" selectionchange=read testId="reader" width=210 height=72 flex-shrink=0 white-space="pre" line-height="24px"
-      text user-select="text" selectionchange=read testId="mixed" width=240 height=40 flex-shrink=0 background-color="#eeeeee":
-        text "Read "
-        for r in runs key=r.key:
-          if r.url != "":
-            text r.text href=r.url
-          else:
-            text r.text font-weight=700
+      article user-select="text":
+        scroll testId="excerpt" width=210 height=20 flex-shrink=0 aria-label="Excerpt":
+          text "a🌊z\nmid\u{2028}end" user-select="text" selectionchange=read testId="reader" width=210 height=72 flex-shrink=0 white-space="pre" line-height="24px"
+        if show:
+          text "Middle" testId="middle"
+        text user-select="text" selectionchange=read testId="mixed" width=240 height=40 flex-shrink=0 background-color="#eeeeee":
+          text "Read "
+          for r in runs key=r.key:
+            if r.url != "":
+              text r.text href=r.url
+            else:
+              text r.text font-weight=700
       button "Extend" press=extend testId="extend"
       button "Pick" press=pick testId="pick"
       button "Replace" press=replace testId="replace"

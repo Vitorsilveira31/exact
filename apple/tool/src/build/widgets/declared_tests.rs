@@ -380,7 +380,7 @@ const CARD: &str = r##"component Card
         text "One two three four five six" width=60 font-size=10 line-height=12px
         row width=0
           text "One two" font-size=10 line-height=12px
-        link "Open" href="/kettles/1?from=widget" font-size=10 line-height=12px
+        link "Open" href="/-exact-press/1?from=widget" font-size=10 line-height=12px
         row gap=4
           image "symbol:sf/train" width=20 height=10 color="#ff0000"
           image "assets/kettle.png" width=20 height=10 object-fit="cover" alt="A kettle"
@@ -407,7 +407,8 @@ component FastActivity
       text "m"
     view slot="expanded"
       view slot="leading"
-        text "l"
+        button name="stop" value=(note ?? "none") font-size=10 line-height=12px
+          text "Stop"
       view slot="trailing"
         text "t"
       view slot="center"
@@ -430,7 +431,7 @@ fn card() -> (tempfile::TempDir, Entries) {
                 "title": "Note", "values": [{"value": "off", "title": "None"},
                     {"value": "°C", "title": "Unit"}]}]}}],
         "live_activities": [{"kind": "fast", "component": "FastActivity", "state": "Fast",
-            "preview": {"left": 3, "note": null}}]
+            "press": "answer", "preview": {"left": 3, "note": null}}]
     });
     fs::write(app.path().join("app.contract"), CARD).unwrap();
     fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
@@ -593,7 +594,7 @@ import UIKit
     var intent = Choices_card()
     intent.choice_note = .v_c2_b0C
     draw("card", nil, nil, WidgetSelection(intent.choices))
-    for place in [0, 1, 2, 7] { draw("fast", #"{"note":"Eat","left":1}"#, place) }
+    for place in [0, 1, 2, 4, 7] { draw("fast", #"{"note":"Eat","left":1}"#, place) }
     draw("fast", #"{"left":1}"#, 0)
   }
   static func draw(
@@ -617,6 +618,7 @@ import UIKit
           line += " \(text.text) \(Int(font.size))/\(font.weight) \(light)"
         }
         if let link = item.link { line += " opens \(link)" }
+        if let press = item.target.press { line += " presses \(press.name) with \(press.value)" }
         if let picture = item.picture {
           let light = String(picture.style?.light ?? 0, radix: 16)
           line += " \(picture.symbol ? "symbol" : "picture") \(picture.source) \(light)"
@@ -675,7 +677,7 @@ card 0
 10,79 60x36 One two three four five six 10/0 112233ff
 10,117 0x24
 10,117 20x24 One two 10/0 112233ff
-10,143 140x12 opens exact3:///kettles/1?from=widget
+10,143 140x12 opens exact3:///-exact-press/1?from=widget
 10,143 140x12 Open 10/0 112233ff
 {note}148,2 10x10 ground ffff border 0.0
 10,157 140x17
@@ -698,6 +700,10 @@ fast 2
 0,0 14x12
 0,0 14x12 opens exact3:///fast
 0,0 14x12 1 h 10/0 88ffff
+fast 4
+0,0 23x12
+0,0 23x12 presses stop with Eat
+0,0 23x12 Stop 10/0 0
 fast 7
 0,0 140x12 ground 405060ff border 0.0
 0,0 140x12 b 10/0 0

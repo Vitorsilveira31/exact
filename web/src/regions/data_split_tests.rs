@@ -432,6 +432,7 @@ fn a_command_that_needs_the_press_keeps_the_page_whole() {
     for (command, split) in [
         ("requestFullscreen(\"player\")", false),
         ("exitFullscreen()", true),
+        ("removeAllRanges()", true),
         ("share(url=\"/a\")", false),
         ("send outcome = share(url=\"/a\")", false),
     ] {

@@ -641,6 +641,15 @@ fn rows_fit_content(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<bool> {
+    // Rows that grow up to a length share the free space first, whatever the alignment.
+    let sized = env.s.grid.rows.len() + env.s.grid_container.auto_tracks[1].len();
+    let grows = |row| {
+        let track = env.geom.simple_row(env.s, row, env.calc);
+        track.is_none_or(|t| matches!(t.max, Breadth::Fixed(_)) && t.limit() > t.base)
+    };
+    if (0..sized).any(grows) {
+        return Some(false);
+    }
     if env.geom.align[1] != ContentAlign::Stretch {
         return Some(true);
     }

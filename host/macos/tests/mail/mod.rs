@@ -562,66 +562,7 @@ fn zoomed_navigation_scroll() {
 #[test]
 #[ignore = "compares view, window and screen edges with AppKit"]
 fn window_content_and_screen_insets() {
-    let source = r#"
-type Rect = { x: number, y: number, width: number, height: number }
-type Insets = { top: number, right: number, bottom: number, left: number }
-type ChainEntry = { number: number?, relation: string?, kinds: string[], frame: Rect?, insets: Insets? }
-type Chain = { available: bool, generation: number, entries: ChainEntry[]? }
-fn raw(e: ChainEntry) -> number = match e.insets { case some(i) => i.top, case none => -1 }
-fn entriesOf(c: Chain) -> ChainEntry[] = match c.entries { case some(list) => list, case none => [] }
-fn relationTop(c: Chain, kind: string) -> number = match entriesOf(c).filter(e => match e.relation { case some(r) => r == kind, case none => false }).at(0) { case some(e) => raw(e), case none => -2 }
-fn firstTop(c: Chain) -> number = match c.entries { case some(es) => match es.at(0) { case some(e) => raw(e), case none => -2 }, case none => -3 }
-type ScrollReading = { adjustedContentInset: Insets, frameLayoutGuide: Rect, contentLayoutGuide: Rect }
-fn describeRect(r: Rect) -> string = `${round(r.x)},${round(r.y)},${round(r.width)},${round(r.height)}`
-type ScrollBox = { scroll: ScrollReading? }
-fn describe(e: Insets) -> string = `${e.top},${e.right},${e.bottom},${e.left}`
-type Areas = { auxiliaryTopLeftArea: Rect?, auxiliaryTopRightArea: Rect? }
-type Box = { available: bool, generation: number, frame: Rect?, chrome: Areas? }
-fn area(r: Rect?) -> string = match r { case some(f) => describeRect(f), case none => "missing" }
-fn areas(b: Box) -> string = match b.chrome { case some(c) => area(c.auxiliaryTopLeftArea) + "/" + area(c.auxiliaryTopRightArea), case none => "absent" }
-fn heightOf(b: Box) -> number = match b.frame { case some(r) => r.height, case none => -1 }
-component App
-  resource port = exactGeometry("measured") as shape ScrollBox
-  resource chain = exactNativeChain("sa-mac-content") as shape Chain
-  resource content = exactGeometry("sa-mac-content") as shape Box
-  resource screen = exactGeometry("sa-mac-screen") as shape Box
-  state covered = false
-  state margins = false
-  action adjust
-    margins = !margins
-  state rows = range(80)
-  state answer = ""
-  action sample
-    let box = frame("badge")
-    answer = `${round(box.x)},${round(box.y)},${round(box.width)},${round(box.height)}`
-  action toggle
-    covered = !covered
-  view
-    main viewport-fit=(covered ? "cover" : "auto") width="100%" height="100%"
-      column id="sa-mac-content" height="var(--exact-window-content-safe-area-inset-top, 1px)" testId="content"
-      column id="sa-mac-screen" height="var(--exact-screen-safe-area-inset-top, 1px)" testId="screen"
-      text `${round(heightOf(content))},${round(heightOf(screen))}` testId="readout"
-      text `${round(relationTop(chain, "window-content"))},${round(relationTop(chain, "screen"))},${round(firstTop(chain))},${round(relationTop(chain, "root"))}` testId="native"
-      text areas(content) testId="areas"
-      column height="env(safe-area-inset-top)" testId="view"
-      column width=100 height=80 scale=0.5 translate="10% 25%"
-        column id="badge" width=40 height=20 translate="6px 4px" rotate="90deg" testId="badge"
-      text answer testId="answer"
-      button "Sample" press=sample testId="sample"
-      button "Toggle" press=toggle testId="toggle"
-      button "Adjust" press=adjust testId="adjust"
-      text (match port.scroll { case some(s) => describe(s.adjustedContentInset), case none => "absent" }) testId="adjusted"
-      text (match port.scroll { case some(s) => describeRect(s.frameLayoutGuide), case none => "absent" }) testId="frame-guide"
-      text (match port.scroll { case some(s) => describeRect(s.contentLayoutGuide), case none => "absent" }) testId="content-guide"
-      list id="measured" virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40 testId="port"
-        -exact-scroll-content-inset=(margins ? "12px 4px 14px 6px" : "unset")
-        -exact-scroll-indicator-adjustment=(margins ? "none" : "unset")
-        -exact-scroll-vertical-indicator-insets=(margins ? "18px 90px 17px" : "unset")
-        -exact-scroll-horizontal-indicator-insets=(margins ? "80px 11px 70px 8px" : "unset")
-        for i in rows key=`r${i}`
-          row height=40
-            text `Message ${i}`
-"#;
+    let source = include_str!("window-insets.contract");
     for worker in [false, true] {
         exercise_list_fixture(worker, "Bands", source, include_str!("WindowInsets.swift"));
     }
@@ -791,6 +732,17 @@ fn swipes_on_appkit() {
 #[ignore = "drags cards with a swipe with the worker disabled"]
 fn swipes_on_main() {
     exercise_swipes(false);
+}
+
+#[test]
+#[ignore = "samples the two hints in a swiped AppKit card"]
+fn swipe_progress_and_a_new_knee_during_return() {
+    exercise_list_fixture(
+        false,
+        "SwipeProgress",
+        include_str!("swipe-progress.contract"),
+        include_str!("SwipeProgress.swift"),
+    );
 }
 
 fn exercise_swipes(worker: bool) {
@@ -1424,6 +1376,17 @@ fn pan_clauses() {
 }
 
 #[test]
+#[ignore = "samples a keyed word moving in an AppKit list"]
+fn kana_move() {
+    exercise_list_fixture(
+        true,
+        "Kana",
+        include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
+        include_str!("KanaWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "posts mouse drags to competing pan clauses with a worker"]
 fn pan_clauses_on_appkit() {
     exercise_pans(true);
@@ -1466,6 +1429,41 @@ fn scroll_drag_toolbar() {
             "ScrollDrag",
             include_str!("scroll-drag.contract"),
             include_str!("ScrollDrag.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "moves a search label in an AppKit window"]
+fn shared_label_on_appkit() {
+    for rtl in [false, true] {
+        let source = include_str!("../../../../contract/corpus/shared-elements.contract")
+            .replace(
+                "  view:",
+                "  action restore:\n    motion(transition=\"none\")\n    open = true\n  view:",
+            )
+            .replace(
+                "      if open:\n        box",
+                "      button \"Restore\" press=restore testId=\"restore\"\n      if open:\n        box",
+            )
+            .replace(
+                "text \"Find\" sharedElement=\"label\" class=Photo testId=\"leading\"",
+                "text \"Find\" font-size=28 sharedElement=\"label\" class=Photo testId=\"leading\"",
+            )
+            .replace(
+                "column testId",
+                if rtl {
+                    "column direction=\"rtl\" testId"
+                } else {
+                    "column testId"
+                },
+            );
+        let fixture = include_str!("LabelsWindow.swift");
+        exercise_list_fixture(
+            false,
+            "Labels",
+            &source,
+            &format!("private let rtl = {rtl}\n{fixture}"),
         );
     }
 }

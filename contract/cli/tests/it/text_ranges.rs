@@ -188,3 +188,113 @@ component App:
         assert_eq!(refused(source, host).2, "");
     }
 }
+
+#[test]
+fn keyboard_buttons_take_the_named_editors_range_on_ios() {
+    let keyboard = APP.replace(
+        r#"-exact-menu="selection""#,
+        r#"toolbarPlacement="keyboard""#,
+    );
+    assert_eq!(refused(&keyboard, "ios").2, "");
+    for host in ["macos", "web", "android", "windows", "linux"] {
+        let (_, line, message) = refused(&keyboard, host);
+        assert_eq!(line, 24, "{host}: {message}");
+        assert!(
+            message.contains(r#"toolbarPlacement="keyboard"` requires iOS"#),
+            "{message}"
+        );
+    }
+    for broken in [
+        keyboard.replace("aria-controls=\"word\"", "aria-controls=\"other\""),
+        keyboard.replace("press=edit", "command=\"close\" press=edit"),
+        keyboard.replace("textarea ", "input type=\"password\" "),
+        keyboard.replace("press=edit", "-exact-menu=\"selection\" press=edit"),
+    ] {
+        assert_eq!(refused(&broken, "ios").0, "lower-menu-placement");
+    }
+}
+
+#[test]
+fn scan_text_names_one_mounted_editor_on_ios() {
+    let source = r#"component App:
+  state sentence = "a red book"
+  view:
+    column:
+      textarea id="sentence" bind=sentence aria-label="Sentence"
+      button "Scan Text" commandfor="sentence" command="capture-text-from-camera"
+"#;
+    for tag in ["input", "textarea"] {
+        assert_eq!(refused(&source.replace("textarea", tag), "ios").2, "");
+    }
+    for host in ["macos", "web", "android", "linux", "windows"] {
+        let (_, line, message) = refused(source, host);
+        assert_eq!(line, 6, "{host}: {message}");
+        assert!(
+            message.contains("capture-text-from-camera") && message.contains("requires iOS"),
+            "{message}"
+        );
+    }
+    for broken in [
+        source.replace(r#"command="capture-text-from-camera""#, "command=sentence"),
+        source.replace("commandfor=\"sentence\"", "commandfor=\"other\""),
+        source.replace("textarea", "input type=\"password\""),
+        source.replace("textarea", "input type=\"search\""),
+        source.replace("commandfor", "aria-controls=\"x\" commandfor"),
+        source.replace("commandfor", "popovertarget=\"menu\" commandfor"),
+    ] {
+        let (_, line, message) = refused(&broken, "ios");
+        assert_eq!(line, 6, "{message}");
+        assert!(
+            message.contains("capture-text-from-camera") && message.contains("commandfor"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn editor_commands_and_placements_must_be_literals() {
+    for (action, value) in [
+        (
+            r#"aria-controls="word" press=add toolbarPlacement"#,
+            "keyboard",
+        ),
+        (r#"commandfor="word" command"#, "capture-text-from-camera"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state wide = true
+  state word = "red"
+  action add:
+    word = ""
+  view:
+    column:
+      input id="word" bind=word aria-label="Word"
+      button "Edit" {action}=(wide ? "{value}" : "")
+"#
+        );
+        let (id, line, message) = refused(&source, "ios");
+        assert_eq!(
+            (id.as_str(), line),
+            ("lower-menu-placement", 9),
+            "{message}"
+        );
+        assert!(
+            message.contains(value) && message.contains("literal"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_dynamic_dialog_command_still_lowers_on_the_web() {
+    let source = r#"component App:
+  state raw = "show-modal"
+  view:
+    main:
+      input aria-label="Cmd" bind=raw
+      button "Open" commandfor="d" command=raw
+      dialog id="d" aria-label="Details":
+        text "Body"
+"#;
+    assert_eq!(refused(source, "web").2, "");
+}

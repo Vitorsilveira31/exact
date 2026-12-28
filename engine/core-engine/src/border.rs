@@ -224,6 +224,7 @@ pub(super) struct VectorPaintData {
 
 #[cfg(not(exact_core_no_std))]
 pub(super) fn resolve_vector_paint(
+    uikit: bool,
     kind: exact_scene::Kind,
     site: exact_core_plan::Site,
     row: &exact_core::scene_delta::TextNode,
@@ -280,7 +281,7 @@ pub(super) fn resolve_vector_paint(
             VectorColor::Current => Ok(current),
             VectorColor::Pair([l, d]) => Ok((1, l, d)),
             VectorColor::Role(r) if is_label(r - 1) => Ok((0, 0, 0)),
-            VectorColor::Role(r) if cfg!(feature = "vector-roles") => {
+            VectorColor::Role(r) if uikit || cfg!(feature = "vector-roles") => {
                 Ok((2, r.into(), r.into()))
             }
             VectorColor::Role(_) => Err(
@@ -368,6 +369,7 @@ pub(super) fn shape_values(
 #[cfg(exact_vectors)]
 pub(super) fn project_vector_paint(
     _plan: &exact_plan::Plan,
+    uikit: bool,
     sides: &mut exact_scene::Sides,
     node: u32,
     kind: exact_scene::Kind,
@@ -392,7 +394,7 @@ pub(super) fn project_vector_paint(
         Some(dashes) => path + ";" + dashes,
         None => path,
     };
-    let data = resolve_vector_paint(kind, site, row, paint, core, parent_site, inherit)?;
+    let data = resolve_vector_paint(uikit, kind, site, row, paint, core, parent_site, inherit)?;
     super::publication::insert(
         sides,
         exact_scene::VectorPaint::new(

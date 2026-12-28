@@ -990,12 +990,10 @@ fn run_xctest(fixtures: &Path, scratch: &Path, simulator_id: &str) -> Result<()>
     Ok(())
 }
 
-#[test]
-#[ignore = "counts native objects and compares every page on an iOS simulator"]
-fn pager_reuses_the_departing_day() -> Result<()> {
+fn build_list_probe(mode: &str) -> Result<(tempfile::TempDir, Product)> {
     let scratch = tempfile::tempdir_in(root().join("target"))?;
     let fixtures = root().join("apple/tool/tests/list/row_recycle");
-    let source = stage_fixture(scratch.path(), &fixtures, "pager", "pager.contract")?;
+    let source = stage_fixture(scratch.path(), &fixtures, mode, &format!("{mode}.contract"))?;
     let shim = scratch.path().join("xcrun");
     fs::copy(fixtures.join("xcrun.py"), &shim)?;
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))?;
@@ -1009,7 +1007,7 @@ fn pager_reuses_the_departing_day() -> Result<()> {
         .env("PATH", path)
         .env("EXACT_ROW_RECYCLE_TOOL_PATH", search)
         .env("EXACT_ROW_RECYCLE_FIXTURES", fixtures)
-        .env("EXACT_ROW_RECYCLE_MODE", "pager")
+        .env("EXACT_ROW_RECYCLE_MODE", mode)
         .env("EXACT_HOURLY_PRODUCTS", scratch.path().join("products"))
         .output()?;
     assert!(
@@ -1020,6 +1018,13 @@ fn pager_reuses_the_departing_day() -> Result<()> {
     );
     let row: Value = serde_json::from_slice(&output.stdout)?;
     let product: Product = serde_json::from_value(row["result"].clone())?;
+    Ok((scratch, product))
+}
+
+#[test]
+#[ignore = "counts native objects and compares every page on an iOS simulator"]
+fn pager_reuses_the_departing_day() -> Result<()> {
+    let (_scratch, product) = build_list_probe("pager")?;
     let mut device = Simulator::named(&format!("pager-{}", std::process::id()))?;
     device.install(&product)?;
     let mut failures = vec![];
@@ -1086,5 +1091,39 @@ fn pager_reuses_the_departing_day() -> Result<()> {
     }
     device.delete()?;
     assert!(failures.is_empty(), "{failures:#?}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "samples a keyed word moving in a UIKit list"]
+fn kana_move() -> Result<()> {
+    let (_scratch, product) = build_list_probe("kana")?;
+    let mut device = Simulator::named(&format!("li-reorder-motion-{}", std::process::id()))?;
+    device.install(&product)?;
+    for check in ["kana", "discard-origin"] {
+        let report = run_check(&mut device, &product, check)?;
+        eprintln!("{check} {report}");
+        let slides = |part: &str, slides: bool| {
+            let part = &report[part];
+            assert_eq!(part["slides"], slides, "{part}");
+            assert_eq!(part["steady"], true, "{part}");
+            let gap = part["end"].as_f64().unwrap() - part["model"].as_f64().unwrap();
+            assert!(gap.abs() < 0.01, "{part}");
+        };
+        for part in ["move", "enter", "correctedSlide"] {
+            slides(part, check == "kana");
+        }
+        for part in ["jump", "correction", "afterRefusal", "anchor"] {
+            slides(part, false);
+        }
+        for fact in ["scroll", "scrollBack", "refused", "selected"] {
+            assert_eq!(report[fact], true, "{fact}");
+        }
+        assert_eq!(
+            (&report["start"], &report["clip"]),
+            (&40.into(), &(-9).into())
+        );
+    }
+    device.delete()?;
     Ok(())
 }

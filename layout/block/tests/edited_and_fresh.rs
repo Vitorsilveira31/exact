@@ -38,6 +38,8 @@ mod held_items;
 mod images;
 #[path = "edited_and_fresh/least_sizes.rs"]
 mod least_sizes;
+#[path = "edited_and_fresh/left_waiting.rs"]
+mod left_waiting;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
 #[path = "edited_and_fresh/order.rs"]

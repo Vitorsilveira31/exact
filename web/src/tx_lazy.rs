@@ -131,8 +131,8 @@ impl Boot {
         } else if self.session_len != 0 {
             // Only the initializer uses the opening address. Fragment changes compare the live URL.
             let mut session = raw.get(start..end)?.replacen(
-                "routeURL(routeAddress(),true)",
-                "routeURL(initUrl,true)",
+                "const d=routeURL(routeAddress()",
+                "const d=routeURL(initUrl",
                 1,
             );
             if self.links != 0 {

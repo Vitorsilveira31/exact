@@ -9,6 +9,7 @@ component Sidebar:
   state refused = false
   state section = "overview"
   state badge = "3"
+  state cover = false
   state plain = false
   state query = ""
   state due = "Cards to review"
@@ -33,6 +34,8 @@ component Sidebar:
     off = !off
   action mute:
     muted = !muted
+  action fit:
+    cover = !cover
   action change:
     plain = !plain
   action search(text: string):
@@ -44,7 +47,7 @@ component Sidebar:
       navigate=follow
       width="100%"
       height="100%"
-      viewport-fit=(plain ? "cover" : "auto")
+      viewport-fit=(cover ? "cover" : "auto")
       display="flex"
       flex-direction="column"
       column testId="content" flex=1 min-height=0 position="relative":
@@ -67,6 +70,8 @@ component Sidebar:
                     text "Clear"
                   button press=change testId="change":
                     text "Row"
+                  button press=fit testId="fit":
+                    text "Cover"
                   button press=rename testId="rename":
                     text "Rename"
                   button press=block testId="block":

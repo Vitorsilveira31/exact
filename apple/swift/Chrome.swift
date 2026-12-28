@@ -579,9 +579,12 @@ extension SessionView {
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
     guard let item = projectedBarItems[id] as? ProjectedBarButton, let controller = item.owner,
       controller.viewIfLoaded?.window === window,
-      let nav = controller.navigationController, nav.topViewController === controller,
-      !nav.isNavigationBarHidden
+      let nav = controller.navigationController, nav.topViewController === controller
     else { return nil }
+    if !nav.isToolbarHidden, controller.toolbarItems?.contains(item) == true {
+      return (controller, item)
+    }
+    guard !nav.isNavigationBarHidden else { return nil }
     let bar = controller.navigationItem
     return bar.leftBarButtonItems?.contains(item) == true
       || bar.rightBarButtonItems?.contains(item) == true ? (controller, item) : nil

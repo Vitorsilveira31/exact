@@ -56,7 +56,7 @@ component App:
         button press=pin popovertarget="tools" popovertargetaction="hide" testId="favorite" disabled=muted:
           text "Pin message"
         row role="group" aria-label="Alignment":
-          button role="menuitemradio" aria-checked=(align == "left") press=pick("left") popovertarget="tools" popovertargetaction="hide":
+          button role="menuitemradio" aria-label="Align left" aria-checked=(align == "left") press=pick("left") popovertarget="tools" popovertargetaction="hide":
             image "symbol:sf/text.alignleft"
             text "Left"
           button role="menuitemradio" aria-checked=(align == "center") press=pick("center") popovertarget="tools" popovertargetaction="hide":
@@ -69,6 +69,10 @@ component App:
             image "symbol:sf/text.alignright"
             text "Right"
         button "Reset formatting" press=pick("left") popovertarget="tools" popovertargetaction="hide"
+        button press=pin popovertarget="tools" popovertargetaction="hide":
+          text "Archive"
+          text "Personal"
+          image "symbol:sf/folder" alt="Folder"
         button press=bringBack popovertarget="tools" popovertargetaction="hide":
           text "Show window"
       button "Tools" contextmenu=showFormat contextPopover="tools" testId="toolsButton"

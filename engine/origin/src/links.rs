@@ -12,9 +12,8 @@ pub fn plan_reads_wall_clock(plan: &Plan) -> bool {
     exact_origin_state::time::reads_wall_clock(plan) || exact_core_plan::shows_time(plan)
 }
 
-/// Whether the origin's executable code units read the elapsed clock.
-pub fn reads_elapsed_clock(opened: &CollectionPlan) -> bool {
-    use exact_plan::units::Units;
+/// Whether any executable unit, including a collection write argument, reads elapsed time.
+pub fn reads_elapsed_clock(opened: &impl exact_plan::units::Units) -> bool {
     use exact_plan::Stdlib;
     let plan = opened.plan();
     let mut clock = false;

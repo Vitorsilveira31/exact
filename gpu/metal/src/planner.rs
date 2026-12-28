@@ -1,7 +1,7 @@
 //! Queue joins use physical resources. Different views and slices can alias.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Resource {
     Texture(u32),
     Buffer(usize),
@@ -18,6 +18,17 @@ struct Access {
 }
 
 impl Access {
+    fn compact(&mut self) {
+        // Long compute passes often bind the same scratch buffers on every
+        // dispatch. Keep small lists linear and avoid a second allocation.
+        for resources in [&mut self.reads, &mut self.writes] {
+            if resources.len() > 8 {
+                resources.sort_unstable();
+                resources.dedup();
+            }
+        }
+    }
+
     fn conflicts(&self, other: &Self) -> bool {
         self.writes
             .iter()
@@ -86,10 +97,26 @@ impl Access {
                 _ => {}
             }
         }
+        self.compact();
     }
 }
 
-pub(super) fn eligible(body: &[Command], r: &Resources, select: fn(&str) -> bool) -> bool {
+#[derive(Clone)]
+pub(super) enum Selection {
+    Entries(fn(&str) -> bool),
+    Passes(std::collections::BTreeSet<u32>),
+}
+
+pub(super) fn eligible(pass: u32, body: &[Command], r: &Resources, policy: &Selection) -> bool {
+    let select = match policy {
+        Selection::Passes(ids) => {
+            return ids.contains(&pass)
+                && body
+                    .iter()
+                    .any(|c| matches!(c, Command::SetComputePipeline(_)));
+        }
+        Selection::Entries(select) => select,
+    };
     let mut selected = false;
     for cmd in body {
         if let Command::SetComputePipeline(h) = cmd {
@@ -150,7 +177,7 @@ pub(super) fn overlap(
                 main.reads.push(Resource::Texture(source.index));
                 main.writes.push(Resource::Texture(target.index));
             }
-            CopyBlocks { source, target } => {
+            CopyBlocks { source, target } | CopyBlockRegion { source, target, .. } => {
                 main.reads.push(buffer(r.buffer(source.index)));
                 main.writes.push(Resource::Texture(target.index));
             }
@@ -174,14 +201,28 @@ pub(super) fn batch_end(
     commands: &[Command],
     mut end: usize,
     r: &Resources,
-    select: Option<fn(&str) -> bool>,
+    select: Option<&Selection>,
+    discarded: &[(u32, u32)],
 ) -> usize {
-    while let [Command::BeginComputePass(_), tail @ ..] = &commands[end + 1..] {
+    while let [Command::BeginComputePass(pass), tail @ ..] = &commands[end + 1..] {
+        // A read or write of discarded contents needs a defining clear
+        // outside this encoder. Unrelated attachments can stay discarded.
+        if !discarded.is_empty()
+            && pass.reads.iter().chain(&pass.writes).any(|h| {
+                let view = r.view_data(h.index);
+                let mips = view.base_mip..view.base_mip.saturating_add(view.mip_count);
+                discarded
+                    .iter()
+                    .any(|(texture, mip)| *texture == view.texture && mips.contains(mip))
+            })
+        {
+            break;
+        }
         let next = tail
             .iter()
             .position(|c| matches!(c, Command::EndComputePass))
             .expect("validated compute pass");
-        if select.is_some_and(|f| eligible(&tail[..next], r, f)) {
+        if select.is_some_and(|f| eligible(pass.pass, &tail[..next], r, f)) {
             break;
         }
         end += next + 2;
@@ -192,6 +233,25 @@ pub(super) fn batch_end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_dispatches_preserve_distinct_accesses() {
+        let mut access = Access {
+            reads: [Resource::Buffer(7), Resource::Texture(7)].repeat(160),
+            writes: [Resource::Buffer(7), Resource::Buffer(8)].repeat(160),
+        };
+        access.compact();
+        assert_eq!(access.reads.len(), 2);
+        assert_eq!(access.writes.len(), 2);
+        assert!(access.conflicts(&Access {
+            reads: vec![Resource::Buffer(8)],
+            ..Default::default()
+        }));
+        assert!(!access.conflicts(&Access {
+            reads: vec![Resource::Texture(7)],
+            ..Default::default()
+        }));
+    }
 
     #[test]
     fn shared_reads_overlap_but_either_writer_joins() {

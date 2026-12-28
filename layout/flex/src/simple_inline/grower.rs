@@ -43,15 +43,15 @@ fn adds_up(
         && s.flex_direction.is_column()
         && s.flex_wrap == FlexWrap::Nowrap
         && px(s.gap[1]);
-    // The layout of a text at a given height does not keep the height of its lines, nor that of
-    // a block whose content overflows upwards the height of the content.
+    // The layout of a text at a given height, whatever its `display`, does not keep the height of
+    // its lines, nor that of a block whose content overflows upwards the height of the content.
     let block = given
         && !s.align_content.split_unsafe().1
         && s.display == Display::Block
         && s.block.is_none()
-        && !info.has_text
-        && !info.has_leaf;
+        && !info.has_text;
     (column || block)
+        && !info.has_leaf
         && s.writing.mode == WritingMode::HorizontalTb
         && !s.uses_ratio()
         && px_or_auto(s.min_size[1])

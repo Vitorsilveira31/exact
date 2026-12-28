@@ -103,6 +103,18 @@ pub struct ColdObs {
     pub held: bool,
 }
 
+impl ColdObs {
+    /// Takes the record, and leaves one in its place that names no run and holds nothing.
+    pub(crate) fn take_written(&mut self) -> Self {
+        let rec = *self;
+        (self.parent_run, self.child_run, self.held) = (0, None, false);
+        rec
+    }
+    pub(crate) fn is_written(&self) -> bool {
+        self.parent_run == 0
+    }
+}
+
 /// A layout whose children a later run can take, and its run. A scroll container has the
 /// extent and the baselines of its rows too.
 type ColdBookmark = (
@@ -274,7 +286,7 @@ impl<'a> ColdContext<'a> {
         if !self.recording {
             return None;
         }
-        let observed = self.state.caches.observation(&node)?;
+        let observed = self.state.written(node)?;
         let info = tree.node_info(node);
         if !keeps_content_width(tree, &self.state.arena, node) {
             return None;
@@ -641,7 +653,7 @@ impl<'a> ColdContext<'a> {
     pub fn patched_fragment(&self, node: NodeKey) -> Option<FragmentId> {
         let live = self.state.patched_live.get(&node).filter(|_| self.patches);
         live.map(|v| v.0)
-            .or_else(|| self.state.caches.observation(&node)?.accepted())
+            .or_else(|| self.state.written(node)?.accepted())
     }
 
     /// Whether `node` is a boundary that held, or has one below that its answers do not hold.
@@ -670,7 +682,9 @@ impl<'a> ColdContext<'a> {
         !self.prev_of_this_run
             && self.patches
             && (self.state.patched_live.contains_key(&node)
-                || (self.state.caches.observation(&node)).is_some_and(|o| {
+                // Of a box whose record waits, the older one can answer: at most, the box is asked
+                // again.
+                || (self.state.caches.last_observation(&node)).is_some_and(|o| {
                     o.held.below() || o.held == Held::Renewed && o.accepted() != Some(fragment)
                 }))
     }
@@ -825,8 +839,7 @@ impl<'a> ColdContext<'a> {
         // The children of `root` record anew what a run asks that shares another serial.
         let joins = (self.work.joins).filter(|_| root && self.work.stack.is_empty());
         self.state
-            .caches
-            .observation(&node)
+            .written(node)
             .filter(|o| o.accepted() == self.prev && !o.mixed() && !o.left())
             .map(|o| o.run_serial)
             .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
@@ -838,7 +851,7 @@ impl<'a> ColdContext<'a> {
         if !obs.ineligible && obs.intrinsic_sizes.is_none() && !obs.measure_unconstrained_block {
             return true;
         }
-        self.state.caches.observation(&obs.child).is_some_and(|o| {
+        self.state.written(obs.child).is_some_and(|o| {
             // Another layout may have been asked with other sizes.
             if o.several_layouts() {
                 return false;

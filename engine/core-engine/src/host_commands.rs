@@ -132,6 +132,13 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     ShowFile(Box<(String, String)>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The receiver of a URL result, the address and whether to query without opening.
+    #[cfg(any(not(exact_core_product), exact_url_results))]
+    UrlResult {
+        id: Id,
+        url: Box<str>,
+        query: bool,
+    },
     /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
     /// the text.
     #[cfg(exact_mac_text_export)]
@@ -701,6 +708,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if name.starts_with(exact_plan::REVEAL_THEN) => reveal_targets,
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
@@ -808,6 +817,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 ("exitPictureInPicture", []) => FloatVideo(None),
+                #[cfg(any(not(exact_core_product), exact_url_results))]
+                ("canOpenURL" | "openURL", [url, id]) => {
+                    let (Some(url), Some(id)) = (url.as_str(), id.as_str()) else {
+                        continue;
+                    };
+                    UrlResult {
+                        id: id.into(),
+                        url: url.into(),
+                        query: name == "canOpenURL",
+                    }
+                }
                 ("openURL", [url]) => {
                     let Some(url) = url.as_str() else { continue };
                     OpenUrl(url.to_owned())
@@ -1437,6 +1457,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }))
                 }))),
                 OpenUrl(url) => Some(OpenUrl(url)),
+                #[cfg(any(not(exact_core_product), exact_url_results))]
+                UrlResult { id, url, query } => {
+                    target(&id).filter(|t| t.unique).map(|t| UrlResult {
+                        id: t.node,
+                        url,
+                        query,
+                    })
+                }
                 #[cfg(exact_show_file)]
                 ShowFile(file) => Some(ShowFile(file)),
                 #[cfg(exact_mac_text_export)]

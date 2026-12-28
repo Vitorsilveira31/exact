@@ -1,6 +1,33 @@
 use super::*;
 use std::fs;
 
+#[cfg(target_os = "macos")]
+impl MetalDevice {
+    /// Gives `warm` the collected pipelines as a loaded archive it must hit, answering their
+    /// count. The archive stays in memory: Metal cannot serialize one in every session.
+    pub(crate) fn hand_archive_to(&self, warm: &mut Self) -> usize {
+        let Some(Archive::Collect(collection)) = &self.archive else {
+            panic!("no archive is being collected")
+        };
+        let raw = open(&warm.raw, None).unwrap();
+        for desc in collection.descriptors.values().flat_map(BTreeMap::values) {
+            raw.addRenderPipelineFunctionsWithDescriptor_error(desc)
+                .unwrap();
+        }
+        let restored = Restored {
+            backing: Scratch::create(&std::env::temp_dir()).unwrap(),
+            origin: None,
+            saved: None,
+        };
+        warm.archive = Some(Archive::Loaded(
+            raw,
+            RefCell::new(restored),
+            MTLPipelineOption::FailOnBinaryArchiveMiss,
+        ));
+        collection.descriptor_count()
+    }
+}
+
 #[test]
 fn archive_retention_and_save_follow_unique_committed_descriptors() {
     use Command::*;

@@ -357,6 +357,11 @@ fn publish(
             adaptive,
         ),
     );
+    if adaptive != 0 && emit_covered && !cfg!(exact_host_appkit) {
+        if let Some(parent) = tablist_parent {
+            sidebar_sections(tablist_node, parent, reader, numbers, &item_index, tables);
+        }
+    }
     for (ordinal, tab) in tabs.into_iter().enumerate() {
         #[cfg(exact_tab_images)]
         if let Some(id) = tab.image {
@@ -591,6 +596,83 @@ fn first_descendant_text(
         }
     }
     None
+}
+
+// Sidebar rows share the bar's input policy. Their parent section supplies the cover.
+// Bits 6 and 7 mark a section and its initial collapse, 8 a child and 9 an action.
+fn sidebar_sections(
+    bar: u32,
+    parent: u32,
+    reader: &ReaderProjection,
+    numbers: &NodeNumbers,
+    index: &BTreeMap<u32, usize>,
+    tables: &mut Tables,
+) {
+    let visible = |id| {
+        let row = reader.get(numbers.resolve(reader, id)?)?;
+        (!row.layout.is_some_and(|l| l.display == Display::None)).then_some(row)
+    };
+    let placed = |id, word: &str| {
+        visible(id).is_some_and(|r| {
+            r.properties.carried().is_some_and(|c| {
+                matches!(
+                    c.get(PropId::ToolbarPlacement as u16),
+                    Some(Value::Str(s)) if s.with_str(|w| w == word)
+                )
+            })
+        })
+    };
+    let Some(&column) = tables.items[index[&parent]]
+        .children
+        .iter()
+        .find(|&&id| placed(id, "sidebar"))
+    else {
+        return;
+    };
+    for (order, &section) in tables.items[index[&column]].children.iter().enumerate() {
+        if visible(section).is_none() {
+            continue;
+        }
+        let Some((_, label)) = tables.sides.labels.get(&u64::from(section)) else {
+            continue;
+        };
+        let spec = encode_tab_spec(label, "", "");
+        let flags = 64 | (u32::from(placed(section, "sidebar-collapsed")) << 7);
+        side(&mut tables.sides, Covered::new(section, 1));
+        insert(
+            &mut tables.sides,
+            TabBarItem::new(section, bar, order as u32, flags),
+            spec,
+        );
+        for (order, &id) in tables.items[index[&section]].children.iter().enumerate() {
+            let Some(row) = visible(id) else { continue };
+            let node = &tables.items[index[&id]].node;
+            if node.flags & exact_scene::flag::PRESSABLE == 0 {
+                continue;
+            }
+            let href = tables.sides.hrefs.get(&u64::from(id));
+            let disabled = row
+                .properties
+                .carried()
+                .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
+            let flags = 256 | (u32::from(href.is_none()) << 9) | (u32::from(disabled) << 1);
+            let title = first_descendant_text(id, reader, numbers, index, tables)
+                .or_else(|| {
+                    tables
+                        .sides
+                        .labels
+                        .get(&u64::from(id))
+                        .map(|(_, s)| s.clone())
+                })
+                .unwrap_or_default();
+            let spec = encode_tab_spec(&title, href.map_or("", |(_, s)| s.as_str()), "");
+            insert(
+                &mut tables.sides,
+                TabBarItem::new(id, bar, order as u32, flags),
+                spec,
+            );
+        }
+    }
 }
 
 fn find_accessory(

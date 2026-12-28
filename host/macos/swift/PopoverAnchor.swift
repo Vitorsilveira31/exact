@@ -1,22 +1,3 @@
-/// The place of the box `id`, with the part of it that shows.
-private func macBox(
-  _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot
-) -> MacPopoverHost.Anchor? {
-  let view: NSView
-  let rect: NSRect
-  if let own = macStatusButton(host, id) ?? host.views[id] {
-    (view, rect) = (own, own.bounds)
-  } else {
-    guard snapshot.node(id) != nil else { return nil }
-    // A box that only lays out its children has no view of its own.
-    let place = host.placement(id, in: snapshot)
-    (view, rect) = (place.parent, place.frame)
-  }
-  guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return nil }
-  let shown = rect.intersection(view.visibleRect)
-  return shown.isEmpty ? nil : (view, shown)
-}
-
 /// Puts the popover's first place at its named box, if the box shows.
 func macStandsAtBox(
   _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ anchor: inout MacPopoverHost.Anchor

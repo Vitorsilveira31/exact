@@ -3,6 +3,7 @@ import {registerSelectionRegressions} from './support/selection-regressions.mjs'
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {registerScrollCommands} from './support/scroll-commands.mjs';
 import {
@@ -53,6 +54,149 @@ for (const mode of modes) {
       return frames;
     });
     for (const [events, dom] of frames) await agreesWithCold(mode, blurSource(events), dom);
+  }, 30000);
+
+  test(`${mode} removeAllRanges clears only the app's document selection`, async () => {
+    await page(mode, `atom mention prefix="@"
+component App:
+  state clears = 0
+  state styled = "Styled body"
+  state faces: AtomFace[] = [AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  action edit(value: string):
+    styled = value
+  action clear:
+    removeAllRanges()
+    clears = clears + 1
+  view:
+    column:
+      text "Message body" id="message" user-select="text"
+      input id="draft" value="Draft body" aria-label="Draft"
+      text "Reply" id="reply" user-select="text"
+      textarea id="styled" atoms="mention" value=styled input=edit aria-label="Styled"
+      textarea id="locked" atoms="mention" atomFaces=faces value="Hi @ada there" readonly=true aria-label="Locked"
+      button "Clear" id="clear" press=clear retainFocus=true
+      text clears.toString() id="count"
+`, async p => {
+      const {evaluate} = p;
+      await evaluate(`(() => {
+        const outside = document.createElement('p');
+        outside.id = 'outside';
+        outside.textContent = 'Outside the app';
+        document.documentElement.append(outside);
+      })()`);
+      const clear = async count => {
+        await press(p, '#clear');
+        expect(await evaluate('pageErrors')).toEqual([]);
+        expect(await evaluate("document.getElementById('count').textContent")).toBe(String(count));
+      };
+      await evaluate("getSelection().selectAllChildren(document.getElementById('message'))");
+      expect(await evaluate('String(getSelection())')).toBe('Message body');
+      await clear(1);
+      expect(await evaluate('getSelection().rangeCount')).toBe(0);
+      await evaluate("getSelection().selectAllChildren(document.getElementById('outside'))");
+      await clear(2);
+      expect(await evaluate('String(getSelection())')).toBe('Outside the app');
+      await evaluate("getSelection().setBaseAndExtent(document.getElementById('message'), 0, document.getElementById('outside'), 1)");
+      await clear(3);
+      expect(await evaluate('getSelection().rangeCount')).toBe(1);
+      expect(await evaluate("document.getElementById('styled').isContentEditable")).toBe(true);
+      let count = 3;
+      for (const [id, start, end, typed] of [
+        ['draft', 0, 5, '! body'], ['draft', 2, 2, '! !body'],
+        ['styled', 0, 6, '! body'], ['styled', 2, 2, '! !body'],
+      ]) {
+        await evaluate(`document.getElementById('${id}').focus(); document.getElementById('${id}').setSelectionRange(${start}, ${end})`);
+        await clear(++count);
+        await key(p, '!', 'Digit1', 49, 8);
+        expect(await evaluate(`document.getElementById('${id}').value`), id).toBe(typed);
+      }
+      // A triple click ends the selection at the start of the editor below the text.
+      const {x, y} = await pointerAt(p, '#reply');
+      for (const clickCount of [1, 2, 3]) for (const type of ['mousePressed', 'mouseReleased']) {
+        await p.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount});
+      }
+      expect(await evaluate("document.getElementById('styled').contains(getSelection().focusNode)")).toBe(true);
+      await clear(++count);
+      expect(await evaluate('getSelection().rangeCount')).toBe(0);
+      const kept = [];
+      for (const target of ['#locked', '#locked [data-exact-atom]']) {
+        await evaluate(`getSelection().selectAllChildren(document.querySelector('${target}'))`);
+        await clear(++count);
+        kept.push(await evaluate('String(getSelection())'));
+      }
+      expect(kept).toEqual(['Hi Ada there', 'Ada']);
+    });
+  }, 30000);
+
+  test(`${mode} removeAllRanges clears a drag inside a shadow embed`, async () => {
+    const {output} = await publish(mode, `component App:
+  state clears = 0
+  action clear:
+    removeAllRanges()
+    clears = clears + 1
+  view:
+    column:
+      text "Message body" id="message" user-select="text"
+      input id="draft" value="Draft body" aria-label="Draft"
+      textarea id="note" value="Note body" aria-label="Note"
+      button "Clear" id="clear" press=clear
+      text clears.toString() id="count"
+`, undefined, {embed: true});
+    const html = `<!doctype html><p id="outside">Outside the app</p><div id="host"></div>
+<script type="module">import {mount} from './index.js'; mount(host); globalThis.app = host.shadowRoot;</script>`;
+    await page(mode, {output, html}, async p => {
+      const {evaluate, send} = p;
+      const box = id => evaluate(`(() => {
+        const {left, top, width, height} = app.getElementById('${id}').getBoundingClientRect();
+        return {left, x: left + width / 2, y: top + height / 2};
+      })()`);
+      const clear = async count => {
+        await evaluate("app.getElementById('clear').click()");
+        expect(await evaluate("app.getElementById('count').textContent")).toBe(String(count));
+      };
+      await fixtureReady(p, '/', "!!globalThis.app?.getElementById('clear')");
+      const {left, x, y} = await box('message');
+      const mouse = (type, x) => send('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons: 1, clickCount: 1});
+      await mouse('mousePressed', left + 1);
+      await mouse('mouseMoved', x);
+      await mouse('mouseReleased', x);
+      expect(await evaluate('String(getSelection())')).not.toBe('');
+      await clear(1);
+      expect(await evaluate('getSelection().rangeCount')).toBe(0);
+      await evaluate("getSelection().selectAllChildren(document.getElementById('outside'))");
+      await clear(2);
+      expect(await evaluate('String(getSelection())')).toBe('Outside the app');
+      // Chromium reports the focused field as a range around it.
+      let count = 2;
+      for (const id of ['draft', 'note']) for (const range of [[0, 5], [2, 2]]) {
+        await evaluate(`app.getElementById('${id}').focus(); app.getElementById('${id}').setSelectionRange(${range})`);
+        await clear(++count);
+        expect(await evaluate(`[app.getElementById('${id}').selectionStart, app.getElementById('${id}').selectionEnd]`), id).toEqual(range);
+      }
+    });
+  }, 30000);
+
+  test(`${mode} removeAllRanges clears a selection of a whole fragment in a shadow tree`, async () => {
+    const {html} = await publish(mode, `component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Message body" user-select="text"
+      button "Clear" id="clear" press=clear
+`, undefined, {fragment: 'left'});
+    const host = `<!doctype html><div id="left"><template shadowrootmode="open">${html}</template></div>`;
+    await page(mode, {html: host}, async ({evaluate}) => {
+      const selected = await evaluate(`(() => {
+        const root = document.getElementById('left').shadowRoot;
+        getSelection().selectAllChildren(root);
+        const before = getSelection().rangeCount;
+        root.getElementById('clear').click();
+        return [before, getSelection().rangeCount];
+      })()`);
+      expect(await evaluate('pageErrors')).toEqual([]);
+      expect(selected).toEqual([1, 0]);
+    });
   }, 30000);
 
   test(`${mode} toolbar press keeps pointer focus and remains keyboard accessible`, async () => {
@@ -377,10 +521,47 @@ test('development excess editor work fails the same law', async () => {
 const helpers = {
   focus: 'function focusById(',
   blur: 'function blurActive(',
+  clearSelection: 'function clearSelection(',
   retainFocus: '[data-exact-retain-focus]',
   textarea: 'function writeTextarea(',
   scopedDialog: 'r.getRootNode().getElementById(id)',
 };
+
+test('removeAllRanges keeps a second range outside the app in Firefox', async () => {
+  const {html} = await publish('release', `component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "First" id="first" user-select="text"
+      text "Second" id="second" user-select="text"
+      button "Clear" id="clear" press=clear
+`);
+  const host = await suiteBrowser('firefox');
+  try {
+    const p = await host.newPage();
+    await p.setContent(html);
+    const left = ids => p.evaluate(ids => {
+      if (!document.getElementById('outside')) {
+        document.documentElement.append(Object.assign(document.createElement('p'), {id: 'outside', textContent: 'Outside'}));
+      }
+      const selection = getSelection();
+      selection.removeAllRanges();
+      for (const id of ids) {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById(id));
+        selection.addRange(range);
+      }
+      const before = selection.rangeCount;
+      document.getElementById('clear').click();
+      return [before, selection.rangeCount];
+    }, ids);
+    expect(await left(['first', 'second'])).toEqual([2, 0]);
+    expect(await left(['first', 'outside'])).toEqual([2, 2]);
+  } finally {
+    await host.close();
+  }
+}, 30000);
 
 test('publication selects only the requested helpers and records their bytes', async () => {
   const params = {[compression.BROTLI_PARAM_QUALITY]:11, [compression.BROTLI_PARAM_LGWIN]:22};
@@ -401,6 +582,7 @@ test('publication selects only the requested helpers and records their bytes', a
     for (const [name, yes, no] of [
       ['focus', focus, focus.replace('    focus("entry")\n', '')],
       ['blur', blur, blur.replaceAll('blur()', 'events = events')],
+      ['clearSelection', blur.replaceAll('blur()', 'removeAllRanges()'), blur],
       ['retainFocus', retain, editorSource('input', false)],
       ['textarea', textarea, textarea.replace(' value=draft', '')],
       ['scopedDialog', dialog, dialogControl],

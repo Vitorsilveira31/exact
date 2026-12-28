@@ -1,10 +1,23 @@
 //! Size-dependent stop fix-up and repetition (LLP 1066).
-use super::{fix_up, Color, ColorValue, Geometry, Gradient, Lookup, Stop, StopUnit};
+use super::{Color, ColorValue, Geometry, Gradient, Lookup, Stop, StopUnit};
 
 impl Gradient {
     /// Whether painting needs the box before the stops can be resolved.
     pub fn needs_box(&self) -> bool {
         self.repeating || self.stops.iter().any(|s| s.unit != StopUnit::Percent)
+    }
+
+    /// This gradient with evenly spaced stops where their places need the box, for a painter
+    /// that bakes the colours between the stops first and places them later.
+    pub fn spaced(&self) -> Self {
+        let mut even = self.clone();
+        if self.needs_box() {
+            let last = (self.stops.len() - 1) as f32;
+            for (i, stop) in even.stops.iter_mut().enumerate() {
+                (stop.at, stop.unit) = (i as f32 / last * 100.0, StopUnit::Percent);
+            }
+        }
+        even
     }
 
     /// A nonrepeating, percentage-only ramp and its placement for a native
@@ -33,13 +46,7 @@ impl Gradient {
             Geometry::Conic { .. } => 1.0,
         }
         .max(1e-6);
-        for stop in &mut ramp.stops {
-            if stop.unit == StopUnit::Px {
-                stop.at = stop.at / length * 100.0;
-                stop.unit = StopUnit::Percent;
-            }
-        }
-        fix_up(&mut ramp.stops);
+        exact_schema::gradient::resolve_stops(&mut ramp.stops, length, Stop::place);
         ramp.repeating = false;
         if self.repeating {
             let first = ramp.stops[0].at;

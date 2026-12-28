@@ -488,6 +488,12 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         (*kinds.start(), first)
     };
     let mut parts = Vec::new();
+    let encode_url = |parts: &mut Vec<_>, url: &str, receiver, query: bool| {
+        parts.reserve(url.chars().count() + 1);
+        parts.extend(url.chars().map(|c| (58, u32::from(c))));
+        parts.push((59, u32::from(query)));
+        (57, receiver)
+    };
     let first = match command {
         #[cfg(any(not(exact_core_product), exact_share_results))]
         HostCommand::ShareTicket(ticket) => {
@@ -513,13 +519,9 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FloatVideo(Some(node)) => (84, node),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         HostCommand::FloatVideo(None) => (85, 0),
-        // Start, one word per scalar, then the word that opens it.
-        HostCommand::OpenUrl(url) => {
-            parts.reserve(url.chars().count() + 1);
-            parts.extend(url.chars().map(|c| (58, u32::from(c))));
-            parts.push((59, 0));
-            (57, 0)
-        }
+        HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
+        #[cfg(any(not(exact_core_product), exact_url_results))]
+        HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;
@@ -972,6 +974,14 @@ macro_rules! window_entries {
                 flag_out,
                 epoch_out,
             )
+        }
+
+        /// # Safety
+        /// `raw` is a live exclusive session pointer.
+        #[cfg_attr($export, export_name = concat!($prefix, "restoration_ticket"))]
+        pub unsafe extern "C" fn exact_session_restoration_ticket(raw: *mut c_void) -> u64 {
+            let s = &mut *raw.cast::<$session>();
+            s.engine().ok().map_or(0, |loaded| loaded.engine.restoration_ticket())
         }
 
         /// # Safety

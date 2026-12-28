@@ -1,5 +1,6 @@
 import UIKit
 
+@inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
 private func cssPolicy(_ view: UIView) -> (SessionView, UInt32)? {
@@ -76,7 +77,7 @@ extension SessionView {
     if let view = views[id] {
       if view.alpha != alpha { view.alpha = alpha }
       if !nativeSearchField(view) && !(gated && r == nil) {
-        let interactive = r?.interactive != 0
+        let interactive = r?.interactive != 0 && !scanDisabled(self, id, view)
         #if HOVER
           let enabled =
             interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0

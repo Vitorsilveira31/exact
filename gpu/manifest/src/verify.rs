@@ -169,6 +169,10 @@ impl BakedMetalVariant {
             for (slot, binding) in stage.bindings.iter().zip(&entry.bindings) {
                 use exact_gpu_device::BindingKind::*;
                 let namespaces = match binding.kind {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    StorageTextureAtomicR64Uint => {
+                        return Err("64-bit image atomics require Vulkan".into());
+                    }
                     Uniform | StorageRead | StorageReadWrite | TextureHeap => [true, false, false],
                     Texture
                     | TextureArray

@@ -1,6 +1,6 @@
 // Only the module loads asynchronously. Never capture a node or a source
 // across that boundary. The new turn reads the current document.
-let liveReader,readerWarning=false;
+let liveReader,readerWarning=false/*dev{*/,linkWarning=false/*}else{*//*}dev*/;
 function readerUnavailable(){
   liveReader=null;
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
@@ -18,10 +18,10 @@ function readerUnavailable(){
     }/*}else{*//*}editor*/
     if(turn(()=>{})!=='Accepted')readerUnavailable();
   }).catch(readerUnavailable);
-// The part of a text that the reader takes: all of it, or its whole lines within the bytes of
-// the limit, without the blank lines at their end. Undefined when only blank lines fit.
-function readerPart(text,limit){
-  const {read}=new TextEncoder().encodeInto(text,new Uint8Array(limit));
+// The part of a text that the reader takes: all of it, or its whole lines within 64 KiB,
+// without the blank lines at their end. Undefined when only blank lines fit.
+function readerPart(text){
+  const {read}=new TextEncoder().encodeInto(text,new Uint8Array(65536));
   if(read===text.length)return text;
   let end=text.lastIndexOf('\n',read);
   for(let at;(at=end-(text[end-1]==='\r'))>0&&text[at-1]==='\n';)end=at-1;
@@ -60,7 +60,7 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
   const preview=node.parentElement,range=preview?._sourceRange;
   if(liveReader&&node._markdown!==undefined&&range)
     queueMicrotask(()=>clearSource(preview,range));/*}else{*//*}preview*/
-  const part=liveReader?readerPart(text,/*editor{*/links||tables?65536:/*}else{*//*}editor*/16384):undefined;
+  const part=liveReader?readerPart(text):undefined;
   let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,false/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
@@ -224,5 +224,7 @@ function atomTables(text,kinds,faces,press){
       }
       return children;
     }
+    /*dev{*/if(!linkWarning)console.warn('A Markdown text shows its source because it holds a link or an image. To format it, add "markdown-links" to `data` in app.json and set data-markdown-links="true" on the text.');
+    linkWarning=true;/*}else{*//*}dev*/
   }catch{readerUnavailable();}
 }

@@ -572,7 +572,7 @@ More: `contract vocab dates-and-days timers`
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+change (the page's `localStorage`, `UserDefaults` on Apple).
 
 ```contract
 component App
@@ -588,12 +588,12 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
-  web) is not saved; only the log says so. Bound lists. Keep data that must survive in a
-  source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
-  keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- The action statement `forget units` removes it (web, Linux).
-- `state open = false restore` keeps a value with its window or browser tab instead.
+  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
+  saved; only the log says so. Keep data that must survive in a source
+  (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
+  it; so does a drive with `--storage s1` (web: and `--keep-storage`).
+- `forget units` in an action removes it (web, Linux).
+- `state open = false restore` keeps it with its window or tab instead.
 
 More: `contract vocab persisted-setting`
 
@@ -1257,8 +1257,10 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
-with percentage stops. Conic and repeating layers and px stops need the web.
+On a view, iOS and macOS paint all four kinds of gradient. Pixel stops must be
+within 16,777,216 px of the start. Android paints linear and radial gradients
+with percentage stops. On these three hosts, use fixed or `light-dark()` colours
+and at most 16 stops per layer after expansion.
 
 ```contract
 component Hatch
@@ -1312,7 +1314,13 @@ component App
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
-  its grey subtitle: `text "Name"` then `text "A to Z"`. Side by side they stay one title.
+  its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
+  `text "A to Z"`. Side by side or on older macOS versions they stay one title.
+- On iOS and macOS, put a symbol before the text. Give it an alternative such as
+  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+  includes the alternative in the accessible name unless the button has its own label.
+  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  or write `alt=""` for decoration to leave visibility to the system.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section
@@ -1669,7 +1677,7 @@ first launch. They come first, and one opens the path in its `UIApplicationShort
 under `url`.
 
 ## selection-menu: an app action beside Copy
-names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn, keyboard shortcuts bar, inputAssistantItem, Scan Text, capture-text-from-camera
 
 On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
 selected text. Write the button directly after its `input` or `textarea`, give the field a literal
@@ -1690,6 +1698,16 @@ The menu offers the action while the field has one unbroken selection and no inp
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
 can take the selection as a `TextRange`. A press in the page gives the field's current selection,
 which can be empty.
+
+On iOS, put `button "Add reading" aria-controls="word" toolbarPlacement="keyboard" press=add`
+directly after the field with `id="word"`. The button stays in the page. On iPad it also appears
+beside the typing suggestions while the field has focus and accepts edits. An `action add(r: TextRange)` receives
+the selection at the press, including an empty selection at the caret.
+
+For Scan Text on iOS, put `button "Scan Text" commandfor="sentence" command="capture-text-from-camera"`
+after a plain `input` or `textarea` with `id="sentence"`. Leave off `press`. The button is disabled
+when UIKit cannot scan. Accepted text replaces the selection or goes at the caret through the
+field’s usual `input` event. Cancel leaves the draft alone.
 
 A prompt can stay open while the text changes. `commitTextRange` with `replacement=none` answers
 `current` while the range still belongs to the same text, and `text-range` lists what ends one. The

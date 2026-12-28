@@ -1,4 +1,6 @@
 //! Submission-local changes to the image and buffer access records (LLP 1187 D2).
+mod initial;
+
 use crate::ranges::Ranges;
 use crate::{Counters, ffi, resources::Texture};
 use ash::vk;
@@ -170,21 +172,57 @@ impl<'a> Accesses<'a> {
         }
     }
 
-    pub fn initialize_image(&mut self, id: u32, texture: &Texture, scope: Scope) {
-        let range = texture.range(0, texture.levels, 0, texture.desc.array_layers());
-        for (mip, layer) in subresources(range) {
-            self.changes
-                .images
-                .insert((id, mip, layer), State::default());
+    /// Ends the use of the destroyed texture whose memory `next` is bound to: its reads and
+    /// writes come before the clear of `next`, whose first barrier follows this one.
+    pub fn take_over<'t>(
+        &mut self,
+        encoder: &ffi::Encoder,
+        count: &mut Counters,
+        next: &Texture,
+        texture: impl Fn(u32) -> &'t Texture,
+    ) {
+        let next = next.raw.allocated();
+        let ids = self.changes.images.keys().map(|(id, ..)| *id);
+        let (id, old) = ids
+            .map(|id| (id, texture(id)))
+            .find(|(_, old)| {
+                !old.desc.usage.contains(TextureUsage::TRANSIENT)
+                    && old.raw.allocated().shares_memory(next)
+            })
+            .expect("a reused texture follows one that this frame created and destroyed");
+        for (mip, layer) in subresources(old.range(0, old.levels, 0, old.desc.array_layers())) {
+            // Removed, since the next texture to take this memory follows `next`, not `old`.
+            let mut state = self.changes.images.remove(&(id, mip, layer)).unwrap();
+            let layout = Layout::TRANSFER_DST_OPTIMAL;
+            if let Some((_, source)) = state.enter(layout, TRANSFER_WRITE, true) {
+                let one = old.range(mip, 1, layer, 1);
+                // The contents are discarded with the texture.
+                let from = Layout::UNDEFINED;
+                self.image_barrier(old.raw.raw(), one, from, layout, source, TRANSFER_WRITE);
+            }
         }
-        self.image(
-            id,
-            texture,
-            range,
-            Layout::TRANSFER_DST_OPTIMAL,
-            scope,
-            true,
-        );
+        self.flush(encoder, count);
+    }
+
+    pub fn initialize_image(&mut self, id: u32, texture: &Texture) {
+        let range = texture.range(0, texture.levels, 0, texture.desc.array_layers());
+        let reused = texture.raw.allocated().reused;
+        for (mip, layer) in subresources(range) {
+            let barrier = initial::initial_transition(
+                texture.raw.raw(),
+                texture.range(mip, 1, layer, 1),
+                reused,
+            );
+            self.changes.images.insert(
+                (id, mip, layer),
+                State {
+                    layout: barrier.new_layout,
+                    write: Scope(barrier.dst_stage_mask, barrier.dst_access_mask),
+                    ..State::default()
+                },
+            );
+            self.images.push(barrier);
+        }
     }
 
     pub fn swap_image(
@@ -403,7 +441,6 @@ pub(super) const SAMPLED: Scope = Scope(SHADER_STAGES, Access::SHADER_SAMPLED_RE
 pub(super) const COMPUTE_SAMPLED: Scope = Scope(Stage::COMPUTE_SHADER, Access::SHADER_SAMPLED_READ);
 pub(super) const COMPUTE_STORAGE_WRITE: Scope =
     Scope(Stage::COMPUTE_SHADER, Access::SHADER_STORAGE_WRITE);
-#[cfg(test)]
 pub(super) const COMPUTE_STORAGE_RW: Scope = Scope(
     Stage::COMPUTE_SHADER,
     Access::from_raw(Access::SHADER_STORAGE_READ.as_raw() | Access::SHADER_STORAGE_WRITE.as_raw()),

@@ -28,9 +28,10 @@ const DEFAULT_RATE_HZ: u32 = 60;
 /// Ticks one frame runs at most; time beyond them is not replayed.
 const MAX_TICKS_PER_FRAME: u64 = 4;
 
-/// The envelope's mark and version (A14). A save of another version is set aside.
+/// Lifecycle saves already queue releases. Foreground saves need them on load (A14).
 const ENVELOPE_MAGIC: &[u8; 4] = b"EXAW";
 const ENVELOPE_VERSION: u8 = 1;
+const LIVE_VERSION: u8 = 2;
 
 /// Device-originated events routed through `exact-game-mount::Handle` into [`HostedWorld`].
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +71,7 @@ pub enum AppleDeviceEvent {
 
 /// Adapts an [`exact_game_core::Game`] and [`WorldSurface`] to [`exact_game_host::World`].
 pub struct HostedWorld<S: WorldSurface> {
+    turns: Option<Box<crate::Turns>>,
     sim: Sim,
     surface: S,
     queue: InputQueue<AppleDeviceEvent>,
@@ -117,6 +119,7 @@ pub struct HostedWorld<S: WorldSurface> {
 
 /// A save's parts, read back from its envelope.
 struct Envelope {
+    live: bool,
     sim: Sim,
     queue: InputQueue<AppleDeviceEvent>,
     absent_since: Option<WallTime>,
@@ -149,6 +152,7 @@ impl Envelope {
     /// length-prefixed sections, the open absence's wall mark (zero for none),
     /// the absence not yet told, and the kept origin.
     fn write(
+        version: u8,
         sim: &[u8],
         queue: &[u8],
         absent_since: Option<WallTime>,
@@ -157,7 +161,7 @@ impl Envelope {
     ) -> Vec<u8> {
         let mut out = Vec::with_capacity(ENVELOPE_MAGIC.len() + 26 + sim.len() + queue.len());
         out.extend_from_slice(ENVELOPE_MAGIC);
-        out.push(ENVELOPE_VERSION);
+        out.push(version);
         for section in [sim, queue] {
             out.extend_from_slice(&(section.len() as u32).to_le_bytes());
             out.extend_from_slice(section);
@@ -186,9 +190,9 @@ impl Envelope {
             .strip_prefix(ENVELOPE_MAGIC)
             .ok_or_else(|| refuse("is not this host's".into()))?;
         let (&version, mut rest) = rest.split_first().ok_or_else(damaged)?;
-        if version != ENVELOPE_VERSION {
+        if !matches!(version, ENVELOPE_VERSION | LIVE_VERSION) {
             return Err(refuse(format!(
-                "has version {version}; this build reads {ENVELOPE_VERSION}"
+                "has version {version}; this build reads {ENVELOPE_VERSION} and {LIVE_VERSION}"
             )));
         }
         let sim = take_section(&mut rest).ok_or_else(damaged)?;
@@ -212,6 +216,7 @@ impl Envelope {
             )));
         }
         Ok(Self {
+            live: version == LIVE_VERSION,
             sim: Sim::load::<G>(sim)
                 .map_err(|why| refuse(format!("holds a save this game refuses ({why:?})")))?,
             queue: InputQueue::restore(queue)?,
@@ -241,13 +246,23 @@ impl<S: WorldSurface> HostedWorld<S> {
     where
         G: Game,
     {
-        let sim = Sim::new::<G>(args, seed, identity)
-            .map_err(|err| Refusal(format!("world boot refused: {err:?}")))?;
         let sides = Sides {
             anchors: anchors_slot,
             haptics: haptics_queue,
             ..Sides::new(wake)
         };
+        Self::fresh::<G>(args, seed, identity, surface, sides)
+    }
+
+    fn fresh<G: Game>(
+        args: G::Args,
+        seed: u64,
+        identity: Identity,
+        surface: S,
+        sides: Sides,
+    ) -> Result<Self, Refusal> {
+        let sim = Sim::new::<G>(args, seed, identity)
+            .map_err(|err| Refusal(format!("world boot refused: {err:?}")))?;
         Ok(Self::assemble(
             sim,
             InputQueue::default(),
@@ -281,25 +296,7 @@ impl<S: WorldSurface> HostedWorld<S> {
         let any_identity = sides.seed == tests::Seed::AnyIdentity;
         #[cfg(not(test))]
         let any_identity = false;
-        let fresh = |surface, sides: Sides| {
-            #[cfg(test)]
-            let broken = sides.seed;
-            let world = Self::new::<G>(
-                args,
-                seed,
-                identity,
-                surface,
-                sides.anchors,
-                sides.haptics,
-                sides.wake,
-            )?;
-            #[cfg(test)]
-            let world = Self {
-                seed: broken,
-                ..world
-            };
-            Ok::<_, Refusal>(world)
-        };
+        let fresh = |surface, sides| Self::fresh::<G>(args, seed, identity, surface, sides);
         match kept.map(|bytes| Envelope::read::<G>(bytes, identity, any_identity)) {
             None => Ok(Made::Ready {
                 world: Box::new(fresh(surface, sides)?),
@@ -316,6 +313,18 @@ impl<S: WorldSurface> HostedWorld<S> {
                     surface,
                     sides,
                 );
+                if saved.live {
+                    for event in world.sim.holding() {
+                        match event.kind {
+                            InputKind::Pressed(name) => world.give(InputKind::Released(name)),
+                            kind => {
+                                if let Some(cancel) = kind.cancelled_pointer() {
+                                    world.give(cancel);
+                                }
+                            }
+                        }
+                    }
+                }
                 world.away = saved.away;
                 // The world mounts shown and active: an absence the save left
                 // open ends now.
@@ -342,7 +351,12 @@ impl<S: WorldSurface> HostedWorld<S> {
         surface: S,
         sides: Sides,
     ) -> Self {
+        let mut turns = sides.turns;
+        if let Some(turns) = &mut turns {
+            turns.changed(&sim);
+        }
         Self {
+            turns,
             sim,
             surface,
             queue,
@@ -385,6 +399,25 @@ impl<S: WorldSurface> HostedWorld<S> {
             || self.sim.input_waits()
             || self.pending_steps > 0
             || self.owes_absence()
+    }
+
+    fn capture(&mut self, at: Option<WallTime>) -> Result<Vec<u8>, Refusal> {
+        let queue = self.queue.snapshot()?;
+        if at.is_none() {
+            self.release_held();
+        }
+        Ok(Envelope::write(
+            if at.is_some() {
+                LIVE_VERSION
+            } else {
+                ENVELOPE_VERSION
+            },
+            &self.sim.save(),
+            &queue,
+            self.absent_since.or(at),
+            self.away,
+            self.origin,
+        ))
     }
 
     /// The ticks due at `target` and when the last of them falls. A tick runs
@@ -765,6 +798,13 @@ impl<S: WorldSurface> World<AppleDeviceEvent> for HostedWorld<S> {
             for batch in batches {
                 self.apply_batch(&batch);
             }
+            if let Some(turns) = &mut self.turns {
+                if turns.changed(&self.sim) {
+                    let status = turns.status.clone();
+                    let at = turns.clocks.wall();
+                    status.foreground(self.capture(Some(at)), &self.wake);
+                }
+            }
         }
         let drew = !self.initial_done || k > 0 || self.dirty;
         let picture = if drew && self.visible && self.active {
@@ -883,15 +923,7 @@ impl<S: WorldSurface> World<AppleDeviceEvent> for HostedWorld<S> {
     /// The envelope holds no device hold: they are released first, as at a
     /// hide, and the restored world's first tick lets them go (A14).
     fn save(&mut self, _at: WallTime) -> Result<Vec<u8>, Refusal> {
-        let queue = self.queue.snapshot()?;
-        self.release_held();
-        Ok(Envelope::write(
-            &self.sim.save(),
-            &queue,
-            self.absent_since,
-            self.away,
-            self.origin,
-        ))
+        self.capture(None)
     }
 }
 
@@ -927,7 +959,15 @@ mod fixture {
         at: WallTime,
         sides: Sides,
     ) -> Result<Made<AppleDeviceEvent>, Refusal> {
-        HostedWorld::make::<Counter>((), 1, IDENTITY, Taps::default(), sides, kept, at)
+        HostedWorld::make::<Counter>(
+            (),
+            1,
+            IDENTITY,
+            Taps::default(),
+            sides.with_save_revision(|sim| u64::from(count(sim).messages)),
+            kept,
+            at,
+        )
     }
 
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]

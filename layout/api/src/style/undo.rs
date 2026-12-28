@@ -380,17 +380,25 @@ impl SimpleTree {
         let mut child_changed = false;
         // Whether the box itself, its child and its grandchild changed in this, from the last bit.
         let mut widths = u8::from(reads_height(&old_h) != reads_height(&new_h));
+        // The same for percentage heights.
+        let mut readers = u8::from(old.reads_basis(1, false) != new.reads_basis(1, false));
+        let mut child_has_ratio = false;
         while let Some(k) = next {
             let n = self.node_mut(k);
             let before = (mask(&n.deps, &n.hints), reads_height(&n.hints));
+            let had_reader = n.deps.reads_basis(1, false);
             n.deps.replace(old, new);
             n.hints.replace(old_h, new_h);
             let changed = mask(&n.deps, &n.hints) != before.0;
             widths = widths << 1 | u8::from(reads_height(&n.hints) != before.1);
+            readers = readers << 1 | u8::from(n.deps.reads_basis(1, false) != had_reader);
+            let told_by_ratio = child_has_ratio && readers & 0b100 != 0;
+            child_has_ratio = n.style.aspect_ratio.is_some();
             next = n.parent;
             // The parent of a changed box read its summary to choose the box's constraints. A
-            // grid also asks whether a child of its item can give the item a width by its height.
-            if changed || child_changed || widths & 0b110 != 0 {
+            // grid also asks whether a child of its item can give the item a width by its height, and
+            // a row whether one reads the height that the item has by its ratio.
+            if changed || child_changed || widths & 0b110 != 0 || told_by_ratio {
                 on_crossed(k);
             }
             child_changed = changed;

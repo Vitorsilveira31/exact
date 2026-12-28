@@ -712,3 +712,66 @@ component App:
         assert_eq!(flags, [0, 1 << 2 | u32::from(apart) << 5]);
     }
 }
+
+#[test]
+fn sidebar_favorites_keep_the_deck_visit() {
+    use exact_scene::TabBarItem;
+    let plan =
+        contract::compile(include_str!("../../../../apps/duo-lab/favorites.contract")).unwrap();
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/review"));
+    h.apply(&Op::Present);
+    let link = h.node("deck-42");
+    let new = h.node("new");
+    if cfg!(exact_host_appkit) {
+        assert!(!h.scene.inert(link));
+        assert!(h.scene.row::<TabBarItem>(link).is_none());
+        assert!(h.scene.row::<TabBarItem>(new).is_none());
+        return;
+    }
+    let visit = |h: &Host| {
+        h.scene
+            .entries()
+            .into_iter()
+            .filter(|(e, _)| e.presented_stack != 0 && e.modal_group == 0)
+            .map(|(e, _)| e.visit)
+            .max()
+            .unwrap()
+    };
+    assert!(h.scene.inert(link));
+    assert!(h.scene.native_chrome_control_exposed(link));
+    use exact_engine_api::{Event, Verdict};
+    let generation = h.scene.item(link).unwrap().node.generation;
+    let event = Event::Native {
+        target: exact_scene::Target::new(h.scene.header.revision, link, generation),
+        kind: exact_scene::NativeEvent::Navigate,
+        request: 0,
+        value: h.scene.row::<exact_scene::Href>(link).unwrap().1.clone(),
+    };
+    assert_eq!(h.engine.post(event), Verdict::Queued);
+    assert_eq!(h.engine.run(), Verdict::Accepted);
+    h.apply(&Op::Present);
+    assert_eq!(h.engine.url(), "/deck/42");
+    let before = visit(&h);
+    for action in ["insert", "rename", "new", "cancel"] {
+        h.apply(&Op::Press(action));
+        h.apply(&Op::Present);
+        assert_eq!(h.node("deck-42"), link);
+        if action == "new" {
+            assert_eq!(h.engine.url(), "/new");
+            let count = h.node("count");
+            assert_eq!(
+                h.scene.row::<exact_scene::Text>(count).unwrap().1,
+                "New Deck 1"
+            );
+            assert!(!h.scene.native_chrome_control_exposed(new));
+        } else {
+            assert_eq!(h.engine.url(), "/deck/42");
+            assert_eq!(visit(&h), before);
+            assert!(h.scene.native_chrome_control_exposed(new));
+        }
+    }
+    let (row, spec) = h.scene.row::<TabBarItem>(link).unwrap();
+    assert_eq!(row.ordinal, 1);
+    assert_eq!(spec, "10:Bird calls8:/deck/420:");
+}

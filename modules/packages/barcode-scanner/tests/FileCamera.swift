@@ -1,14 +1,21 @@
 import CoreGraphics
 import CoreImage
-import UIKit
+import ExactAppModules
+
+#if os(macOS)
+  import AppKit
+  import AVFoundation
+#else
+  import UIKit
+#endif
 
 /// Stands in for the camera. A picture is an image, drawn over the view point for pixel.
-@MainActor final class ScannerCamera {
+@MainActor final class FileCamera {
   static var allows = true
   /// Holds back the answer about the permission.
   static var asking = false
   static var cameras = FacingMode.allCases
-  static var last: ScannerCamera?
+  static var last: FileCamera?
 
   var directions: (([String], [String]) -> Void)?
   var tracksDirections = false
@@ -23,13 +30,23 @@ import UIKit
 
   init(preview: CALayer) { Self.last = self }
 
+  #if os(macOS)
+    static func discover() -> MacCameras {
+      MacCameras(devices: cameras.map { ($0.rawValue, $0 == .user ? .unspecified : .back) })
+    }
+  #else
+    static func id(_ facing: FacingMode) -> String? {
+      cameras.contains(facing) ? facing.rawValue : nil
+    }
+  #endif
+
   static func allowed() async -> Bool {
     while asking { try? await Task.sleep(for: .milliseconds(10)) }
     return allows
   }
 
   @MainActor func observeDirections(
-    in view: UIView, change: @escaping @MainActor ([String], [String]) -> Void
+    in view: ExactNativeView, change: @escaping @MainActor ([String], [String]) -> Void
   ) -> NSObject? {
     guard tracksDirections else { return nil }
     directions = change
@@ -37,10 +54,6 @@ import UIKit
   }
 
   func mirror(_ enabled: Bool) { calls.append("mirror \(enabled)") }
-
-  static func id(_ facing: FacingMode) -> String? {
-    cameras.contains(facing) ? facing.rawValue : nil
-  }
 
   func start(_ id: String, formats: Set<BarcodeFormat>, torch: Bool) {
     (self.id, self.torch, running) = (id, torch, true)

@@ -126,6 +126,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn sync_input_frames(&mut self, origin: Option<SlotId>) {
+        self.refresh_input_frames(origin);
+        #[cfg(any(exact_point_reads, not(exact_core_product)))]
+        self.sync_points();
+    }
+
+    fn refresh_input_frames(&mut self, origin: Option<SlotId>) {
         let Some(session) = &self.session else { return };
         if !session.layout_reads().any {
             return;

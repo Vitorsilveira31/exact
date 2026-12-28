@@ -711,6 +711,14 @@ impl AccountState {
     }
 }
 
+/// The current request or last outcome of a mounted visit's lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisitLookup {
+    Pending(Capability),
+    Ready,
+    Failed,
+}
+
 pub enum TicketState {
     Live,
     Consumed,

@@ -201,6 +201,72 @@ fn generation_acceptance(reuse: bool) -> bool {
         .any(|r| matches!(&r.body,ReplyBody::Refused(e) if e.reason.contains("stale generation")))
 }
 #[test]
+fn storage_grants_do_not_extend_render_target_features() {
+    let device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let check = |frame: &Frame| device.check_limits(frame, &device.raw.limits());
+    let mut frame = exact_gpu_web_fixture::scene(1);
+    let index = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::CreateRenderPipeline(..)))
+        .unwrap();
+    let component = BlendComponent {
+        src: BlendFactor::One,
+        dst: BlendFactor::One,
+        operation: BlendOp::Add,
+    };
+    for (format, samples, blend, reason) in [
+        (Format::R32Float, SampleCount::One, true, "blending"),
+        (Format::R32Uint, SampleCount::Four, false, "multisampling"),
+    ] {
+        let Command::CreateRenderPipeline(_, d) = &mut frame.commands[index] else {
+            unreachable!()
+        };
+        d.samples = samples;
+        d.targets[0].format = format;
+        d.targets[0].blend = blend.then(|| BlendState {
+            color: component.clone(),
+            alpha: component.clone(),
+        });
+        let error = check(&frame).unwrap_err();
+        assert_eq!(error.command_index, index as u32);
+        assert!(error.reason.contains(reason));
+    }
+    frame.commands = vec![Command::CreateTexture(
+        Handle::new(0, 1),
+        TextureDesc {
+            size: Size {
+                width: 4,
+                height: 4,
+            },
+            format: Format::R32Uint,
+            layers: 0,
+            samples: SampleCount::Four,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+        },
+    )];
+    assert!(check(&frame).unwrap_err().reason.contains("multisampling"));
+    let Command::CreateTexture(_, d) = &mut frame.commands[0] else {
+        unreachable!()
+    };
+    d.samples = SampleCount::One;
+    check(&frame).unwrap();
+}
+
+#[test]
+fn recovery_preserves_each_storage_format_grant() {
+    for (index, name) in ["R8Unorm", "Rg16Float"].into_iter().enumerate() {
+        let mut partial = [true; 2];
+        partial[index] = false;
+        let error = check_storage_recovery([true; 2], partial).unwrap_err();
+        assert!(error.contains(name), "{error}");
+        check_storage_recovery(partial, partial).unwrap();
+        check_storage_recovery(partial, [true; 2]).unwrap();
+    }
+    check_storage_recovery([false; 2], [false; 2]).unwrap();
+}
+
+#[test]
 fn old_handles_are_refused_after_recovery() {
     assert!(generation_acceptance(false));
 }

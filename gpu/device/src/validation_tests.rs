@@ -208,6 +208,21 @@ fn bound(view: u32, kind: BindingKind) -> Vec<Command> {
         Command::CreateBindGroup(Handle::new(0, 1), Handle::new(0, 1), vec![binding]),
     ]
 }
+#[test]
+fn filtered_array_bindings_reject_integer_and_unfilterable_formats() {
+    let table = ResourceTable::new(1, Capabilities::default());
+    for format in [Format::R32Uint, Format::R32Float] {
+        let mut frame = layered(bound(0, BindingKind::TextureArray));
+        let Command::CreateTexture(_, d) = &mut frame.commands[0] else {
+            unreachable!()
+        };
+        d.format = format;
+        let error = validate_inner(&frame, &table, false, false).err().unwrap();
+        assert_eq!(error.command_index, 5);
+        assert!(error.reason.contains("filterable float"));
+    }
+}
+
 /// Each hostile layer command, its refusal's command index and code; `None` where it is accepted.
 pub(crate) fn layer_cases() -> Vec<(Frame, Option<(u32, &'static str)>)> {
     let array = |layers, usage| {

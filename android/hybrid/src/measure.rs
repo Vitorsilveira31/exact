@@ -291,6 +291,10 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        // Without characters there is no line, as in CSS. Android would give one the height of its font.
+        if r.runs.iter().all(|run| run.text.is_empty()) {
+            return Metrics::new(0.0, 0.0, 0.0);
+        }
         // A clamp limits the displayed lines but leaves min-content breakable.
         let p = &r.paragraph;
         let limit = line_limit(p.white_space as u32, p.line_clamp);

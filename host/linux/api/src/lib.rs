@@ -18,7 +18,7 @@ mod metadata;
 mod motion;
 #[cfg(feature = "bundled-page")]
 pub mod page;
-#[cfg(feature = "transfers")]
+#[cfg(feature = "photos")]
 pub mod photos;
 mod remote;
 #[cfg(feature = "wall-clock")]
@@ -46,6 +46,8 @@ pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
 use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
+#[cfg(feature = "photos")]
+pub use images::copied_png;
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
     own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still, svg,
@@ -461,7 +463,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     app.images.check(p)?;
-    #[cfg(feature = "transfers")]
+    #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
     streams::admit(app, presenter)?;

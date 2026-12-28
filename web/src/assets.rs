@@ -988,6 +988,17 @@ pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet
         .collect()
 }
 
+/// The file of a source that names a picture which `writeImage` can copy.
+pub(crate) fn picture(source: &str) -> Option<&str> {
+    let (name, _) = local_asset(source)?;
+    let (_, kind) = name.rsplit_once('.')?;
+    let kinds = ["png", "jpg", "jpeg", "webp", "gif", "avif"];
+    kinds
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(kind))
+        .then_some(name)
+}
+
 /// The images that the markers of a map can show.
 pub(crate) fn map_images(plan: &Plan) -> Vec<String> {
     let map = |node: &_| crate::modules::native_view_tag(plan, node) == Some("exact-map");
@@ -1079,6 +1090,19 @@ pub(crate) fn collect(
             ));
         }
         sources.push(image);
+    }
+    if crate::modules::copies_pictures(plan) {
+        // `writeImage` takes a computed name too, so each picture that the app names in full counts.
+        let named = plan.strings.iter().filter_map(|s| picture(s));
+        computed.extend(named.map(str::to_owned));
+        let listed = manifest.map(|_| contract::Manifest::read(app)?.assets(app, "web"));
+        computed.extend(
+            listed
+                .transpose()?
+                .into_iter()
+                .flatten()
+                .filter(|s| picture(s).is_some()),
+        );
     }
     let fonts: BTreeSet<_> = plan
         .faces

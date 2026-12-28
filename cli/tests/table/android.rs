@@ -391,7 +391,7 @@ fn route_detent_refusal_gives_a_working_android_repair() {
     assert!(finding(&ios, key)
         .unwrap()
         .message
-        .contains("declare `detents`"));
+        .contains("declare the heights of a sheet route"));
     assert!(run_app("exact check web", &source).findings.is_empty());
 }
 

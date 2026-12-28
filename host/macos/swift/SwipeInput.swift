@@ -11,7 +11,7 @@
     var observed: CGPoint
     var distance: CGPoint = .zero
     /// Whether the press under the drag lasts until the knee.
-    let keepsPress: Bool
+    var keepsPress: Bool
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
@@ -56,15 +56,24 @@
   }
 
   private func begin(_ id: UInt32, _ scene: Snapshot) {
-    guard cards[id] == nil, let node = scene.node(id),
+    guard let node = scene.node(id),
       let row: ExactSceneGesture = scene.row(id, .gesture)
     else { return }
     var spec = scene.sideText(id, .gesture)
-    let place = CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty))
-    cards[id] = Card(
-      generation: node.generation, spec: spec, authored: place, observed: place,
-      keepsPress: spec.contains("cancel-press"))
-    exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
+    if let card = cards[id], card.generation == node.generation {
+      guard spec != card.spec else { return }
+      // Replace the recognizer, keeping the return and its authored origin.
+      exact_gesture_unregister_node(raw, UInt64(id))
+      cards[id]?.spec = spec
+      cards[id]?.keepsPress = spec.contains("cancel-press")
+    } else {
+      if cards[id] != nil { exact_gesture_detach_node(raw, UInt64(id)) }
+      let place = CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty))
+      cards[id] = Card(
+        generation: node.generation, spec: spec, authored: place, observed: place,
+        keepsPress: spec.contains("cancel-press"))
+      exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
+    }
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
 
@@ -140,6 +149,8 @@
   }
 
   override func revalidate(_ host: SessionView) {
+    // The distance is relative to this revision’s translation only after the cards settle.
+    defer { refreshMacSwipes(host) }
     super.revalidate(host)
     guard !cards.isEmpty, let scene = host.snapshot else { return }
     var moved = false
@@ -153,12 +164,8 @@
       }
       if changesSwipeCues {
         let next = scene.sideText(id, .gesture)
-        if next != card.spec {
-          guard retune(UInt64(id), from: card.spec, to: next) else {
-            forget(id)
-            place(id, host, scene)
-            continue
-          }
+        // Cues can change during a hold. Other changes take effect at the next press.
+        if next != card.spec, retune(UInt64(id), from: card.spec, to: next) {
           cards[id]?.spec = next
         }
       }
@@ -202,6 +209,7 @@
       if distance != card.distance {
         cards[id]?.distance = distance
         place(id, host, scene)
+        followMacSwipe(host, id, CGFloat(pose[0]))
       }
       if chain.contains(id) { continue }
       if active { settling = true } else if distance == .zero { forget(id) }
