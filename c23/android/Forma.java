@@ -283,6 +283,22 @@ final class Forma {
             layout(node, view);
             background(node, view);
         }
+        if (simpleColors && view instanceof Orientation.Scroller) {
+            // Plain canvas scrolls clip at the viewport edge, padding included.
+            Orientation.Scroller scroll = (Orientation.Scroller) view;
+            scroll.setClipToPadding(false);
+            scroll.setVerticalScrollBarEnabled(false);
+        }
+        // ExactCanvasView uses singleLineMetrics, rounded up in logical pixels.
+        if (simpleColors && view instanceof TextView && Native.kind(node) == Native.TEXT
+                && !has(node, "line-height") && !has(node, "min-height") && !(view instanceof TextFlow)
+                && (has(node, "font-size") || Native.fontSize(node) > 0)) {
+            TextView text = (TextView) view;
+            float step = (text.getPaint().descent() - text.getPaint().ascent()) / metrics.density;
+            int line = Math.round((float) Math.ceil(step) * metrics.density)
+                    + text.getPaddingTop() + text.getPaddingBottom();
+            if (text.getMinHeight() != line) text.setMinHeight(line);
+        }
     }
 
     boolean hasAncestorProperty(int node, String key) {

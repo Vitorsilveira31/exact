@@ -39,6 +39,7 @@ public final class C23Render {
     }
 
     private void capture(String phase, String label) throws Exception {
+        if ("apple-gestures".equals(APP)) settleGestures();
         page.dispatchApplyWindowInsets(new WindowInsets.Builder().build());
         layout(page);
         assertEquals(0,page.getPaddingLeft()+page.getPaddingTop()+page.getPaddingRight()+page.getPaddingBottom());
@@ -63,6 +64,17 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("apple-gestures".equals(APP)) {
+                prepareGestures();
+                capture("initial", "Exact Gestures");
+                swipeFirstRow(root);
+                capture("deleted", "Swipes: 0 (none) · Rows: 2 · Holds: 0 · Drops: 0");
+                swipeFirstRow(root);
+                capture("single", "Swipes: 0 (none) · Rows: 1 · Holds: 0 · Drops: 0");
+                swipeFirstRow(root);
+                capture("empty", "Swipes: 0 (none) · Rows: 0 · Holds: 0 · Drops: 0");
+                tap(root, "toggle-drawer"); capture("open", "Drawer: 124px");
+                tap(root, "toggle-drawer"); capture("closed", "Drawer: 64px");
             } else if ("apple-fields".equals(APP)) {
                 capture("initial","Next");
                 tap(root,"advance"); capture("full-name","Next");

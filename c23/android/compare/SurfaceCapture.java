@@ -3,10 +3,16 @@ package capture;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import org.robolectric.shadows.ShadowChoreographer;
+import org.robolectric.shadows.ShadowLooper;
 
 public final class SurfaceCapture {
     public static final int WIDTH = 402;
@@ -33,6 +39,33 @@ public final class SurfaceCapture {
         }
         if (view.getWidth() != WIDTH || view.getHeight() != HEIGHT)
             throw new AssertionError("Unexpected viewport");
+    }
+
+    public static void prepareGestures() {
+        // Both hosts use the same simulated vsync for spring animations.
+        ShadowChoreographer.setPaused(true);
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+    }
+
+    public static void settleGestures() {
+        for (int i = 0; i < 80; i++) ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
+    }
+
+    public static void swipeFirstRow(View target) {
+        // Drag horizontally across the first row, from (270, 194) to (95, 194).
+        // The next row moves into the same position once the deletion settles.
+        long time = SystemClock.uptimeMillis();
+        for (int n = 0; n <= 6; ++n) {
+            int action = n == 0 ? MotionEvent.ACTION_DOWN : n == 6 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+            MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
+                    270 - 35 * Math.min(n, 5), 194, 0);
+            try {
+                if (!target.dispatchTouchEvent(event)) throw new AssertionError("Missed gesture at step " + n);
+            } finally {
+                event.recycle();
+            }
+            ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
+        }
     }
 
     public static void draw(View view, String phase, String data) throws Exception {

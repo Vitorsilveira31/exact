@@ -45,7 +45,10 @@ class RustRender {
         try {
             val canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
                 { rev, id, gen -> check(Native.press(handle, rev, id, gen, SystemClock.uptimeMillis())) },
-                { _, _ -> }, { _, _, _, _, _ -> error("Unexpected gesture") }, {})
+                { _, _ -> }, { rev, id, gen, kind, value ->
+                    check(APP == "apple-gestures")
+                    check(Native.nativeEvent(handle, rev, id, gen, kind, value, SystemClock.uptimeMillis()))
+                }, {})
             canvas.becomeGround()
             vectors.attach(scene)
             val surface = if (APP == "apple-fields" || APP == "apple-list" || APP == "notes" || APP == "studio") {
@@ -113,6 +116,7 @@ class RustRender {
                     }
                     check(it.bindings.size == expected) { "Expected $expected native inputs, found ${it.bindings.size}" }
                 }
+                if (APP == "apple-gestures") settleGestures()
                 draw(surface, phase, data)
             }
 
@@ -124,6 +128,17 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "apple-gestures") {
+                prepareGestures()
+                capture("initial", "Exact Gestures")
+                swipeFirstRow(canvas)
+                capture("deleted", "Swipes: 0 (none) · Rows: 2 · Holds: 0 · Drops: 0")
+                swipeFirstRow(canvas)
+                capture("single", "Swipes: 0 (none) · Rows: 1 · Holds: 0 · Drops: 0")
+                swipeFirstRow(canvas)
+                capture("empty", "Swipes: 0 (none) · Rows: 0 · Holds: 0 · Drops: 0")
+                press("toggle-drawer"); capture("open", "Drawer: 124px")
+                press("toggle-drawer"); capture("closed", "Drawer: 64px")
             } else if (APP == "apple-fields") {
                 capture("initial", "Next")
                 press("advance"); capture("full-name", "Next")

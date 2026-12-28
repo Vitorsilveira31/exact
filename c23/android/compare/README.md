@@ -1,10 +1,11 @@
 # Compare Android rendering with the Rust host
 
-The test compares 53 states from the repository's Hello, Apple Tabs,
-Apple Alerts, Notes, Apple Fields, Apple List and Studio contracts. Both JNI libraries run on
-Linux with the same API 35 Robolectric native graphics backend. The Kotlin
-host uses the light theme from the hybrid Android manifest and draws Rust
-scene deltas through ExactCanvasView. It mounts native EditText views
+The test compares 59 states from the repository's Hello, Apple Tabs,
+Apple Alerts, Notes, Apple Fields, Apple List, Studio and Apple Gestures
+contracts. Both JNI libraries run on Linux with the same API 35 Robolectric
+native graphics backend. The Kotlin host uses the light theme from the
+hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
+It mounts native EditText views
 through ExactFieldHost for Apple Fields, Apple List, Notes and Studio.
 The Java host opens the C23 Activity and draws its content view.
 No fixture replaces either renderer. The test supplies identical responses
@@ -63,6 +64,14 @@ receive a 409 response to the selection request. The test compares the
 failure message and the refreshed board after the card becomes live.
 The test deselects the card, edits `note.ink` to `#ff6600`, checks the
 POST body and compares the refusal and the successful retry.
+
+Apple Gestures compares the initial screen, the three successive deletions
+of rows A, B and C, and the drawer expanded to 124 px and collapsed to 64 px.
+Both hosts receive the same sequence of Android touch events across the
+first remaining row. The test advances the animation clock in 16 ms steps
+before each capture. It covers the Gestures tab only. The Reorder tab
+still differs in how many offscreen rows the two hosts mount. The standalone
+swipe card also settles differently and is outside these six states.
 
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic

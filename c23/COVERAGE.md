@@ -29,7 +29,7 @@ Linux click test matched 110 of 116 frames with normal redraws. Both
 hosts matched all 116 when asked to repaint the whole window.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 53 states from seven apps matched in Robolectric.
+On Android, 59 states from eight apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
@@ -1412,15 +1412,18 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
 | notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
+| apple-gestures | 6/6 | Opening, three swipe deletions, opening and closing the drawer |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 19,601,520 pixels, label counts and test ID counts matched.
+All 21,820,560 pixels, label counts and test ID counts matched.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
-The most recent run captured 35 pairs for Notes, Studio and Apple List.
-The other 18 pairs are from previous runs on the same setup.
+The latest run rendered Apple Gestures on both hosts and checked fresh
+C23 captures against the previous 53 Rust references. Reorder mounts
+different offscreen rows. The separate swipe card also settles differently.
+Both remain outside the six [gesture comparisons](android/compare/README.md).
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.
 The Java host now preserves those colors and caption sizes and aligns

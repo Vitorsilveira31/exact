@@ -114,14 +114,25 @@ final class Material {
     }
 
     final class Caption extends TextView {
-        Caption() {
+        private final boolean centered;
+
+        Caption(boolean centered) {
             super(context);
-            setGravity(Gravity.CENTER);
+            this.centered = centered;
+            if (centered) setGravity(Gravity.CENTER);
         }
 
         @Override protected void onDraw(Canvas canvas) {
             if (getLineCount() == 1 && getGravity() == Gravity.CENTER) drawCaption(canvas, this);
-            else super.onDraw(canvas);
+            else if (!centered && getLineCount() == 1 && getLayout() != null) {
+                // Preserve Android shaping and alignment. TextView otherwise clips the
+                // ends of glyphs at the measured advance, unlike the canvas host.
+                int save = canvas.save();
+                getPaint().setColor(getCurrentTextColor());
+                canvas.translate(getCompoundPaddingLeft(), getBaseline() - getLayout().getLineBaseline(0));
+                getLayout().draw(canvas);
+                canvas.restoreToCount(save);
+            } else super.onDraw(canvas);
         }
     }
 

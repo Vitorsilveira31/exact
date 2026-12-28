@@ -925,14 +925,21 @@ public final class Main extends Activity {
                 break;
             case Native.TEXT:
                 int owner = Native.parent(i);
-                boolean caption = modern && owner >= 0 && views[owner] instanceof Material.RichButton
-                        && "none".equals(forma.prop(owner, "appearance"))
+                boolean soleLabel = modern && owner >= 0 && views[owner] instanceof Material.RichButton
                         && i == owner + 1 && (i + 1 == views.length || Native.parent(i + 1) != owner);
+                boolean caption = soleLabel && "none".equals(forma.prop(owner, "appearance"));
+                boolean painted = soleLabel && forma.simpleColors && forma.has(owner, "background-color");
+                if (painted) {
+                    // A glyph's ink can extend past the label advance into the button padding.
+                    Material.RichButton button = (Material.RichButton) views[owner];
+                    button.setClipChildren(false);
+                    button.setClipToPadding(false);
+                }
                 // Custom captions use their intrinsic height on the plain
                 // canvas. Preserve any minimum set by the author.
                 if (caption && forma.simpleColors && !forma.has(owner, "min-height"))
                     views[owner].setMinimumHeight(0);
-                text = caption ? material.new Caption() : new TextView(this);
+                text = caption || painted ? material.new Caption(caption) : new TextView(this);
                 text.setTextColor(forma.ink);
                 if (modern) text.setIncludeFontPadding(false);
                 text.setTextSize(16);
