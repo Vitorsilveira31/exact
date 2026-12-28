@@ -651,6 +651,7 @@ static Expr primary(void) {
         return (Expr){TABS, "model.tabs"};
     }
     Binding *b = resolve(id);
+    if (!b && eq(id,"Array")) return scalar_length();
     if (!b) fail("unknown name '%s'", id);
     check_action_read(b);
     read_look(b);
@@ -742,6 +743,8 @@ static Expr atom(void) {
             char *sep=as(expression(0),STRING);
             need(")");
             x=(Expr){WORDS,format("split_words(%s,%s,%s)",word_buffer(),x.code,sep)};
+        } else if (x.type==STRING && take("normalize")) {
+            x.code=normalize_method(x.code);
         } else if (x.type==STRING && take("toUpperCase")) {
             need("(");need(")");
             x.code=format("upper_text(%s,%s)",buffer(),x.code);

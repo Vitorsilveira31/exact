@@ -154,6 +154,67 @@ bun tests/static-pages.mjs /absolute/path/to/static-blog
 bun tests/snapshots.mjs /absolute/path/to/products
 ~~~
 
+## Other example entry points
+
+Some examples have more than one root in a directory. The
+[additional comparison](tests/extra-roots.mjs) found 12 files with a
+top-level `component App` or `component Root` outside the files named
+`app.contract`. Each runs in isolation with the same minimal manifest.
+Both compilers refused [Apple Fields focus](../apps/apple-fields/focus.contract).
+Rust reported `web.static-required`. C23 reported an unresolved
+`setSelectionRange` action. The other **11 of 11** produced the same
+initial PNGs in Chromium with `WASM_OPT=-Oz`. In total, **28 of 28**
+images matched, including six changes to
+[the scalar counter](../apps/web-fixture/expr/scalars.contract) at and around
+the 500-character limit and 11 readings of
+[element languages](../apps/web-fixture/expr/languages.contract).
+The Web check distinguishes a scripted button click outside an open
+modal from physical input, which the browser blocks. These tests share
+some files with the individual checks below. Their totals overlap.
+
+* [Draft](tests/draft-record.mjs) matched five PNGs, including edits
+  through a child component, flipping the card and editing the reverse.
+  Three more matched the upstream numeric binding case. Division by
+  zero preserved the previous amount and halving it still worked.
+  Binding supports direct scalar fields of a writable record. Nested
+  paths and computed fields are outside this implementation.
+* [Unicode edits](tests/unicode.mjs) matched five PNGs for the original
+  [hint](../apps/web-fixture/expr/graphemes.contract) and 40 for an
+  extension of the same input. The extension exercises three hint
+  lengths and 13 edits from the upstream [expression tests](../web/src/expr_tests/grapheme_tests.rs).
+  The test compares nine displayed values per edit, including grapheme
+  positions in UTF-16 units, ideographs, accent folding and all four
+  normalization forms. Materialized grapheme lists have a 256-row
+  limit. Prefixes and scalar counts scan the string directly.
+* [Language tags](tests/canonical-locale.c) matched all 63 entries in
+  the [Rust corpus](../engine/stdlib/src/language_tags.tsv). The C parser
+  preserves obsolete language codes. Browser validation of malformed
+  extensions can differ from Rust. For example, Node 24 accepted
+  `en-u-ca-foo-ca-i0`, which C23 and the Rust engine rejected.
+  Element language tests cover a missing target, an empty override,
+  hidden content and dialogs. Nested inactive branches inside hidden
+  content and repeated IDs still need separate checks.
+
+[Native model tests](tests/string_ops.py) run the same expressions
+with Web, Linux and Android headers. The [grapheme test](tests/grapheme.c)
+passed 853 Unicode 18 break cases using the project's pinned data.
+The [normalization test](tests/normalize.c) passed 20,034 Unicode 17
+rows, each with five input columns and four forms, plus single scalar
+checks. C strings reserve U+0000 for termination. Regular tests use
+the small checked-in samples. To repeat the larger suites, supply the
+UCD files for the corresponding versions.
+
+~~~sh
+make -C c23 test-compiler EXACT_UCD_DIR=/path/to/grapheme-data \
+  NORMALIZATION_TEST=/path/to/NormalizationTest.txt
+~~~
+
+The [grapheme](grapheme-data.py), [accent](accent-data.mjs) and
+[normalization](normalize-data.mjs) generators run only when updating
+the checked-in tables. Each app includes only the table groups requested
+by its expressions. Regeneration uses Python for the repository's
+grapheme data and Node with Unicode 17 for the other tables.
+
 ## Language checks
 
 [Component defaults](tests/prop-defaults.contract) cover inline parameters
@@ -571,7 +632,11 @@ measurements scoped to the initiating row. A [save dialog](tests/dialog-closure.
 checks a cancelled dismissal, a failed POST, retry and replacement while
 the close callback is pending. [Viewport tests](tests/viewport-segments.mjs)
 check conditional readings across a resize and a delayed response.
-Conditional readings of posture, density and segment counts remain unsupported.
+[Conditional posture, density and segment counts](tests/viewport-gated.mjs)
+matched two screenshots and nine changes of the display in Chromium,
+with two conditions reading the same window independently. Width changes
+at the threshold were separate from fold changes. Simultaneous events
+can arrive in different orders.
 [Text controls](tests/selection-popover.mjs) cover UTF-16 selections,
 composition, blur, scroll completion and native popover state. The
 [suggestion lists](tests/selects.mjs) use unique literal datalist IDs

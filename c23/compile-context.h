@@ -215,3 +215,36 @@ static bool action_parameter(Component *def, char *key) {
     }
     return false;
 }
+
+// Expand bind= into the callee's named value and action props before
+// consuming the argument list. The setter captures the caller's state.
+static void binding_arguments(Component *def,char **keys,Expr *args,int count) {
+    if (count>62) fail("too many component arguments");
+    Position caller=position();
+    restore(def->at);
+    skip_line();
+    int member=indent;
+    while (member>0 && indent>=member) {
+        if (indent==member && take("bind")) break;
+        if (indent==member && take("view")) fail("component '%s' has no binding",def->id);
+        skip_line();
+    }
+    if (member<=0 || indent!=member) fail("component '%s' has no binding",def->id);
+    keys[count]=name();
+    need("=");
+    keys[count+1]=name();
+    restore(caller);
+    for (int j=0;j<count;++j)
+        if (eq(keys[j],keys[count]) || eq(keys[j],keys[count+1])) fail("duplicate binding argument");
+    Binding *state=lookup(name());
+    char *field=NULL;
+    args[count]=binding_value(state,&field);
+    Type t=args[count].type;
+    if (t!=STRING && t!=BOOL && t!=NUMBER) fail("expected a scalar binding");
+    if (action_count==MAX_LINES) fail("too many actions");
+    Action *setter=&actions[action_count];
+    *setter=(Action){.name="",.params={""},.types={t},.count=1};
+    emit(format("[[maybe_unused]] static void act%d(%s value) {%s}",action_count++,ctype_name(t),
+                binding_edit(state,field,(Expr){t,"value"})));
+    args[count+1]=callback_value((ActionCall){setter,0,""});
+}

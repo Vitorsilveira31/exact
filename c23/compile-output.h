@@ -281,6 +281,16 @@ static void generate(void) {
             if (wall_source[i]) provider_reads[i]="wall_record(&model.wall)";
     }
     if (utc_offsets) puts("#define EX_UTC_OFFSETS 1");
+    if (prefixes_used || grapheme_lists) puts("#define EX_GRAPHEMES 1");
+    if (grapheme_lists) printf("#define EX_GRAPHEME_LISTS %d\n",grapheme_lists);
+    if (accents_used) puts("#define EX_ACCENTS 1");
+    if (normalize_used) puts("#define EX_NORMALIZE 1");
+    if (locale_used) puts("#define EX_CANONICAL_LOCALE 1");
+    if (element_lang_used) {
+        puts("#define EX_ELEMENT_LANG 1");
+        const char *lang=json_text(json_member(manifest,"lang"));
+        if (*lang) printf("#define EX_PAGE_LANG %s\n",data_string(lang,(int)strlen(lang)));
+    }
     if (dynamic_zones) puts("#define EX_DYNAMIC_ZONES 1");
     if (viewport_contrast) puts("#define EX_CONTRAST 1");
     if (viewport_scheme) puts("#define EX_COLOR_SCHEME 1");
@@ -442,6 +452,7 @@ static void generate(void) {
     if (declared_splits) puts("int split_room,split_folded;");
     if (viewport_used) puts("Viewport viewport;");
     if (viewport_gates) printf("ViewportGate gates[%d];\n",viewport_gates);
+    if (segment_gates) printf("SegmentGate segment_gates[%d];\n",segment_gates);
     if (viewport_segments || viewport_posture || viewport_density) puts("ViewportSegments segments;");
     if (online_used) puts("bool online;");
     if (geo_used) puts("GeoData geo;");

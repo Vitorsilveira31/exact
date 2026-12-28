@@ -446,6 +446,36 @@ enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPU
 static const char *event_payload;
 static int press_action;
 static bool web_clicks;
+// A control and a component binding both read the live state. The setter
+// patches the pending record so a sibling edit in the same action survives.
+static Expr binding_value(Binding *state,char **member) {
+    if (!state || !state->writable) fail("expected a writable binding");
+    Expr value=state->value;
+    if (!take(".")) return value;
+    if (value.type<RECORD || value.type>=ARRAY || strncmp(value.code,"model.s",7) ||
+        small_state[atoi(value.code+7)]) fail("expected a writable record");
+    Shape *shape=&shapes[value.type-RECORD];
+    *member=name();
+    for (int i=0;i<shape->count;++i) {
+        if (!eq(*member,shape->fields[i])) continue;
+        Type t=shape->types[i];
+        if (t!=STRING && t!=NUMBER && t!=BOOL) fail("expected a scalar field binding");
+        return project(t,format("json_member(%s,\"%s\")",value.code,*member));
+    }
+    fail("unknown member %s.%s",shape->name,*member);
+}
+static char *binding_edit(Binding *state,const char *member,Expr edit) {
+    if (strncmp(state->value.code,"model.",6)) fail("expected a scalar or record binding");
+    const char *slot=state->value.code+6;
+    if (!member) return assign(format("pending.%s",slot),edit);
+    if (shapes[state->value.type-RECORD].count>24 || builder_count==256) fail("record too large");
+    const char *entry=edit.type==STRING ? format(".kind=J_STRING,.text=%s",edit.code) :
+                      edit.type==BOOL ? format(".kind=J_BOOL,.number=%s",edit.code) :
+                      format(".kind=J_NUMBER,.number=slot_number(%s)",edit.code);
+    return format("pending.%s=save_patch(%s_storage,model.%s,"
+                  "update_record(&objects[%d],pending.%s,&(Json){.key=\"%s\",%s},1));",
+                  slot,slot,slot,builder_count++,slot,member,entry);
+}
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};

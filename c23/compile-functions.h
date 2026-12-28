@@ -469,6 +469,7 @@ static Expr number_format_call(void) {
     return (Expr){STRING,format("format_number(%s,%s,%s,%d,%d,%s)",buffer(),arg,style,minimum,maximum,symbol)};
 }
 
+#include "compile-unicode.h"
 static bool trig_used;
 static Expr call(char *id) {
     if (eq(id,"t")) return translated_text();
@@ -728,7 +729,7 @@ static Expr call(char *id) {
     Function *f = NULL;
     for (int i = 0; i < function_count; ++i)
         if (functions[i].owner == ref.owner && eq(ref.name, functions[i].name)) f = &functions[i];
-    if (!f) fail("unknown function '%s'", id);
+    if (!f) return unicode_call(id);
     if (f->active) fail("recursive call to '%s'", id);
     Expr args[MAX_ARGS];
     for (int i = 0; i < f->count; ++i) {

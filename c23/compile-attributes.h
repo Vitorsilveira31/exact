@@ -190,6 +190,7 @@ static Expr layout_atom(Node *n,char *key) {
 #include "compile-box.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
+        "lang",
         "-exact-additional-safe-area","-exact-directional-layout-margins","-exact-preserves-superview-layout-margins",
         "-exact-respects-system-minimum-layout-margins","-exact-safe-area-extend","-exact-safe-area-padding",
         "-exact-scroll-content-inset","-exact-scroll-edge-effect-hidden","-exact-scroll-edge-effect-style",
@@ -254,7 +255,8 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
+    if (eq(key,"lang")) n->styles[j].value=as(atom(),STRING);
+    else if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
     else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         length_expression = true;
         if (axis) {
@@ -549,8 +551,9 @@ static void attrs(Node *n) {
         if (eq(k,"bind")) {
             need("=");
             Binding *state=lookup(name());
-            if (!state || !state->writable || n->call) fail("expected a writable binding");
-            Expr value=state->value;
+            if (n->call) fail("expected a writable binding");
+            char *member=NULL;
+            Expr value=binding_value(state,&member);
             if (web_target && n->tag && eq(n->tag,"dialog")) {
                 if (n->dialog_binding || value.type!=(STRING|OPTIONAL) || strncmp(value.code,"model.",6))
                     fail("expected an optional string state for dialog binding");
@@ -558,17 +561,17 @@ static void attrs(Node *n) {
             } else if (n->tag && eq(n->tag,"range")) {
                 n->text=format("decimal(%s,%s)",buffer(),as(value,NUMBER));
                 n->event=INPUT;
-                n->call=format("pending.%s=range_value(value);",value.code+6);
+                n->call=binding_edit(state,member,(Expr){NUMBER,"range_value(value)"});
             } else if (n->kind==EX_TOGGLE) {
                 n->checked=as(value,BOOL);
                 n->event=CHANGE;
                 n->commit=web_target;
-                n->call=format("pending.%s=!%s;", value.code+6, value.code);
+                n->call=binding_edit(state,member,(Expr){BOOL,format("!(%s)",value.code)});
             } else if (n->kind==EX_INPUT || (n->tag && eq(n->tag,"select"))) {
                 n->text=as(value,STRING);
                 n->bound_value=state->name;
                 n->event=INPUT;
-                n->call=format("copy_text(pending.%s,value);", value.code+6);
+                n->call=binding_edit(state,member,(Expr){STRING,"value"});
             } else fail("unsupported binding target");
             continue;
         }

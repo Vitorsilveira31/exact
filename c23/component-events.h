@@ -171,12 +171,29 @@ int ex_event(int i, int kind, const char *data) {
 }
 #endif
 
-#ifdef EX_WEB_CLICK
+#if defined(__wasm__) && defined(EX_PRESENTATION)
+// The browser blocks physical input outside a modal. A script can still
+// invoke a mounted button's click handler, as in expr-browser.test.mjs.
+static bool scripted_dialog_click;
+#endif
+#if defined(EX_WEB_CLICK) || (defined(__wasm__) && defined(EX_PRESENTATION))
 EX_API(ex_web_click) int ex_web_click(int i,int detail,int modifiers) {
+#if defined(__wasm__) && defined(EX_PRESENTATION)
+    scripted_dialog_click=(modifiers&16) && ex_dialog()>=0 && ex_modal()<0;
+#endif
+#ifdef EX_WEB_CLICK
     click_event=(DeviceEvent){.detail=detail,.shiftKey=modifiers&1,.ctrlKey=modifiers&2,
                               .altKey=modifiers&4,.metaKey=modifiers&8};
+#else
+    (void)detail;
+#endif
     int accepted=ex_press(i);
+#ifdef EX_WEB_CLICK
     click_event=(DeviceEvent){0};
+#endif
+#if defined(__wasm__) && defined(EX_PRESENTATION)
+    scripted_dialog_click=false;
+#endif
     return accepted;
 }
 #endif

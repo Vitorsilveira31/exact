@@ -266,6 +266,12 @@ static bool html_space(char c) {
     return a < 0 ? -left : left;
 }
 
+// Array.from(text).length counts Unicode scalars without allocating an array.
+[[maybe_unused]] static double scalar_count(const char *s) {
+    int n=0;
+    while (*s) if (((unsigned char)*s++&0xc0)!=0x80) ++n;
+    return n;
+}
 // Like Exact's web host, count UTF-16 code units, including surrogate pairs.
 [[maybe_unused]] static int units(const char *s) {
     int n = 0;
@@ -467,6 +473,24 @@ static void source_post(Resource *r,QueryBody *query,const char *pattern,Request
 }
 #endif
 #include "platform.h"
+#ifdef EX_CANONICAL_LOCALE
+#include "canonical-locale.h"
+#endif
+#ifdef EX_ELEMENT_LANG
+#include "element-lang.h"
+#endif
+#ifdef EX_GRAPHEMES
+#include "grapheme.h"
+#endif
+#ifdef EX_GRAPHEME_LISTS
+#include "grapheme-rows.h"
+#endif
+#ifdef EX_ACCENTS
+#include "accent.h"
+#endif
+#ifdef EX_NORMALIZE
+#include "normalize.h"
+#endif
 #include "capture.h"
 #include "layout.h"
 #if defined(EX_VIEWPORT_SEGMENTS) || defined(EX_VIEWPORT_POSTURE) || defined(EX_VIEWPORT_DENSITY)
@@ -1114,7 +1138,9 @@ int ex_timer_fire(int j) { (void)j; return 0; }
 #endif
 
 static int dispatch_event(int i, const char *value, bool check_disabled) {
-#ifdef EX_PRESENTATION
+#if defined(__wasm__) && defined(EX_PRESENTATION)
+    if (!scripted_dialog_click && !active_node(i)) return 0;
+#elif defined(EX_PRESENTATION)
     if (!active_node(i)) return 0;
 #endif
     if (overflow || !ex_visible(i) || (check_disabled && ex_disabled(i))) return 0;

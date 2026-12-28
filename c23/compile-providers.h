@@ -12,7 +12,7 @@ static int provider_count;
 static Type geo_type;
 static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
 static bool viewport_segments, viewport_posture, viewport_density;
-static int viewport_gates;
+static int viewport_gates,segment_gates;
 static bool device_binding(char *name) {
     Binding *b=lookup(name);
     if (!b) return false;
@@ -442,8 +442,11 @@ static void provider_decl(char *binding, char *id) {
         pending_reads[i]=failed_reads[i]="0";
         provider_reads[i]=topology ? "segmented_viewport(&model.viewport,&model.segments)" :
                                      "viewport_record(&model.viewport)";
-        if (active) {
-            if (topology) fail("gated viewport segments, posture and density are unsupported");
+        if (active && topology) {
+            int gate=segment_gates++;
+            provider_reads[i]=format("gated_segments(&model.segment_gates[%d],&segment_fields[%d],"
+                                     "&model.viewport,&model.segments,%s)",gate,gate,active);
+        } else if (active) {
             int gate=viewport_gates++;
             provider_reads[i]=format("gated_viewport(&model.gates[%d],&gate_fields[%d],&model.viewport,%s)",
                                      gate,gate,active);
@@ -616,6 +619,7 @@ static void emit_providers(void) {
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
     if (viewport_gates) printf("static ViewportFields gate_fields[%d];\n",viewport_gates);
+    if (segment_gates) printf("static SegmentFields segment_fields[%d];\n",segment_gates);
     if (online_used) puts("#define EX_PAGE_ONLINE 1");
     if (geo_used) puts("#define EX_GEO 1");
     if (listen_used) puts("#define EX_LISTEN 1");

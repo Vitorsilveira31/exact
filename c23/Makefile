@@ -18,6 +18,10 @@ build:
 RUNTIME = viewport-segments.h tab-panels.h languages.h language-format.h language-fields.h localized-number.h localized-dates.h number-format.h input-time.h dates.h http-queue.h test-clock.h lowercase-data.h decimal.h parse-number.h trig.h persist.h releases.h report.h terminal.h local-chat.h chat-history.h chat-events.h playlist.h sdui.h sdui-data.h fieldbook.h fieldbook-events.h files.h files-events.h sheet.h sheet-events.h shop.h shop-events.h caltrain.h caltrain-events.h duo.h duo-events.h stock.h record-arrays.h exact.c exact.h navigation.h sources.h json.h forma.h presentation.h providers.h provider-events.h coins.h results.h layout.h device.h video.h cards.h row-templates.h feed.h stream.h geometry.h exclusions.h fences.h fence-events.h activities.h live-events.h storm.h storm-http.h services.h service-events.h component-events.h platform.h effects.h history.h live-store.h live-socket.h store-events.h shared.h capture.h capture-events.h reflow.h reflow-font.h reflow-prose.h reflow-cards.h reflow-columns.h
 build/contract: compile-splits.h compile-box.h zone-names.h
 build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
+build/contract: compile-unicode.h
+RUNTIME += grapheme.h grapheme-data.h grapheme-rows.h accent.h accent-data.h
+RUNTIME += normalize.h normalize-data.h compose-data.h
+RUNTIME += element-lang.h canonical-locale.h
 RUNTIME += event-streams.h text-list.h
 build/contract: Makefile contract.c compile-cldr.h compile-languages.h language-fields.h compile-oracle.h compile-observe.h compile-properties.h compile-static.h compile-delete.h exact.h decimal.h compile-symbols.h compile-persist.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-manifest.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-duo.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-disabled-look.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
@@ -161,6 +165,17 @@ test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist $(APPS)
 
 test-compiler: build/contract
+	mkdir -p build/grapheme
+	build/contract ../apps/web-fixture/expr/graphemes.contract > build/grapheme/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/grapheme.c -o build/grapheme/check -lm
+	build/grapheme/check "$${EXACT_UCD_DIR:-../text/engine/tests/ucd}/GraphemeBreakTest.txt"
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/normalize.c -o build/grapheme/normalize -lm
+	build/grapheme/normalize $(if $(NORMALIZATION_TEST),"$(NORMALIZATION_TEST)")
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/accent.c -o build/grapheme/accent -lm
+	build/grapheme/accent
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/canonical-locale.c -o build/grapheme/locale -lm
+	build/grapheme/locale ../engine/stdlib/src/language_tags.tsv
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/string_ops.py build/contract
 	mkdir -p build/stream
 	build/contract --web ../web/tests/fixtures/live-replies/app.contract > build/stream/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/stream tests/stream-lists.c -o build/stream/check -lm
@@ -274,6 +289,10 @@ survey-web: build/contract
 	$(BUN) tests/audit-web.mjs --fixtures
 
 compare-web-controls:
+	$(BUN) tests/extra-roots.mjs
+	$(BUN) tests/draft-record.mjs
+	$(BUN) tests/unicode.mjs --compare
+	$(BUN) tests/viewport-gated.mjs --compare
 	$(BUN) tests/contract-views.mjs --compare-controls
 	$(BUN) tests/local-read.mjs --compare
 	$(BUN) tests/route-icons.mjs --compare
@@ -301,6 +320,7 @@ audit-web:
 
 test-web:
 	mkdir -p build
+	$(BUN) tests/unicode.mjs
 	$(BUN) test tests/web-shortcuts.test.mjs
 	$(BUN) tests/languages.mjs
 	$(BUN) tests/clock-integrations.mjs

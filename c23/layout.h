@@ -57,15 +57,20 @@ static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
     return viewport_fields(v,&out);
 }
 typedef struct { Viewport last; bool known, active; } ViewportGate;
-[[maybe_unused]] static const Json *gated_viewport(ViewportGate *gate,ViewportFields *out,
-                                                  const Viewport *v,bool active) {
+static bool sample_viewport(ViewportGate *gate,const Viewport *v,bool active) {
     // A live subscription receives the resize that closes its gate.
     // Keep this sample in the model so a refused update rolls it back.
-    if (gate->active || active) {
+    bool sample=gate->active || active;
+    if (sample) {
         gate->last=*v;
         gate->known=true;
     }
     gate->active=active;
+    return sample;
+}
+[[maybe_unused]] static const Json *gated_viewport(ViewportGate *gate,ViewportFields *out,
+                                                  const Viewport *v,bool active) {
+    sample_viewport(gate,v,active);
     return gate->known ? viewport_fields(&gate->last,out) : NULL;
 }
 #ifdef EX_BOX_COUNT

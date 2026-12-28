@@ -2,7 +2,7 @@ import {transitionCss} from './springs.js';
 
 export function clickNode(ex,i,event) {
   if (!ex.ex_web_click) return ex.ex_press(i);
-  const mods=event.shiftKey | event.ctrlKey<<1 | event.altKey<<2 | event.metaKey<<3;
+  const mods=event.shiftKey | event.ctrlKey<<1 | event.altKey<<2 | event.metaKey<<3 | (event.isTrusted===false)<<4;
   return ex.ex_web_click(i,event.detail,mods);
 }
 
@@ -153,7 +153,9 @@ export function describe(ex, read, i, roles) {
   }
   for (let j=0; j<ex.ex_style_count(i); ++j) {
     const key=read(ex.ex_style_key(i,j));
-    let value=token(read(ex.ex_style_value(i,j)));
+    const raw=read(ex.ex_style_value(i,j));
+    if (key==='lang') { attrs.lang=raw; continue; }
+    let value=token(raw);
     if (roles && (key.endsWith('-color') || ['background','fill','stroke','color'].includes(key)))
       value=ink(value);
     if ((tag==='dd' || tag==='dl') && key.startsWith('margin-') && (!value || value==='unset'))

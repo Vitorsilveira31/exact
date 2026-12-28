@@ -14,6 +14,10 @@ remaining language and provider gaps. The C23 compiler accepts the same
 223 standalone Web sources as Rust in the current 254-file survey.
 All 223 produced identical first frames in the Chromium comparison.
 The tests cover 93 of those files with interactions as well.
+An [additional survey](COVERAGE.md#other-example-entry-points) checks
+12 example roots in files with other names, including the text, language
+and editable record examples. It covers 11 matching opening views and
+one shared refusal on the Web.
 
 Compare [first builds and disk usage](COLD_BUILD.md) on Web, Linux and
 Android. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)
@@ -78,7 +82,8 @@ make -C c23 examples
 
 The test target checks the compiler and exercises the original apps.
 Run `make -C c23 test-compiler` for the smaller suite covering imports,
-variants, persistence, HTTP queues and pure assertions from Shop and Caltrain.
+variants, Unicode text operations, persistence, HTTP queues and pure
+assertions from Shop and Caltrain.
 To run pure, single-line assertions for another app with the test compiler,
 use the following commands inside `c23/` after building `build/contract`.
 

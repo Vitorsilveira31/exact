@@ -248,6 +248,11 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                 if (eq(keys[j],keys[argc])) fail("duplicate argument '%s'",keys[j]);
             need("=");
             space();
+            if (eq(keys[argc],"bind")) {
+                binding_arguments(def,keys,args,argc);
+                argc+=2;
+                continue;
+            }
             Position at=position();
             bool callback=false;
             if (alpha(*p)) {
@@ -405,7 +410,16 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         else break;
     }
     while (indent==member) {
-        if (take("resource")) {
+        if (take("bind")) {
+            Binding *value=lookup(name());
+            need("=");
+            Binding *edit=lookup(name());
+            if (!value || !edit || edit->value.type!=CALLBACK) fail("expected a value and an edit action");
+            ActionCall call=callback_call(edit->value);
+            if (call.count+1!=call.action->count || call.action->types[call.count]!=value->value.type)
+                fail("binding edit type mismatch");
+            next();
+        } else if (take("resource")) {
             component_resource(outlet,parent,visible);
         } else if (web_target && take("mutation")) {
             if (in_repeat) fail("repeated rows cannot own sends");
