@@ -10,6 +10,7 @@ PHASES = {
     "hello": ("initial",),
     "notes": ("failed", "loaded"),
     "apple-alerts": ("initial",),
+    "apple-fields": ("initial", "full-name", "empty"),
     "apple-tabs": (
         "initial", "pending-detail", "covered-detail", "uncovered-detail", "pending-return",
         "loaded", "detail", "search", "saved", "return", "back", "covered", "uncovered",

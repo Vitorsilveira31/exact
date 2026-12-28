@@ -24,7 +24,7 @@ javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "
 javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
     "$here"/{SurfaceCapture,C23Render}.java
 
-# Compare ground content, including Apple Tabs navigation. No open dialog or active field.
+# Compare canvas content and native single-line fields with the keyboard closed.
 src="$root/android/hybrid/app/src/main/java/exact/android"
 shopt -s globstar
 sources=()
@@ -64,7 +64,7 @@ render() {
         org.junit.runner.JUnitCore "$entry"
 }
 
-for app in hello apple-tabs apple-alerts notes; do
+for app in hello apple-tabs apple-alerts notes apple-fields; do
     dir="$out/$app"
     mkdir "$dir"
     source="$root/apps/$app/app.contract"

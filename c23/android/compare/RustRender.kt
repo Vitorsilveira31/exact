@@ -2,6 +2,7 @@ package exact.android
 
 import android.app.Activity
 import android.os.SystemClock
+import android.widget.FrameLayout
 import capture.SurfaceCapture.*
 import exact.android.images.ImageStore
 import java.io.File
@@ -18,8 +19,11 @@ import org.robolectric.annotation.GraphicsMode
 class RustRender {
     @Test fun render() {
         Native.ensureLoaded()
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
+        // Config.NONE skips the theme in android/hybrid/app/src/main/AndroidManifest.xml.
+        activity.setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar)
+        controller.setup()
         val dm = activity.resources.displayMetrics
         val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
         val scene = SceneState()
@@ -37,14 +41,25 @@ class RustRender {
         val handle = Native.createWithKept(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
             windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer)
         check(handle != 0L) { "JNI boot rejected" }
+        var fields: ExactFieldHost? = null
         try {
             val canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
                 { rev, id, gen -> check(Native.press(handle, rev, id, gen, SystemClock.uptimeMillis())) },
                 { _, _ -> }, { _, _, _, _, _ -> error("Unexpected gesture") }, {})
             canvas.becomeGround()
             vectors.attach(scene)
-            activity.setContentView(canvas)
-            layout(canvas)
+            val surface = if (APP == "apple-fields") {
+                val root = FrameLayout(activity)
+                root.addView(canvas)
+                fields = ExactFieldHost(activity, activity.packageName, root, scene, canvas,
+                    onDispatchText = { _, _, _, _, _, _ -> error("Unexpected edit") },
+                    onDispatchEnd = { _, _, _, _, _, _ -> error("Unexpected submit") },
+                    onDispatchFocus = { _, _, _, _ -> })
+                root
+            } else canvas
+            activity.setContentView(surface)
+            canvas.requestFocus()
+            layout(surface)
 
             fun capture(phase: String, label: String) {
                 var count = 0
@@ -69,7 +84,11 @@ class RustRender {
                     "${it.testId}\t${it.text}\t${it.x}\t${it.y}\t${it.width}\t${it.height}\n"
                 }
                 check(nodes.any { it.text == label }) { "No label '$label': $data" }
-                draw(canvas, phase, data)
+                fields?.let {
+                    it.sync(false)
+                    check(it.bindings.size == 3) { "Missing native input overlay" }
+                }
+                draw(surface, phase, data)
             }
 
             fun press(tag: String) {
@@ -80,6 +99,10 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "apple-fields") {
+                capture("initial", "Next")
+                press("advance"); capture("full-name", "Next")
+                press("advance"); capture("empty", "Next")
             } else if (APP == "notes") {
                 fun readNotes() = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
                     .single().also { check(it.url == "https://notes.example/notes" && it.method == "GET") }
@@ -123,6 +146,7 @@ class RustRender {
             }
             check(Native.takeHttpRequests(handle) == null)
         } finally {
+            fields?.destroy()
             controller.pause().stop().destroy()
             images.shutdown()
             Native.destroy(handle)

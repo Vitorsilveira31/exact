@@ -61,6 +61,10 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("apple-fields".equals(APP)) {
+                capture("initial","Next");
+                tap(root,"advance"); capture("full-name","Next");
+                tap(root,"advance"); capture("empty","Next");
             } else if ("notes".equals(APP)) {
                 Reply req = next(requests,"notes.example");
                 assertEquals("/notes",req.getURL().getPath());

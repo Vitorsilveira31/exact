@@ -147,6 +147,12 @@ public final class Main extends Activity {
         material = new Material(this, dark);
         type = new VariableType(page, this::refresh);
         forma = new Forma(this, material, dark);
+        // The canvas owns initial focus. An explicit focus action below
+        // can still redirect it to a field before the first frame.
+        if (forma.simpleColors) {
+            page.setFocusableInTouchMode(true);
+            page.requestFocus();
+        }
         if (Native.faceCount() > 1) tour = new Tour(this, forma, this::refresh);
         orientation = new Orientation(this, material, this::up);
         surfaces = new Surfaces(this, forma, material, this::refresh);
@@ -769,7 +775,8 @@ public final class Main extends Activity {
                 return box;
             case Native.INPUT:
                 Material.Field field = material.new Field(book != null || files != null || sheet != null
-                        || "none".equals(forma.prop(i, "appearance")));
+                        || "none".equals(forma.prop(i, "appearance")),
+                        forma.simpleColors && !"textarea".equals(decode(Native.tag(i))));
                 surfaces.field(i, field);
                 if (book != null) book.limit(field);
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);

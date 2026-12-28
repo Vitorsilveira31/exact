@@ -598,21 +598,34 @@ final class Material {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private String label = "";
         final boolean plain;
+        private final boolean canvasField;
+        private boolean collapseInsets;
+        private int baselineShift;
         final ColorStateList defaultHints;
         boolean edited;
 
-        Field(boolean plain) {
+        Field(boolean bare, boolean canvasField) {
             super(context);
-            this.plain = plain;
+            this.canvasField = canvasField;
+            this.plain = bare || canvasField;
             setSingleLine();
             setMinHeight(plain ? 0 : dp(56));
             setTextSize(16);
-            setTextColor(states(ink, fade(ink, .38f)));
-            setHintTextColor(states(variant, fade(ink, .38f)));
+            if (canvasField) {
+                // Match ExactFieldHost for plans without Material color roles.
+                setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                setLetterSpacing(0);
+                setTextColor(dark ? 0xfff8fafc : 0xff0f172a);
+                setHintTextColor(dark ? 0xff94a3b8 : 0xff64748b);
+            } else {
+                setTextColor(states(ink, fade(ink, .38f)));
+                setHintTextColor(states(variant, fade(ink, .38f)));
+            }
             defaultHints = getHintTextColors();
             setBackgroundTintList(null);
             if (plain) {
                 setBackground(null);
+                if (!bare) setBackgroundColor(dark ? 0xff1e293b : 0xfff1f5f9);
                 setPadding(0, 0, 0, 0);
                 return;
             }
@@ -623,6 +636,39 @@ final class Material {
             setBackground(box);
             paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12,
                     getResources().getDisplayMetrics()));
+        }
+
+        @Override protected void onMeasure(int width, int height) {
+            // The single-line overlay gets its line advance from the canvas.
+            if (canvasField && MeasureSpec.getMode(height) != MeasureSpec.EXACTLY) {
+                int line = getLineHeight() + getPaddingTop() + getPaddingBottom();
+                int size = resolveSize(Math.max(getMinimumHeight(), line), height);
+                height = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY);
+            }
+            Paint.FontMetricsInt metrics = null;
+            if (canvasField) {
+                // InputEditText.kt keeps the line centered if its insets
+                // would otherwise leave too little room for the glyphs.
+                int padding = getPaddingTop() + getPaddingBottom();
+                if (padding != 0) metrics = getPaint().getFontMetricsInt();
+                collapseInsets = metrics != null && MeasureSpec.getSize(height) - padding < metrics.descent - metrics.ascent;
+                setIncludeFontPadding(metrics == null || collapseInsets);
+                baselineShift = 0;
+            }
+            super.onMeasure(width, height);
+            if (metrics != null && !collapseInsets)
+                baselineShift = Math.min(getPaddingBottom(), Math.max(0, -metrics.top - getBaseline()));
+        }
+
+        @Override public int getCompoundPaddingTop() {
+            return collapseInsets ? 0 : super.getCompoundPaddingTop() + baselineShift;
+        }
+        @Override public int getCompoundPaddingBottom() {
+            return collapseInsets ? 0 : super.getCompoundPaddingBottom() - baselineShift;
+        }
+        @Override public void scrollTo(int x, int y) {
+            // An empty unfocused overlay shows the hint at the line origin.
+            super.scrollTo(x, canvasField && !isFocused() && length() == 0 ? 0 : y);
         }
 
         void label(String value) {

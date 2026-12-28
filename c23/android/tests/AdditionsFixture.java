@@ -128,9 +128,11 @@ final class AdditionsFixture {
         EditText name = root.findViewWithTag("name");
         Material.Field tinted = root.findViewWithTag("tinted");
         EditText draft = (EditText)((ViewGroup)root).getChildAt(3);
+        assertFalse(name.hasFocus() || tinted.hasFocus() || draft.hasFocus());
         assertEquals("Draft", draft.getContentDescription());
         assertEquals(dp(root, 200), name.getWidth());
         assertEquals(dp(root, 64), name.getHeight());
+        assertEquals(tinted.getLineHeight(), tinted.getHeight());
         padding(name, 14, 14, 14, 14);
         assertEquals("Your name", name.getHint().toString());
         assertTrue((name.getInputType() & InputType.TYPE_TEXT_FLAG_CAP_WORDS) != 0);
@@ -152,7 +154,10 @@ final class AdditionsFixture {
         assertEquals(EditorInfo.IME_ACTION_DONE, name.getImeOptions());
         assertTrue((name.getInputType() & InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0);
         assertEquals(tinted.defaultHints, tinted.getHintTextColors());
+        assertEquals(0xff64748b, tinted.getCurrentHintTextColor());
         assertEquals(EditorInfo.IME_ACTION_UNSPECIFIED, draft.getImeOptions());
+        assertTrue(name.requestFocus());
+        assertTrue(name.hasFocus());
     }
 
     static void tier2(View root) {
