@@ -25,7 +25,7 @@ adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
 matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
-interaction test matched 166/172 frames by default and 172/172 with full redraw.
+interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
 On Android, 77 states from eight apps matched in Robolectric.
@@ -1370,13 +1370,10 @@ at 2× in light mode. C23 now skips drawing an opaque radio button if
 only the strip below it needs painting. The 16 post-click frames matched
 with normal redraws. These interactions are outside the table.
 
-The Tier2 Text row covers the initial and resized windows. After selecting
-the 190, 270 and 330 pt widths at 390 × 810 in light mode, **18, 14 and
-0 pixels** differed in one comparison. All three widths matched
-after resizing away and back. On repeat, all six matched. The C23
-captures stayed identical across runs. The Rust captures at 190 and
-270 pt changed on a single scan line at y=347.
-These post-click samples are outside the table.
+The Tier2 Text row covers the initial and resized windows. Separate
+checks select the 190, 270 and 330 pt widths. Earlier runs of the Rust
+build varied on one scan line at y=347. The comparison keeps every
+pixel and reports any variation as a failure.
 
 All **96 additional comparisons** at `--scale 2` matched for the same
 24 apps. Together the 192 pairs compare 199,648,800 RGB pixels.
@@ -1394,20 +1391,17 @@ The [interaction comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
 Apple Vectors matched 16/16, Apple Appearance 20/20, Apple Tabs 28/28,
 Apple Navigation 8/8, Product Tabs 16/16, Forma Starter 16/16, Notes
-16/16, Apple Gestures 16/16, Surface Meter 12/12, Stocktake 12/12 and Tier2 Text 6/12.
+16/16, Apple Gestures 16/16, Surface Meter 12/12, Stocktake 12/12 and Tier2 Text 12/12.
 Navigation exposed a second Back control and a stretched checkmark.
 The GTK host now keeps a single title-bar Back button and respects the
-declared layout. The direct comparison was **166/172**. The six differing
-frames contain 125 differing RGB pixels across 130,264,200 tested pixels,
-all on text edges in Tier2 Text. Limiting pointer redraws on native
+declared layout. The direct comparison matched **172/172** frames and
+130,264,200 RGB pixels. The text renderer accounts for the overlay
+scrollbar when a column reflows. Limiting pointer redraws on native
 buttons to the face or symbol resolved the 626 shadow pixels in Forma
 Starter. Keyboard focus still requests a full button redraw.
 With `--full-redraw` on both GTK hosts, all **172/172** matched without
 an intervening resize. That option changes repaint cost. The comparison
-keeps incremental redraws as its default. In a separate 1× comparison
-of Tier2 Text at 190, 270 and 330 pt, the C23 pixels on the disputed
-glyph edges matched the full Rust repaint. The default Rust captures
-had white pixels in those positions.
+keeps incremental redraws as its default.
 
 ### Android
 

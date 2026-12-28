@@ -277,8 +277,11 @@ static void check_clipped_text(GtkWidget *label) {
     int visible = dy - box.y + ink.y + 3;
     gtk_adjustment_set_value(scroll, start + y + visible - end);
     CHECK(gtk_widget_translate_coordinates(label, port, 0, 0, &x, &y) && end - y == visible);
-    cairo_surface_t *direct = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width, visible);
-    cairo_surface_t *widget = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width, box.height);
+    int scale = gtk_widget_get_scale_factor(label);
+    cairo_surface_t *direct = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width * scale, visible * scale);
+    cairo_surface_t *widget = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width * scale, box.height * scale);
+    cairo_surface_set_device_scale(direct, scale, scale);
+    cairo_surface_set_device_scale(widget, scale, scale);
     cairo_t *cr = cairo_create(direct);
     gtk_render_layout(gtk_widget_get_style_context(label), cr, dx - box.x, dy - box.y, layout);
     cairo_destroy(cr);
@@ -288,10 +291,46 @@ static void check_clipped_text(GtkWidget *label) {
     cairo_surface_flush(direct);
     cairo_surface_flush(widget);
     CHECK(!memcmp(cairo_image_surface_get_data(direct), cairo_image_surface_get_data(widget),
-                  (size_t)cairo_image_surface_get_stride(direct) * visible));
+                  (size_t)cairo_image_surface_get_stride(direct) * visible * scale));
     cairo_surface_destroy(direct);
     cairo_surface_destroy(widget);
     gtk_adjustment_set_value(scroll, start);
+}
+
+// Compare a rewrapped paragraph with Pango painted in the two bands
+// meeting at the end of the scrollbar's changed thumb. Use a separate
+// surface for the reference so every row of pixels is checked.
+static void check_wrapped_text(GtkWidget *label, int boundary) {
+    GtkAllocation box;
+    int x, y;
+    gtk_widget_get_allocation(label, &box);
+    gtk_label_get_layout_offsets(GTK_LABEL(label), &x, &y);
+    int scale = gtk_widget_get_scale_factor(label);
+    cairo_surface_t *frames[2];
+    for (int i = 0; i < 2; ++i) {
+        frames[i] = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, box.width * scale, box.height * scale);
+        cairo_surface_set_device_scale(frames[i], scale, scale);
+        cairo_t *cr = cairo_create(frames[i]);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_paint(cr);
+        if (i) gtk_widget_draw(label, cr);
+        else {
+            int edges[] = {0, boundary, box.height};
+            for (int j = 0; j < 2; ++j) {
+                cairo_save(cr);
+                cairo_rectangle(cr, 0, edges[j], box.width, edges[j + 1] - edges[j]);
+                cairo_clip(cr);
+                gtk_render_layout(gtk_widget_get_style_context(label), cr, x - box.x, y - box.y,
+                                  gtk_label_get_layout(GTK_LABEL(label)));
+                cairo_restore(cr);
+            }
+        }
+        cairo_destroy(cr);
+        cairo_surface_flush(frames[i]);
+    }
+    CHECK(!memcmp(cairo_image_surface_get_data(frames[0]), cairo_image_surface_get_data(frames[1]),
+                  (size_t)cairo_image_surface_get_stride(frames[0]) * box.height * scale));
+    for (int i = 0; i < 2; ++i) cairo_surface_destroy(frames[i]);
 }
 
 static void check_tier2(void) {
@@ -299,11 +338,31 @@ static void check_tier2(void) {
     CHECK(paragraph && gtk_label_get_selectable(GTK_LABEL(paragraph)));
     if (!paragraph) return;
     GtkWidget *column = gtk_widget_get_parent(paragraph);
+    GtkWidget *title = named_widget(window, "Balanced headlines");
+    GtkWidget *port = gtk_widget_get_ancestor(paragraph, GTK_TYPE_VIEWPORT);
+    CHECK(title && port);
+    if (!title || !port) return;
+    int old_width, old_height;
+    gtk_window_get_size(GTK_WINDOW(window), &old_width, &old_height);
+    gtk_window_resize(GTK_WINDOW(window), 390, 810);
+    modern_idle(240);
+    GtkAdjustment *scroll = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(port));
+    double page = gtk_adjustment_get_page_size(scroll);
+    int thumb = (int)(page * page / gtk_adjustment_get_upper(scroll)) - 2;
     const char *buttons[] = {"190 pt", "270 pt", "330 pt"};
     for (size_t i = 0; i < G_N_ELEMENTS(buttons); ++i) {
         click_name(buttons[i]);
         modern_idle(50);
-        if (i == 0) check_clipped_text(paragraph);
+        if (i == 0) {
+            int left, top;
+            CHECK(gtk_widget_translate_coordinates(title, port, 0, 0, &left, &top));
+            CHECK(thumb > top && thumb < top + gtk_widget_get_allocated_height(title));
+            bool full = !g_strcmp0(g_getenv("GSK_DEBUG"), "full-redraw");
+            check_wrapped_text(title, full ? 0 : thumb - top);
+            gtk_window_resize(GTK_WINDOW(window), old_width, old_height);
+            modern_idle(160);
+            check_clipped_text(paragraph);
+        }
         if (gtk_widget_get_allocated_width(column) != atoi(buttons[i])) {
             ++failures;
             g_printerr("Column %s got %d px\n", buttons[i], gtk_widget_get_allocated_width(column));

@@ -191,22 +191,28 @@ They exclude opening and resize checks.
 | App and steps | Light 1× | Dark 1× | Light 2× | Dark 2× |
 | --- | --- | --- | --- | --- |
 | Product Tabs, Reviews / Open / Sort / Upload | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
-| Tier2 Text, 190 / 270 / 330 pt | 0 / 14 / 0 | 10 / 13 / 40 | 24 / 24 / 0 | 0 / 0 / 0 |
+| Tier2 Text, 190 / 270 / 330 pt | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
 | Forma Starter, task / note / list / add | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 | Apple Vectors, pressed / ready / disabled / enabled | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 
-**54 of 60** frames matched directly. Of the 48,284,100 pixels compared,
-125 differed at text edges. In Product Tabs, repainting only the row
+**60 of 60** frames matched directly across 48,284,100 RGB pixels.
+In Product Tabs, repainting only the row
 under an opaque radio button now leaves its face untouched. In Forma
 Starter, the full GTK 3 invalidation after List and Add redrew an
 adjacent shadow. Plain buttons now limit pointer redraws to their face
 or the frameless symbol. Keyboard focus still repaints the whole control.
 All 16 post-click frames matched in both redraw modes.
 
-For Tier2 Text, two runs of the Rust executable matched one another.
-On a third run, the 190 pt light view at 1× changed by 18 pixels on
-one line, matching C23. The count above uses the paired run, including
-every pixel in that frame. The earlier `--repaint` check of Product Tabs,
+For Tier2 Text, changing a column width also changes the overlay
+scrollbar. GTK 4 invalidates the column and the old and new thumb
+areas together. Cairo rounds the ink at the edge of each horizontal
+band. The C23 host now splits the affected text at the same boundary
+when the viewport is at the top of the document. The widget test draws
+the paragraph into a separate Pango surface to check this transition.
+
+The Rust 190 pt light view at 1× previously varied by 18 pixels on
+one line between runs. The paired test still compares every pixel
+without any tolerance. The earlier `--repaint` check of Product Tabs,
 Forma Starter and Tier2 Text matched **44 of 44** frames, or 37,916,100 pixels.
 
 For a separate comparison without the extra resizes, add
@@ -291,11 +297,10 @@ at logical size before rasterization at the requested scale.
 | Apple Gestures | 16/16 | 16/16 | 10,368,000 |
 | Surface Meter | 12/12 | 12/12 | 7,776,000 |
 | Stocktake | 12/12 | 12/12 | 17,180,100 |
-| All eleven examples | 166/172 | 172/172 | 130,264,200 |
+| All eleven examples | 172/172 | 172/172 | 130,264,200 |
 
-The 125 differing pixels in the default run were confined to Tier2
-Text. The totals exclude opening and
-resize checks. The navigation sequences cover the indicated pages,
+The totals exclude opening and resize checks.
+The navigation sequences cover the indicated pages,
 leaving sheet gestures and live product data outside these comparisons.
 
 ### Remaining Linux comparisons

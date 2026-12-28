@@ -313,6 +313,7 @@ int gtk_test_visit(const char *path) {
 // coverage of a run at a clip boundary differently from an unclipped run.
 typedef struct {
     GdkRectangle viewport;
+    int width, thumb, previous_thumb;
     size_t start, end;
     char *text;
 } DocumentPaint;
@@ -365,6 +366,32 @@ static cairo_region_t *document_damage(DocumentPaint *last, GdkRectangle view, P
     return damage;
 }
 
+// With a vertical overlay scrollbar, GTK 4 repaints the column and
+// the changed thumb together. The resulting region has two horizontal
+// bands. Cairo clips glyphs at their shared edge even when the words
+// themselves have not changed. Keep the old extent through GTK 3's
+// deferred height allocations for the same wrapping width.
+static int reflow_boundary(DocumentPaint *last, GtkWidget *w, GtkWidget *port, GdkRectangle view) {
+    GtkAdjustment *adj = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(port));
+    GtkWidget *scroller = gtk_widget_get_ancestor(port, GTK_TYPE_SCROLLED_WINDOW);
+    int width = gtk_widget_get_allocated_width(w);
+    double page = gtk_adjustment_get_page_size(adj), extent = gtk_adjustment_get_upper(adj);
+    if (full_redraw || !scroller || !gtk_scrolled_window_get_overlay_scrolling(GTK_SCROLLED_WINDOW(scroller)) ||
+        gtk_adjustment_get_value(adj) != 0 || page <= 0 || extent <= page) {
+        last->previous_thumb = last->thumb = 0;
+        return 0;
+    }
+    if (last->viewport.width != view.width || last->viewport.height != view.height)
+        last->previous_thumb = 0;
+    else if (last->width != width)
+        last->previous_thumb = last->thumb;
+    last->width = width;
+    // Adwaita leaves two logical pixels at the trailing edge of the thumb.
+    last->thumb = MAX(0, (int)(page * (page / extent)) - 2);
+    if (!last->previous_thumb || last->previous_thumb == last->thumb) return 0;
+    return view.y + MAX(last->previous_thumb, last->thumb);
+}
+
 static void render_document_text(GtkWidget *w, cairo_t *cr, PangoLayout *layout, int x, int y, int overhang) {
     GtkStyleContext *style = gtk_widget_get_style_context(w);
     DocumentPaint *last = g_object_get_data(G_OBJECT(w), "document-paint");
@@ -375,7 +402,12 @@ static void render_document_text(GtkWidget *w, cairo_t *cr, PangoLayout *layout,
         view.x += overhang;
         view.width = gtk_widget_get_allocated_width(port);
         view.height = gtk_widget_get_allocated_height(port);
+        int boundary = reflow_boundary(last, w, port, view);
         cairo_region_t *damage = document_damage(last, view, layout, x, y);
+        if (boundary > all.y && boundary < all.y + all.height) {
+            GdkRectangle top = {all.x, all.y, all.width, boundary - all.y};
+            cairo_region_intersect_rectangle(damage, &top);
+        }
         if (cairo_region_contains_rectangle(damage, &all) == CAIRO_REGION_OVERLAP_PART) {
             // Paint the changed part and its complement separately. The
             // complement includes GtkViewport's offscreen scroll cache.
