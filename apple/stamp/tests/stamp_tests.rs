@@ -1162,6 +1162,8 @@ fn collect_bundled_fonts_enforces_component_symlink_confinement() {
         stretch_min: 100,
         stretch_max: 100,
         italic: false,
+        optical_min: 0,
+        optical_max: 0,
     });
     let found3 = exact_apple_stamp::plist::collect_bundled_fonts(app_dir3.path(), &plan_face);
     assert!(

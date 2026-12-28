@@ -24,7 +24,7 @@ fn font(axes: &[(&[u8; 4], f32, f32, f32)]) -> Vec<u8> {
 }
 
 #[test]
-fn a_variable_face_reports_its_weight_and_width_ranges() {
+fn a_variable_face_reports_its_weight_width_and_size_ranges() {
     let bytes = font(&[
         (b"opsz", 8.0, 14.0, 144.0),
         (b"wght", 100.0, 400.0, 1000.0),
@@ -35,6 +35,7 @@ fn a_variable_face_reports_its_weight_and_width_ranges() {
         Axes {
             wght: Some([100.0, 1000.0]),
             wdth: Some([25.0, 151.0]),
+            opsz: Some([8.0, 144.0]),
         }
     );
 }

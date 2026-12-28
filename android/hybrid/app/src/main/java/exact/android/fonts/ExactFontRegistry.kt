@@ -14,9 +14,6 @@ import android.text.style.UpdateLayout
 import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
-import java.io.FileInputStream
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
@@ -208,10 +205,15 @@ class ExactFontRegistry(private val assets: AssetManager) {
         val weight: Int = 400,
         val weightMax: Int = weight,
         val italic: Boolean = false,
+        /** The text sizes that the file has drawings for, in CSS pixels. Empty for one drawing for every size. */
+        private val optical: IntRange = IntRange.EMPTY,
     ) {
         // Even 400 needs an explicit axis when the file defaults to another weight.
         fun weightAxisFor(requested: Int): String? =
             if (weightMax > weight) "'wght' ${requested.coerceIn(weight, weightMax)}" else null
+
+        /** `font-optical-sizing: auto`. */
+        fun opticalAxisFor(size: Int): String? = if (optical.isEmpty()) null else "'opsz' ${size.coerceIn(optical)}"
 
         fun glyphAxes(requested: Int, shaped: String): String = shaped.ifEmpty {
             weightAxisFor(requested) ?: if (requested != 400) "'wght' $requested" else ""
@@ -224,7 +226,6 @@ class ExactFontRegistry(private val assets: AssetManager) {
     private val scannedFonts = LinkedHashMap<String, FontAsset>()
     private val typefaceCache = ConcurrentHashMap<String, Typeface>()
     private val api31FontCache = ConcurrentHashMap<String, Font>()
-    private val opticalSizes = ConcurrentHashMap<String, ClosedFloatingPointRange<Float>>()
 
     init {
         loadFontStacks()
@@ -271,7 +272,8 @@ class ExactFontRegistry(private val assets: AssetManager) {
                         val w = f.optInt("weight", 400)
                         val wMax = f.optInt("weightMax", w)
                         val it = f.optBoolean("italic", false)
-                        list.add(FontAsset(assetPath, w, wMax, it))
+                        val optical = f.optInt("optical", 1)..f.optInt("opticalMax", 0)
+                        list.add(FontAsset(assetPath, w, wMax, it, optical))
                     }
                     if (list.isNotEmpty()) {
                         declaredFaces[normalize(famName)] = list
@@ -473,21 +475,10 @@ class ExactFontRegistry(private val assets: AssetManager) {
         return createSystem(base, weight, italic)
     }
 
-    private fun opticalSizesOf(assetPath: String) = opticalSizes.computeIfAbsent(assetPath) {
-        try {
-            assets.openFd(it).use { file ->
-                val bytes = FileInputStream(file.fileDescriptor).channel
-                readOpticalSizes(bytes.map(FileChannel.MapMode.READ_ONLY, file.startOffset, file.length))
-            }
-        } catch (_: Throwable) {
-            NO_SIZES
-        }
-    }
-
     private fun loadAssetTypeface(asset: FontAsset, weight: Int, italic: Boolean, size: Int?): Typeface? {
         val assetPath = asset.assetPath
         val weightAxis = asset.weightAxisFor(weight)
-        val axes = listOfNotNull(weightAxis, size?.let { opticalAxis(opticalSizesOf(assetPath), it) }).joinToString(",")
+        val axes = listOfNotNull(weightAxis, size?.let(asset::opticalAxisFor)).joinToString(",")
         val base = try {
             typefaceCache.computeIfAbsent("asset:$assetPath?$axes") {
                 if (axes.isEmpty()) {
@@ -521,25 +512,6 @@ class ExactFontRegistry(private val assets: AssetManager) {
     }
 
     companion object {
-        private const val FVAR = 0x66766172
-        private const val OPSZ = 0x6f70737a
-        private val NO_SIZES = 1f..0f
-
-        /** The range of a font file's `opsz` axis (OpenType `fvar`), empty when it has none. */
-        internal fun readOpticalSizes(font: ByteBuffer): ClosedFloatingPointRange<Float> {
-            val table = (0 until font.getShort(4)).map { 12 + it * 16 }
-                .find { font.getInt(it) == FVAR } ?: return NO_SIZES
-            val fvar = font.getInt(table + 8)
-            val axis = (0 until font.getShort(fvar + 8))
-                .map { fvar + font.getShort(fvar + 4) + it * font.getShort(fvar + 10) }
-                .find { font.getInt(it) == OPSZ } ?: return NO_SIZES
-            return font.getInt(axis + 4) / 65536f..font.getInt(axis + 12) / 65536f
-        }
-
-        /** `font-optical-sizing: auto`: the drawing that a font has for text of this size. */
-        internal fun opticalAxis(sizes: ClosedFloatingPointRange<Float>, size: Int): String? =
-            if (sizes.isEmpty()) null else "'opsz' ${size.toFloat().coerceIn(sizes)}"
-
         internal fun resolveStackAssetPathWith(
             members: List<String>,
             lookupAsset: (String) -> FontAsset?,

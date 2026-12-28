@@ -1133,6 +1133,7 @@ fn custom_font_stacks_write_escaped_names_and_faces_into_one_buffer() {
         weight: [300, 700],
         stretch: [1000, 1000],
         italic: true,
+        optical: [0, 0],
     };
     let family = b.font_family("A\"B", &[face]);
     b.font_stack(&[(Family, Some(family)), (Serif, None)]);

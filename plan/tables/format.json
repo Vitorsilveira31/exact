@@ -39,7 +39,7 @@
   "_digest": "Compatibility hashes compact, key-sorted JSON after removing every key beginning with `_`, recursively through objects and arrays. Array order and all remaining declaration values are significant. Domain-separated SHA-256 uses EXACT.PLAN.FORMAT.SHA256.V1 followed by a zero byte; the first eight digest bytes form a little-endian integer. Prose edits do not change compatibility.",
   "_about": "The single declaration authority for the plan: its tables, the expression VM's opcodes, the stdlib roster, and the enum vocabularies. plan/build.rs generates the row structs, the canonical encoder, the validating decoder, the opcode and stdlib enums, and FORMAT_DIGEST from this file. Nothing here is hand-mirrored anywhere else. Kernel node types, props, and style rows are NOT declared here: plan rows carry the kernel's ordinals as numbers, and the crates that give them meaning take the vocabulary from exact-kernel (LLP 1004 D2).",
   "_codecs": "u8 | u16 | u32 | i32 | f64 | bool | str (u32 index into the string pool) | enum:<Name> (u8 ordinal) | idx:<table> (u32 row index, validated) | opt:<table> (u32 row index or NONE = 0xFFFFFFFF) | range:<table> (u32 start + u32 len, validated) | code (u32 offset + u32 len into the code pool, validated as well-formed bytecode) | bytes (u32 offset + u32 len into the data pool)",
-  "_tables": "Document order is significant: nodes and regions with the same parent are ordered by `order`; an arm's content is every node and region whose `arm` names it; a node with no parent inside an arm is one of the arm's roots. A font face is one source path, a weight range (`weight` to `weight_max`; one weight is both), a stretch range in tenths of a percent (`stretch_min` to `stretch_max`; 1000 is normal width) and an italic flag, as an `@font-face` rule's descriptors. The compiler reads a range the declaration leaves unsaid from the file's `fvar` axes (LLP 1019 D2); a host never infers one.",
+  "_tables": "Document order is significant: nodes and regions with the same parent are ordered by `order`; an arm's content is every node and region whose `arm` names it; a node with no parent inside an arm is one of the arm's roots. A font face is one source path, a weight range (`weight` to `weight_max`; one weight is both), a stretch range in tenths of a percent (`stretch_min` to `stretch_max`; 1000 is normal width) and an italic flag, as an `@font-face` rule's descriptors, and the text sizes that its file has drawings for, in CSS pixels (`optical_min` to `optical_max`; 0 and 0 without an `opsz` axis). The compiler reads those sizes, and a range the declaration leaves unsaid, from the file's `fvar` axes (LLP 1019 D2); a host never infers one.",
   "tables": [
     {
       "name": "types",
@@ -101,6 +101,14 @@
         {
           "name": "italic",
           "codec": "bool"
+        },
+        {
+          "name": "optical_min",
+          "codec": "u16"
+        },
+        {
+          "name": "optical_max",
+          "codec": "u16"
         }
       ]
     },

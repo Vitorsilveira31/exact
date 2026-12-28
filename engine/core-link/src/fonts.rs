@@ -109,7 +109,12 @@ pub fn serialize_custom_font_stacks(plan: &Plan) -> Option<Vec<u8>> {
             out.push_str("{\"source\":");
             quote_json(src, &mut out);
             let (w, m, it) = (f.weight, f.weight_max, f.italic);
-            let _ = write!(out, ",\"weight\":{w},\"weightMax\":{m},\"italic\":{it}}}");
+            let _ = write!(out, ",\"weight\":{w},\"weightMax\":{m},\"italic\":{it}");
+            if f.optical_max > 0 {
+                let (low, high) = (f.optical_min, f.optical_max);
+                let _ = write!(out, ",\"optical\":{low},\"opticalMax\":{high}");
+            }
+            out.push('}');
         }
         if !first {
             out.push(']');

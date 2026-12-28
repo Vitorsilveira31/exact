@@ -1249,6 +1249,7 @@ fn dot_relative_fonts_share_the_published_file() {
             weight: [400, 400],
             stretch: [1000, 1000],
             italic: false,
+            optical: [0, 0],
         }],
     );
     let relative = builder.str("./assets/Book.ttf");

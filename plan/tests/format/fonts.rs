@@ -9,6 +9,7 @@ fn face(source: &str, weight: [u16; 2]) -> Face<'_> {
         weight,
         stretch: [1000, 1000],
         italic: false,
+        optical: [0, 0],
     }
 }
 
@@ -49,6 +50,8 @@ fn font_tables_round_trip_and_validate_their_identity_graph() {
     ranged.faces[1].weight_max = 900;
     ranged.faces[1].stretch_min = 750;
     ranged.faces[1].stretch_max = 1250;
+    ranged.faces[1].optical_min = 14;
+    ranged.faces[1].optical_max = 32;
     assert_eq!(ranged.validate(), Ok(()));
     let mut backwards = ranged.clone();
     backwards.faces[1].weight_max = 99;
@@ -59,9 +62,12 @@ fn font_tables_round_trip_and_validate_their_identity_graph() {
             weight: 100
         })
     );
-    let mut narrow = ranged;
+    let mut narrow = ranged.clone();
     narrow.faces[1].stretch_max = 700;
     assert_eq!(narrow.validate(), Err(PlanError::FaceStretch { face: 1 }));
+    let mut small = ranged;
+    small.faces[1].optical_max = 13;
+    assert_eq!(small.validate(), Err(PlanError::FaceOptical { face: 1 }));
 
     let mut dangling = plan.clone();
     dangling.stack_members[8].family = Some(exact_plan::FamiliesId(99));

@@ -901,7 +901,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xa6798d991cbd96a5,
+        FORMAT_DIGEST, 0xd1a302f47aab61f9,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

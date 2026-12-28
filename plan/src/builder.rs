@@ -36,6 +36,9 @@ pub struct Face<'a> {
     pub stretch: [u16; 2],
     /// Italic, rather than normal.
     pub italic: bool,
+    /// The text sizes that the file has drawings for, low and high in CSS pixels; `[0, 0]` is
+    /// one drawing for every size.
+    pub optical: [u16; 2],
 }
 
 /// A plan under construction.
@@ -383,6 +386,8 @@ impl PlanBuilder {
                 stretch_min: face.stretch[0],
                 stretch_max: face.stretch[1],
                 italic: face.italic,
+                optical_min: face.optical[0],
+                optical_max: face.optical[1],
             });
         }
         let name = self.str(name);

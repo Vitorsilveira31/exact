@@ -111,6 +111,29 @@ fn compile_with_forma(tag: &str, forma: &str, contract_src: &str) -> exact_plan:
     plan
 }
 
+/// `font-optical-sizing: auto`: the build reads the sizes from the file, so no host opens it for them.
+#[test]
+fn a_font_tells_the_host_the_text_sizes_that_it_has_drawings_for() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let inter = include_bytes!("../../../uniform/text/fonts/InterVariable.ttf");
+    std::fs::write(app.path().join("assets/Inter.ttf"), inter).unwrap();
+    let source = app.path().join("app.contract");
+    let text = r#"font "Inter" = "assets/Inter.ttf"
+
+component App:
+  view:
+    text "Title" font-family="Inter"
+"#;
+    std::fs::write(&source, text).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let stacks = exact_core_link::serialize_custom_font_stacks(&plan).unwrap();
+    assert_eq!(
+        String::from_utf8(stacks).unwrap(),
+        r#"{"stacks":{"8":["Inter"]},"faces":{"Inter":[{"source":"assets/Inter.ttf","weight":100,"weightMax":900,"italic":false,"optical":14,"opticalMax":32}]}}"#
+    );
+}
+
 #[test]
 fn app_forma_family_tokens_and_font_family_pass_core_admission_measurement_and_wire() {
     let forma = r#"forma sample

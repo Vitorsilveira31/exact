@@ -111,6 +111,10 @@ pub enum PlanError {
     FaceStretch {
         face: u32,
     },
+    /// A face's range of text sizes runs backwards.
+    FaceOptical {
+        face: u32,
+    },
     /// A face source is not a portable local relative path.
     FaceSource {
         face: u32,

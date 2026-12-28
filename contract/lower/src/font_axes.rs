@@ -1,20 +1,21 @@
-//! A face's `wght` and `wdth` ranges from its file's `fvar` table, for an
+//! A face's axis ranges from its file's `fvar` table: `wght` and `wdth` for an
 //! `@font-face` descriptor the declaration leaves `auto` (CSS Fonts 4 §4.5,
-//! §4.6). @ref LLP 1019 D2.
+//! §4.6), and `opsz` for `font-optical-sizing`. @ref LLP 1019 D2.
 //!
 //! OpenType's table directory and `fvar` layout:
 //! <https://learn.microsoft.com/en-us/typography/opentype/spec/otff>,
 //! <https://learn.microsoft.com/en-us/typography/opentype/spec/fvar>.
 
-/// A variable face's axis ranges in CSS units: weights, and widths in percent.
+/// A variable face's axis ranges in CSS units: weights, widths in percent, and text sizes in pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Axes {
     pub wght: Option<[f32; 2]>,
     pub wdth: Option<[f32; 2]>,
+    pub opsz: Option<[f32; 2]>,
 }
 
-/// The `wght` and `wdth` ranges of an sfnt's `fvar`, or none for a static
-/// face; a file this cannot read has none either.
+/// These ranges of an sfnt's `fvar`, or none for a static face; a file this
+/// cannot read has none either.
 pub(crate) fn read(bytes: &[u8]) -> Axes {
     fn u16_at(b: &[u8], at: usize) -> Option<u16> {
         Some(u16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -59,6 +60,7 @@ pub(crate) fn read(bytes: &[u8]) -> Axes {
         match tag {
             b"wght" => axes.wght = Some([min, max]),
             b"wdth" => axes.wdth = Some([min, max]),
+            b"opsz" => axes.opsz = Some([min, max]),
             _ => {}
         }
     }
