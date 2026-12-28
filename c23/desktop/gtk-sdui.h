@@ -10,11 +10,11 @@
 #undef EX_JSON_READER
 
 static struct {
-    GtkWidget *meta, *headline, *summary, *status, *toggle, *fallback;
+    GtkWidget *meta, *headline, *summary, *status, *toggle, *fallback, *details, *counter;
     GtkWidget *loan[3], *scale[3], *money[2], *chart, *point;
     GtkWidget *quiz, *done, *question, *answer[2], *emit, *restart, *log;
     const Json *drawing;
-    int year;
+    int year, mount_revision;
     unsigned clicks;
 } showcase;
 
@@ -41,9 +41,14 @@ static void demo_theme(void) {
     char *rules = g_strconcat(colors,
         ".exact .demo { background:@d_bg; color:@d_fg; border-radius:12px; border:1px solid @d_line; }"
         ".exact .demo .card { background:@d_card; border:1px solid @d_line; border-radius:10px; }"
-        ".exact .demo .island { border:2px dashed @d_accent; }"
+        ".exact .feed { font-size:10pt; }",
+        system_dark ? ".exact .feed { color:white; }" : ".exact .feed { color:@theme_fg_color; }",
+        ".exact .feed button { color:@theme_fg_color; font-size:10pt; font-weight:normal;"
+        " background:none; padding:0 17px; border:none; border-radius:5px; min-height:34px;"
+        " box-shadow:0 1px transparent; transition:none; }"
+        ".exact .feed button:hover { background:@theme_bg_color; }"
+        ".exact .feed button:active { background:shade(@theme_bg_color,.9); }"
         ".exact .demo .strong { font-size:15px; font-weight:600; }"
-        ".exact .demo .heading { font-size:19px; font-weight:700; }"
         ".exact .demo .metric { font-size:24px; font-weight:700; border-radius:6px; padding:8px; }"
         ".exact .demo .muted { color:@d_muted; font-size:13px; }"
         ".exact .demo .accent { color:@d_accent; background:@d_soft; padding:6px; border-radius:6px; }"
@@ -52,8 +57,7 @@ static void demo_theme(void) {
         " background:@d_card; padding:4px 12px; }"
         ".exact .demo button.primary { color:white; background:#2563eb; border:none; }"
         ".exact .demo button:hover { background:@d_soft; color:@d_accent; }"
-        ".exact .demo .good { color:@d_ok; background:@d_success; padding:10px; border-radius:8px; }"
-        ".exact .demo .warning { color:#9a3412; background:#fff7ed; border-radius:6px; padding:8px; }", NULL);
+        ".exact .demo .good { color:@d_ok; background:@d_success; padding:10px; border-radius:8px; }", NULL);
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, rules, -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
@@ -95,14 +99,14 @@ static void demo_printf(GtkWidget *w, const char *format, ...) {
 
 static void demo_press(GtkButton *button, gpointer data) {
     int action = GPOINTER_TO_INT(data);
-    if (!action) demo_printf(GTK_WIDGET(button), "Local clicks: %u", ++showcase.clicks);
+    if (!action) demo_printf(gtk_bin_get_child(GTK_BIN(button)), "Scratchpad  ·  %u local taps", ++showcase.clicks);
     else if (ex_demo_action(action)) refresh();
 }
 
 static GtkWidget *demo_button(GtkWidget *box, const char *id, const char *label, int action) {
     GtkWidget *w = gtk_button_new_with_label(label);
     g_signal_connect(w, "clicked", G_CALLBACK(demo_press), GINT_TO_POINTER(action));
-    return demo_add(box, w, id, action == 1 || action == 7 ? "primary" : NULL);
+    return demo_add(box, w, id, action == 7 ? "primary" : NULL);
 }
 
 static GtkWidget *demo_meta(GtkWidget *box, const char *id) {
@@ -112,30 +116,80 @@ static GtkWidget *demo_meta(GtkWidget *box, const char *id) {
     return meta;
 }
 
-static void demo_feed(GtkWidget *box) {
-    showcase.meta = demo_meta(box, "x3rs-meta");
-    GtkWidget *content = demo_stack(box, "x3rs-content", NULL, 0, 14);
-    GtkWidget *header = demo_stack(content, NULL, "card", 14, 8);
-    showcase.headline = demo_label(header, "headline", "", "heading");
-    showcase.summary = demo_label(header, "summary", "", "muted");
-    GtkWidget *island = demo_stack(content, "scratch", "card", 14, 10);
-    demo_class(island, "island");
-    demo_label(island, NULL, "Client Island: NoteScratchpad (state survives X3RS server refreshes)", "strong");
-    showcase.status = demo_label(island, "island_status", "", "accent");
-    GtkWidget *row = demo_add(island, gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), NULL, NULL);
-    GtkWidget *draft = demo_add(row, gtk_entry_new(), "island-draft", NULL);
-    gtk_widget_set_hexpand(draft, TRUE);
+static gboolean paint_text_layout(GtkWidget *, cairo_t *, gpointer);
+
+// Attaching a pane replaces each child's Pango context.
+static void demo_caption_metrics(GtkWidget *w, GtkWidget *previous, gpointer data) {
+    (void)previous; (void)data;
+    label_metrics(w);
+}
+
+static void demo_caption(GtkWidget *w) {
+    g_signal_connect(w, "hierarchy-changed", G_CALLBACK(demo_caption_metrics), NULL);
+    g_signal_connect(w, "draw", G_CALLBACK(paint_text_layout), NULL);
+}
+
+// The Linux Region projects cards, islands and even rows as columns.
+// Keep a single local control for the island and update it in place.
+static GtkWidget *demo_feed_button(GtkWidget *box, const char *id, const char *label, int action) {
+    GtkWidget *button = demo_button(box, id, label, action);
+    GtkWidget *caption = gtk_bin_get_child(GTK_BIN(button));
+    gtk_label_set_line_wrap(GTK_LABEL(caption), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(caption), 0);
+    demo_caption(caption);
+    demo_class(button, "adwaita-panel");
+    g_signal_connect(button, "draw", G_CALLBACK(native_button_face), NULL);
+    return button;
+}
+
+static gboolean demo_details(GtkAccelGroup *group, GObject *owner, guint key, GdkModifierType mask, gpointer data) {
+    (void)group; (void)owner; (void)key; (void)mask; (void)data;
+    if (!gtk_widget_get_mapped(gtk_widget_get_parent(showcase.details))) return FALSE;
+    gtk_widget_set_visible(showcase.details, !gtk_widget_get_visible(showcase.details));
+    return TRUE;
+}
+
+static GtkWidget *demo_feed(void) {
+    GtkWidget *content = demo_stack(NULL, "x3rs-content", "feed", 0, 10);
+    gtk_widget_set_margin_start(content, 12);
+    gtk_widget_set_margin_end(content, 12);
+    gtk_widget_set_margin_top(content, 6);
+    gtk_widget_set_margin_bottom(content, 6);
+    showcase.headline = demo_label(content, "headline", "", NULL);
+    showcase.summary = demo_label(content, "summary", "", NULL);
+    GtkWidget *island = demo_stack(content, "scratch", NULL, 0, 10);
+    showcase.counter = demo_feed_button(island, "island-counter-btn", "Scratchpad  ·  0 local taps", 0);
+    showcase.status = demo_label(island, "island_status", "", NULL);
+    demo_feed_button(content, "bump_counter", "Server Action (+1)", 1);
+    demo_feed_button(content, "refresh_feed", "Refresh X3RS Screen", 2);
+    showcase.toggle = demo_feed_button(content, "toggle_unknown", "", 3);
+    showcase.fallback = demo_label(content, "experimental", "", NULL);
+    demo_caption(showcase.headline);
+    demo_caption(showcase.summary);
+    demo_caption(showcase.status);
+    demo_caption(showcase.fallback);
+
+    // Ctrl+D opts into the local draft editor and frame diagnostics.
+    showcase.details = demo_stack(island, NULL, "demo", 8, 8);
+    showcase.meta = demo_meta(showcase.details, "x3rs-meta");
+    GtkWidget *draft = demo_add(showcase.details, gtk_entry_new(), "island-draft", NULL);
     gtk_entry_set_placeholder_text(GTK_ENTRY(draft), "Type local notes — survives server refresh...");
     atk_object_set_name(gtk_widget_get_accessible(draft), "Client island local scratchpad");
-    demo_button(row, "island-counter-btn", "Local clicks: 0", 0);
-    row = demo_add(content, gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), NULL, NULL);
-    demo_button(row, "bump_counter", "Server Action (+1)", 1);
-    demo_button(row, "refresh_feed", "Refresh X3RS Screen", 2);
-    showcase.toggle = demo_button(row, "toggle_unknown", "", 3);
-    showcase.fallback = demo_label(content, "experimental", "", "warning");
+    gtk_widget_show_all(showcase.details);
+    gtk_widget_hide(showcase.details);
+    gtk_widget_set_no_show_all(showcase.details, TRUE);
+    return content;
 }
 
 static void demo_feed_update(void) {
+    // Local taps belong to the mounted island. Server actions redraw it
+    // in place, while a section load mounts a fresh island.
+    int revision = (int)ex_demo_value(9);
+    if (revision != showcase.mount_revision) {
+        showcase.mount_revision = revision;
+        showcase.clicks = 0;
+        gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(showcase.counter))), "Scratchpad  ·  0 local taps");
+    }
     const char *summary = ex_demo_text(1);
     char section[32] = "overview";
     sscanf(summary, "Section: %31s", section);
@@ -144,7 +198,7 @@ static void demo_feed_update(void) {
     gtk_label_set_text(GTK_LABEL(showcase.headline), ex_demo_text(0));
     gtk_label_set_text(GTK_LABEL(showcase.summary), summary);
     gtk_label_set_text(GTK_LABEL(showcase.status), ex_demo_text(2));
-    gtk_button_set_label(GTK_BUTTON(showcase.toggle), ex_demo_text(3));
+    gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(showcase.toggle))), ex_demo_text(3));
     gtk_label_set_text(GTK_LABEL(showcase.fallback), ex_demo_text(4));
     gtk_widget_set_visible(showcase.fallback, *ex_demo_text(4) != 0);
 }
@@ -417,20 +471,83 @@ static void demo_visuals(GtkWidget *box) {
 
 static GtkWidget *demo_widget(int i) {
     demo_theme();
-    GtkWidget *box = demo_stack(NULL, NULL, "demo", 16, 12);
     const char *id = ex_dom_id(i);
-    if (!strcmp(id, "showcase-feed")) demo_feed(box);
+    if (!strcmp(id, "showcase-feed")) return demo_feed();
+    GtkWidget *box = demo_stack(NULL, NULL, "demo", 16, 12);
     if (!strcmp(id, "mortgage")) demo_mortgage(box);
     if (!strcmp(id, "quiz")) demo_quiz(box);
     if (!strcmp(id, "visuals")) demo_visuals(box);
     return box;
 }
 
+static int measured_height(GtkWidget *, int);
+static gboolean apply_document_height(gpointer);
+
+// Measure wrapped Contract text with the host's hinted line boxes, keeping
+// the 1.5em minimum for single lines. The feed itself uses native GTK text.
+static void demo_measure(GtkWidget *label, GtkAllocation *a, gpointer data) {
+    int minimum = GPOINTER_TO_INT(data), old;
+    if (a->width < 1 || a->width > G_MAXINT / PANGO_SCALE) return;
+    int lines = measured_height(label, a->width);
+    int height = MAX(minimum, lines);
+    gtk_widget_get_size_request(label, NULL, &old);
+    if (!g_object_get_data(G_OBJECT(label), "line-request")) {
+        if (old == height) return;
+        g_idle_add_full(G_PRIORITY_HIGH_IDLE, apply_document_height, g_object_ref(label), g_object_unref);
+    }
+    g_object_set_data(G_OBJECT(label), "line-request", GINT_TO_POINTER(height));
+}
+
+// A wrapped navigation row keeps the authored gaps on each line. GTK
+// otherwise stretches the columns to fill the entire width of the row.
+static void demo_links(GtkWidget *row, GtkAllocation *a, gpointer data) {
+    int gap = GPOINTER_TO_INT(data), x = 0, y = -1;
+    bool rtl = gtk_widget_get_direction(row) == GTK_TEXT_DIR_RTL;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(row));
+    for (GList *p = children; p; p = p->next) {
+        if (!gtk_widget_get_visible(p->data)) continue;
+        GtkAllocation child;
+        gtk_widget_get_allocation(p->data, &child);
+        if (child.y != y) { y = child.y; x = 0; }
+        int natural;
+        gtk_widget_get_preferred_width(p->data, NULL, &natural);
+        child.width = MIN(child.width, natural);
+        child.x = rtl ? a->width - x - child.width : x;
+        gtk_widget_size_allocate(p->data, &child);
+        x += child.width + gap;
+    }
+    g_list_free(children);
+}
+
 static void demo_update(GtkWidget *w, int i) {
-    if (!i) gtk_window_set_default_size(GTK_WINDOW(gtk_widget_get_toplevel(w)), 960, 820);
+    // The scrolled page supplies the opaque backdrop for label underlines
+    // and rounded faces. A block scroll has no implicit flex spacing.
+    if (GTK_IS_BOX(w) && !strcmp(ex_tag(i), "scroll") && !*property(i, "display")) {
+        if (!*property(i, "background-color")) demo_class(w, "page");
+        gtk_box_set_spacing(GTK_BOX(w), 0);
+    }
+    if (GTK_IS_FLOW_BOX(w) && !strcmp(ex_tag(i + 1), "link") &&
+        !g_signal_handler_find(w, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, G_CALLBACK(demo_links), NULL))
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(demo_links), GINT_TO_POINTER(ex_gap(i)));
+    if (GTK_IS_LABEL(w) && ex_heading(i) != 1 && !ex_font_size(i) && !ex_height(i) && !*property(i, "line-height") &&
+        !g_signal_handler_find(w, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, G_CALLBACK(demo_measure), NULL)) {
+        int font = ex_heading(i) ? 21 : 16;
+        g_object_set_data(G_OBJECT(w), "record-glyphs", GINT_TO_POINTER(1));
+        gtk_label_set_yalign(GTK_LABEL(w), .5);
+        g_signal_connect(w, "size-allocate", G_CALLBACK(demo_measure), GINT_TO_POINTER((font * 3 + 1) / 2));
+    }
     if (!demo_surface(i)) return;
     const char *id = ex_dom_id(i);
-    if (!strcmp(id, "showcase-feed")) demo_feed_update();
+    if (!strcmp(id, "showcase-feed")) {
+        if (!g_object_get_data(G_OBJECT(w), "details-shortcut")) {
+            GtkAccelGroup *keys = gtk_accel_group_new();
+            gtk_accel_group_connect(keys, GDK_KEY_d, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE,
+                                    g_cclosure_new(G_CALLBACK(demo_details), NULL, NULL));
+            gtk_window_add_accel_group(GTK_WINDOW(gtk_widget_get_toplevel(w)), keys);
+            g_object_set_data_full(G_OBJECT(w), "details-shortcut", keys, g_object_unref);
+        }
+        demo_feed_update();
+    }
     if (!strcmp(id, "mortgage")) demo_mortgage_update();
     if (!strcmp(id, "quiz")) demo_quiz_update();
 }

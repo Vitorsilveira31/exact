@@ -375,8 +375,11 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     bool full_row = damage.x <= 0 && damage.x + damage.width >= width;
     // A group can blend over part of the shadow without touching the face.
     GtkWidget *box = gtk_widget_get_parent(w);
-    bool title = GTK_IS_HEADER_BAR(box);
-    if (title && (width <= 2 || height <= 2)) return FALSE;
+    bool framed = GTK_IS_HEADER_BAR(box);
+#ifdef EX_SDUI_HOST
+    framed |= gtk_style_context_has_class(gtk_widget_get_style_context(w), "adwaita-panel");
+#endif
+    if (framed && (width <= 2 || height <= 2)) return FALSE;
     bool layered = box && g_object_get_data(G_OBJECT(box), "opacity-groups");
     // GTK 4 culls an opaque radio face when only the row immediately
     // below it is damaged. A translucent face still blends its shadow.
@@ -393,7 +396,7 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     cairo_save(cr);
     native_outline(cr, width, height, 5.);
     // The GTK 4 presenter clips children of named groups to their frame.
-    int parent = title ? -1 : ex_parent(GPOINTER_TO_INT(data)), bottom;
+    int parent = framed ? -1 : ex_parent(GPOINTER_TO_INT(data)), bottom;
     bool clipped = parent >= 0 && *ex_dom_id(parent) && widgets[parent] &&
         gtk_widget_translate_coordinates(w, widgets[parent], 0, height, NULL, &bottom) &&
         bottom >= gtk_widget_get_allocated_height(widgets[parent]);
@@ -407,8 +410,8 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     cairo_restore(cr);
     if (layer) paint_and_clear(dest, cr);
     bool composed = false;
-    if (title) {
-        // The title bar keeps Adwaita's 1px border. Clip the inset
+    if (framed) {
+        // Native GTK panels keep Adwaita's 1px border. Clip the inset
         // gradient to the outer contour, then draw the border above it.
         cairo_save(cr);
         native_outline(cr, width, height, 5.);

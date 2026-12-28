@@ -12,6 +12,10 @@ static DemoChannel *demo_channel(void) {
 }
 static struct {
     int version, clicks, fallback, question, score, reported;
+#ifdef EX_SDUI_FEED
+    DemoChannel *mounted;
+    int mount_revision;
+#endif
     double loan, apr, years;
     char summary[160], status[160], quiz[100], log[152];
     unsigned char frame[4096];
@@ -20,7 +24,12 @@ static struct {
 static void demo_init(void) {
     demo_section="overview";
     for (int i=0;i<3;i++) demo_channels[i]=(DemoChannel){.version=1};
+#ifdef EX_SDUI_FEED
+    demo.mounted=NULL;
+    demo.version=demo.mount_revision=0;
+#else
     demo.version=1;
+#endif
     demo.clicks=demo.fallback=demo.question=demo.score=demo.reported=0;
     demo.loan=400000;
     demo.apr=6.5;
@@ -97,6 +106,9 @@ double ex_demo_value(int i) {
         case 6:return demo.score;
         case 7:return demo.version;
         case 8:return demo.clicks;
+#ifdef EX_SDUI_FEED
+        case 9:return demo.mount_revision;
+#endif
     }
 #else
     (void)i;
@@ -148,6 +160,21 @@ int ex_demo_action(int kind) {
 }
 
 #ifdef EX_SDUI
+#ifdef EX_SDUI_FEED
+// host/linux/src/samples/frames.rs runs one private feed. A new section
+// or remount loads another revision. Repainting the same route does not.
+static void demo_load(const char *section) {
+    if (!section) { demo.mounted=NULL; return; }
+    demo_section=section;
+    demo_section=demo_name(); // A navigation buffer may be reused on the next render.
+    DemoChannel *channel=demo_channel();
+    if (channel==demo.mounted || !ex_demo_action(2)) return;
+    channel->fallback=demo.fallback;
+    demo.mounted=channel;
+    demo.mount_revision=demo.version;
+}
+#endif
+
 // The X3RS skeleton is constant for each section and fallback choice.
 // Only mutate its little-endian version and length-prefixed text slots.
 static bool demo_starts(const unsigned char *p,int n,const char *s) {

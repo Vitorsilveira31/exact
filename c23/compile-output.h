@@ -484,7 +484,10 @@ static void generate(void) {
     if (sheet_app) puts("#define EX_SHEET 1");
     if (files_app) puts("#define EX_FILES 1");
     if (player) puts("#define EX_PLAYER 1");
-    if (remote_section) puts("#define EX_SDUI 1");
+    if (remote_section) {
+        puts("#define EX_SDUI 1");
+        if (target && eq(target, "linux")) puts("#define EX_SDUI_FEED 1");
+    }
     if (terminal_surface) puts("#define EX_TERMINAL 1");
     if (input_shape) puts("#define EX_VIEWER 1");
     if (browser_module) puts("#define EX_WEBVIEW 1");
@@ -866,8 +869,10 @@ static void generate(void) {
                active_stack,guard_route->name,guard_test,
                guard_redirect==routes ? "NAV_OPEN" : "NAV_REPLACE",guard_redirect->pattern);
     }
-    if (remote_section)
-        printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
+    if (remote_section) {
+        if (target && eq(target, "linux")) printf("demo_load((%s) ? (%s) : NULL);\n", remote_active, remote_section);
+        else printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
+    }
     emit_timer_conditions();
     if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
     // Reproject only the view. Each pass opens at least one panel or

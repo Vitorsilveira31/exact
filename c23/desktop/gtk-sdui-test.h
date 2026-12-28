@@ -1,27 +1,66 @@
+static void check_feed(const char *section, int revision, int clicks) {
+    char summary[128];
+    g_snprintf(summary, sizeof summary, "Section: %s | Server revision: v%d | Server action clicks: %d",
+               section, revision, clicks);
+    text("summary", summary);
+    const unsigned char *wire = ex_demo_data(0);
+    int n = ex_demo_size(0);
+    CHECK(wire && n >= 18 && !memcmp(wire, "X3RS", 4));
+    if (wire && n >= 18) {
+        guint32 rev;
+        memcpy(&rev, wire + 14, 4);
+        CHECK(GUINT32_FROM_LE(rev) == (guint32)revision);
+        bool found = false;
+        for (int i = 18; i <= n - (int)strlen(summary); i++)
+            if (!memcmp(wire + i, summary, strlen(summary))) { found = true; break; }
+        CHECK(found);
+    }
+}
+
 static void check_sdui(void) {
     modern_idle(80);
+    int width, height;
+    gtk_window_get_default_size(GTK_WINDOW(window), &width, &height);
+    CHECK(width == 540 && height == 480);
     CHECK(find(window, "demo-remote-feed") && !named_widget(window, "Connecting to X3RS"));
-    CHECK(named_widget(window, "Overview Feed") && named_widget(window, "X3RS binary frame:"));
+    CHECK(named_widget(window, "Overview Feed") && !named_widget(window, "X3RS binary frame:"));
+    CHECK(!find(window, "island-draft") && named_widget(window, "Scratchpad  ·  0 local taps"));
+    check_feed("overview", 1, 0);
+    tap("island-counter-btn");
+    CHECK(named_widget(window, "Scratchpad  ·  1 local taps"));
+    CHECK(gtk_accel_groups_activate(G_OBJECT(window), GDK_KEY_d, GDK_CONTROL_MASK));
+    CHECK(named_widget(window, "X3RS binary frame:"));
     GtkWidget *draft = find(window, "island-draft");
     CHECK(GTK_IS_ENTRY(draft));
     if (!GTK_IS_ENTRY(draft)) return;
     edit("island-draft", "Run the numbers", FALSE);
-    tap("island-counter-btn");
     tap("bump_counter");
+    check_feed("overview", 2, 1);
     tap("refresh_feed");
-    text("summary", "Section: overview | Server revision: v3 | Server action clicks: 1");
+    check_feed("overview", 3, 1);
     tap("toggle_unknown");
     CHECK(named_widget(window, "FutureChartV9"));
-    tap("toggle_unknown");
-    CHECK(!find(window, "experimental"));
+    CHECK(named_widget(window, "Scratchpad  ·  1 local taps"));
+    check_feed("overview", 4, 1);
     tap("section-finance");
     modern_idle(35);
     CHECK(named_widget(window, "Finance Feed"));
+    check_feed("finance", 5, 1);
+    CHECK(named_widget(window, "FutureChartV9"));
+    CHECK(named_widget(window, "Scratchpad  ·  0 local taps"));
+    tap("island-counter-btn");
+    tap("toggle_unknown");
+    CHECK(!find(window, "experimental"));
+    check_feed("finance", 6, 1);
+    CHECK(named_widget(window, "Scratchpad  ·  1 local taps"));
     tap("section-study");
     CHECK(named_widget(window, "Study Feed"));
+    check_feed("study", 7, 1);
     CHECK(find(window, "island-draft") == draft);
     CHECK(!strcmp(gtk_entry_get_text(GTK_ENTRY(draft)), "Run the numbers"));
-    CHECK(named_widget(window, "Local clicks: 1"));
+    CHECK(named_widget(window, "Scratchpad  ·  0 local taps"));
+    CHECK(gtk_accel_groups_activate(G_OBJECT(window), GDK_KEY_d, GDK_CONTROL_MASK));
+    CHECK(!find(window, "island-draft") && !named_widget(window, "X3RS binary frame:"));
     tap("nav-widgets");
     modern_idle(100);
     CHECK(!find(window, "demo-remote-feed") && find(window, "demo-widget-mortgage"));
@@ -79,4 +118,7 @@ static void check_sdui(void) {
     CHECK(named_widget(window, "Sandbox closed (0 live WebViews)."));
     tap("nav-home");
     CHECK(named_widget(window, "Overview Feed"));
+    check_feed("overview", 8, 1);
+    tap("section-overview");
+    check_feed("overview", 8, 1);
 }
