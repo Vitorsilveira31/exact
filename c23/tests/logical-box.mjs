@@ -40,6 +40,8 @@ export async function logicalBox(browser) {
     check(original.replace('padding-block=8','padding-block=(pad > 0 ? "0" : "2px 4px")'),'lower-css-shorthand');
     check(column('padding-inline="auto"'),'lower-attr-value');
     check(column('margin-inline="bogus"'),'lower-attr-value');
+    check(column('margin-inline="space.missing"'),'forma-unknown-token');
+    check(column('margin-inline="space.md"'));
     check('style Inset:\n  margin-top=0\n'+column('class=Inset margin-block=4'),'margin-top','margin-block');
     check(column('padding-block=-4'),'lower-attr-value');
     const live=original.replace('state pad = 12','state wide = false')

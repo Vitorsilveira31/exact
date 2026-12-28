@@ -117,6 +117,9 @@ static void check_length_name(const char *code) {
         "thin","medium","thick","inherit","initial","unset","revert","revert-layer",NULL
     };
     for (int i=0;keywords[i];++i) if (eq(text,keywords[i])) return;
+    // Unknown dotted names refer to the design. An ordinary unrecognized
+    // word is an invalid length in the Contract itself.
+    if (!strchr(text,'.')) fail("lower-attr-value: invalid length '%s'",text);
     fail("forma-unknown-token: no length named '%s'",text);
 }
 static void check_length_token(int i) {
