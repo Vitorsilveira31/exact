@@ -181,6 +181,27 @@ static cairo_surface_t *paint_layer(int width, int height, int scale) {
     return layer;
 }
 
+// GTK 4 records standalone vector paths at logical size before rasterizing
+// them at device scale. Direct X11 drawing rounds the stroke edges differently.
+static gboolean draw_inline_symbol(GtkWidget *w, cairo_t *dest, gpointer data) {
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
+    if (!layer) return draw_symbol(w, dest, data);
+    cairo_surface_t *symbol = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
+    cairo_t *record = cairo_create(symbol);
+    draw_symbol(w, record, data);
+    cairo_destroy(record);
+    cairo_t *cr = cairo_create(layer);
+    cairo_set_source_surface(cr, symbol, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(symbol);
+    cairo_set_source_surface(dest, layer, 0, 0);
+    cairo_paint(dest);
+    cairo_surface_destroy(layer);
+    return TRUE;
+}
+
 // Composite translucent fills and text against the existing pixels once.
 // A transparent intermediate can round fractional coverage a second time.
 static bool layer_background(cairo_t *cr, cairo_t *dest) {
@@ -294,6 +315,22 @@ static gboolean native_progress_face(GtkWidget *w, cairo_t *dest, gpointer data)
     return TRUE;
 }
 
+static void button_gradient(cairo_t *cr, int height, bool suggested, bool dark) {
+    cairo_pattern_t *fill = cairo_pattern_create_linear(0, height, 0, 0);
+    if (suggested) {
+        cairo_pattern_add_color_stop_rgb(fill, 2. / height, 44./255., 127./255., 227./255.);
+        cairo_pattern_add_color_stop_rgb(fill, 1, 53./255., 132./255., 228./255.);
+    } else if (dark) {
+        cairo_pattern_add_color_stop_rgb(fill, 2. / height, 55./255., 55./255., 55./255.);
+        cairo_pattern_add_color_stop_rgb(fill, 1, 58./255., 58./255., 58./255.);
+    } else {
+        cairo_pattern_add_color_stop_rgb(fill, 2. / height, 246./255., 245./255., 244./255.);
+        cairo_pattern_add_color_stop_rgb(fill, 1, 251./255., 250./255., 250./255.);
+    }
+    cairo_set_source(cr, fill);
+    cairo_pattern_destroy(fill);
+}
+
 // GTK 4 paints the button shadow only outside the rounded face. GTK 3
 // antialiases the same contour twice when styling both layers with CSS.
 static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
@@ -308,6 +345,8 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     bool full_row = damage.x <= 0 && damage.x + damage.width >= width;
     // A group can blend over part of the shadow without touching the face.
     GtkWidget *box = gtk_widget_get_parent(w);
+    bool title = GTK_IS_HEADER_BAR(box);
+    if (title && (width <= 2 || height <= 2)) return FALSE;
     bool layered = box && g_object_get_data(G_OBJECT(box), "opacity-groups");
     int extent = height + (full_redraw || layered || full_row || GTK_IS_TOGGLE_BUTTON(w));
     GdkRectangle face = {0, 0, width, extent};
@@ -320,8 +359,8 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     cairo_save(cr);
     native_outline(cr, width, height, 5.);
     // The GTK 4 presenter clips children of named groups to their frame.
-    int parent = ex_parent(GPOINTER_TO_INT(data)), bottom;
-    bool clipped = *ex_dom_id(parent) && widgets[parent] &&
+    int parent = title ? -1 : ex_parent(GPOINTER_TO_INT(data)), bottom;
+    bool clipped = parent >= 0 && *ex_dom_id(parent) && widgets[parent] &&
         gtk_widget_translate_coordinates(w, widgets[parent], 0, height, NULL, &bottom) &&
         bottom >= gtk_widget_get_allocated_height(widgets[parent]);
     cairo_rectangle(cr, 0, 0, width, clipped ? height : height + 1);
@@ -334,21 +373,31 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     cairo_restore(cr);
     if (layer) paint_and_clear(dest, cr);
     bool composed = false;
-    if (ex_dark(GPOINTER_TO_INT(data), system_dark)) {
+    if (title) {
+        // The title bar keeps Adwaita's 1px border. Clip the inset
+        // gradient to the outer contour, then draw the border above it.
+        cairo_save(cr);
+        native_outline(cr, width, height, 5.);
+        cairo_clip(cr);
+        cairo_translate(cr, 1, 1);
+        button_gradient(cr, height - 2, false, system_dark);
+        cairo_rectangle(cr, 0, 0, width - 2, height - 2);
+        cairo_fill(cr);
+        cairo_restore(cr);
+        if (layer) paint_and_clear(dest, cr);
+        if (system_dark) cairo_set_source_rgb(cr, 27./255., 27./255., 27./255.);
+        else cairo_set_source_rgb(cr, 205./255., 199./255., 194./255.);
+        cairo_save(cr);
+        cairo_translate(cr, 1, 1);
+        native_outline(cr, width - 2, height - 2, 4.);
+        cairo_restore(cr);
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+    } else if (ex_dark(GPOINTER_TO_INT(data), system_dark)) {
         if (layer) composed = layer_background(cr, dest);
         cairo_set_source_rgba(cr, 1, 1, 1, 31./255.);
     } else {
-        cairo_pattern_t *fill = cairo_pattern_create_linear(0, height, 0, 0);
-        if (gtk_style_context_has_class(gtk_widget_get_style_context(w), "suggested-action")) {
-            // GTK 4 Adwaita's suggested-action gradient.
-            cairo_pattern_add_color_stop_rgb(fill, 2. / height, 44./255., 127./255., 227./255.);
-            cairo_pattern_add_color_stop_rgb(fill, 1, 53./255., 132./255., 228./255.);
-        } else {
-            cairo_pattern_add_color_stop_rgb(fill, 2. / height, 246./255., 245./255., 244./255.);
-            cairo_pattern_add_color_stop_rgb(fill, 1, 251./255., 250./255., 250./255.);
-        }
-        cairo_set_source(cr, fill);
-        cairo_pattern_destroy(fill);
+        bool suggested = gtk_style_context_has_class(gtk_widget_get_style_context(w), "suggested-action");
+        button_gradient(cr, height, suggested, false);
     }
     native_outline(cr, width, height, 5.);
     cairo_fill(cr);

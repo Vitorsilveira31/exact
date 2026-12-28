@@ -83,8 +83,7 @@ static void check_radio(GtkWidget *w, int checked) {
     }
 }
 
-// Stroke the 24-unit symbol paths from kernel/tables/schema.json in
-// their button's ink, including the active tab's accent.
+// Stroke the 24-unit symbol paths from kernel/tables/schema.json in the current ink.
 static gboolean draw_symbol(GtkWidget *w, cairo_t *cr, gpointer data) {
     const char *source = ex_icon(GPOINTER_TO_INT(data));
     GtkStyleContext *context = gtk_widget_get_style_context(w);
@@ -138,9 +137,10 @@ static gboolean draw_symbol(GtkWidget *w, cairo_t *cr, gpointer data) {
         if (g_str_has_suffix(source, ".fill")) cairo_fill(cr);
     } else if (!strcmp(source, "symbol:sf/checkmark.circle")) {
         cairo_arc(cr, 12, 12, 9, 0, 2 * G_PI);
-        cairo_move_to(cr, 7, 12);
-        cairo_line_to(cr, 11, 16);
-        cairo_line_to(cr, 17, 8);
+        cairo_close_path(cr);
+        cairo_move_to(cr, 8, 12);
+        cairo_line_to(cr, 11, 15);
+        cairo_line_to(cr, 16, 9);
     } else if (!strcmp(source, "symbol:settings")) {
         static const int points[][2] = {{9,3},{15,3},{15,6},{18,8},{21,7},{22,12},{19,14},{19,17},
                                         {15,20},{12,18},{9,20},{5,17},{5,14},{2,12},{3,7},{6,8},{9,6}};
@@ -761,8 +761,8 @@ static void neutral_look(GtkWidget *window) {
 #ifdef EX_MODERN_HOST
 #ifdef EX_HEADER_BAR
         ".exact headerbar { font-size:10pt; color:@theme_fg_color; }"
-        // GTK 4 rounds an odd title width to the right on centering.
-        // GTK 3 rounds left, so add a logical pixel to the leading inset.
+        ".exact headerbar button.native { font-size:10pt; margin:0; color:@theme_fg_color; }"
+        // Center odd title widths rounding right like GTK 4 instead of left.
         ".exact headerbar .title { margin:0 7px 0 8px; }"
         ".exact headerbar button.titlebutton { border:none; padding:0; min-width:34px; min-height:30px;"
         " margin:0; border-radius:100px; -gtk-icon-shadow:none; color:inherit; }"

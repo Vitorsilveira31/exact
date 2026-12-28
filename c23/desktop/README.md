@@ -220,9 +220,38 @@ repaint. **20 of 20** additional post-click frames matched in each
 mode across both themes and scales. Each run compared 12,960,000
 pixels.
 
-Together the five examples matched **61 of 80** post-click frames
-by default, with 805 differing pixels out of 61,244,100. With
-`--full-redraw`, **80 of 80** frames matched.
+#### Check navigation
+
+Build each original example for Rust and C23. Run the matching sequence
+with `--offline` at both scales and repeat with `--full-redraw`.
+
+* `--interact apple-tabs` opens Products, selects Search, Saved and
+  Home, covers and uncovers the retained detail screen, then clicks
+  Back in the window title bar. The Products button is available even
+  when the remote read fails. No product data is injected.
+* `--interact apple-navigation` follows Details and clicks Back. The
+  returned page includes the updated navigation count.
+
+The first Apple Tabs detail frame exposed two Back buttons in C23.
+The extra control and the title-bar styling accounted for 13,830
+different pixels in light mode and 7,851 in dark mode at 1×. The host
+now uses the title-bar control on full pages and draws its Adwaita
+border, gradient and caption with the GTK 4 metrics. Apple Navigation
+also exposed a header forced into a row and a stretched checkmark.
+The header keeps its authored layout. Standalone vector symbols without
+dimensions use the 34 px Adwaita row size. Their paths are recorded
+at logical size before rasterization at the requested scale.
+
+| Post-click frames, both themes and scales | Default | Full redraw | RGB pixels per mode |
+| --- | ---: | ---: | ---: |
+| Apple Tabs | 28/28 | 28/28 | 18,144,000 |
+| Apple Navigation | 8/8 | 8/8 | 5,184,000 |
+| All seven examples | 97/116 | 116/116 | 84,572,100 |
+
+The 805 differing pixels in the default run were confined to Product
+Tabs, Tier2 Text and Forma Starter. The totals exclude opening and
+resize checks. The navigation sequences cover the indicated pages,
+leaving sheet gestures and live product data outside these comparisons.
 
 ## Stocktake
 

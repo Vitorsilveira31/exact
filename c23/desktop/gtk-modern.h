@@ -619,6 +619,10 @@ static void modern_route(GtkWidget *w, int i) {
     if (parent >= 0 && !strcmp(ex_tag(i), "header") && *ex_nav_key(parent)) header = true;
 #endif
     if (!header && !bare) return;
+    // The title bar already provides Back. Leave a full-page header in
+    // its authored layout, but keep the drag handle on detented sheets.
+    bool page = header && !strcmp(ex_tag(ex_parent(parent)), "main") && !*property(parent, "detents");
+    if (window_back && (bare || page)) return;
     if (header) {
         gtk_orientable_set_orientation(GTK_ORIENTABLE(w), GTK_ORIENTATION_HORIZONTAL);
         gtk_box_set_spacing(GTK_BOX(w), 10);
@@ -1235,7 +1239,13 @@ static GtkWidget *modern_widget(int i) {
         GtkWidget *w = gtk_drawing_area_new();
         gtk_widget_set_size_request(w, ex_width(i) ? ex_width(i) : 20, ex_height(i) ? ex_height(i) : 20);
         atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_IMAGE);
-        if (*ex_icon(i)) g_signal_connect(w, "draw", G_CALLBACK(draw_symbol), GINT_TO_POINTER(i));
+        if (*ex_icon(i)) {
+            if (!ex_width(i) && !ex_height(i)) {
+                gtk_widget_set_size_request(w, 34, 34); // Adwaita row, desktop/text.rs::theme_row
+                gtk_widget_set_halign(w, GTK_ALIGN_START);
+            }
+            g_signal_connect(w, "draw", G_CALLBACK(draw_inline_symbol), GINT_TO_POINTER(i));
+        }
         else if (ex_asset_size(i) > 0) g_signal_connect(w, "draw", G_CALLBACK(draw_asset), GINT_TO_POINTER(i));
 #ifdef EX_CHAT_HISTORY_HOST
         else g_signal_connect(w, "draw", G_CALLBACK(conversation_draw), GINT_TO_POINTER(i));

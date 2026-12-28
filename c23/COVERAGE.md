@@ -24,8 +24,8 @@ adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
 matched 112 GTK window pairs at startup and after resizing. A separate
-Linux click test matched 61 of 80 frames with normal redraws. Both
-hosts matched all 80 when asked to repaint the whole window.
+Linux click test matched 97 of 116 frames with normal redraws. Both
+hosts matched all 116 when asked to repaint the whole window.
 On Android, 53 states from seven apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
@@ -1083,11 +1083,15 @@ the system librsvg library for the affected artwork.
 
 The [click comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
-Apple Vectors matched 16/16, Apple Appearance 20/20, Product Tabs 12/16,
-Forma Starter 8/16 and Tier2 Text 5/12. The direct comparison was
-**61/80**. The 19 differing frames contain 805 differing RGB pixels
-across 61,244,100 tested pixels, at button shadows and text edges.
-With `--full-redraw` on both GTK hosts, all **80/80** matched without
+Apple Vectors matched 16/16, Apple Appearance 20/20, Apple Tabs 28/28,
+Apple Navigation 8/8, Product Tabs 12/16, Forma Starter 8/16 and Tier2
+Text 5/12. The two navigation sequences exposed a second Back control,
+a stretched checkmark and an extra horizontal layout on the detail page.
+The GTK host now keeps a single title-bar Back button and respects the
+declared layout. The direct comparison was **97/116**. The 19 differing
+frames contain 805 differing RGB pixels across 84,572,100 tested pixels,
+at button shadows and text edges.
+With `--full-redraw` on both GTK hosts, all **116/116** matched without
 an intervening resize. That option changes repaint cost. The comparison
 keeps incremental redraws as its default.
 

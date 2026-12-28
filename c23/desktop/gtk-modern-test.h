@@ -441,7 +441,16 @@ static void check_modern_navigation(void) {
     tap("detail");
     text("detail-moves", "1 move");
     CHECK(!named_widget(window, "Home") && named_widget(window, "Detail screen"));
-    CHECK(find(window, "detail-ready"));
+    GtkWidget *ready = find(window, "detail-ready");
+    CHECK(ready);
+    if (ready) {
+        GtkWidget *bar = gtk_widget_get_parent(ready);
+        CHECK(!find(bar, "back"));
+        CHECK(gtk_orientable_get_orientation(GTK_ORIENTABLE(bar)) == GTK_ORIENTATION_VERTICAL);
+        int width, height;
+        gtk_widget_get_size_request(ready, &width, &height);
+        CHECK(width == 34 && height == width && gtk_widget_get_halign(ready) == GTK_ALIGN_START);
+    }
     CHECK(back && gtk_widget_get_visible(back));
     if (back) gtk_button_clicked(GTK_BUTTON(back));
     else tap("back");
@@ -793,7 +802,12 @@ static void check_modern(const char *fixture) {
         CHECK(find(window, "row-12"));
         tap("row-12");
         text("detail-title", "Product detail");
+        GtkWidget *outlet = find(window, "outlet");
+        GtkWidget *header = gtk_window_get_titlebar(GTK_WINDOW(window));
+        CHECK(outlet && !find(outlet, "back"));
+        CHECK(header && GTK_IS_BUTTON(find(header, "back")));
         tap("back");
+        CHECK(!find(window, "back") && find(window, "pending"));
         tap("pending");
         key(window, GDK_KEY_Back, 0);
         tap("tab-search");

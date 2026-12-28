@@ -107,6 +107,13 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                 elif interact == "apple-vectors":
                     exercise([("pressed", 20, 20), ("ready", 20, 20),
                               ("disabled", 30, 415), ("enabled", 30, 415)], "opening", size)
+                elif interact == "apple-tabs":
+                    exercise([("detail", 270, 80), ("search", 265, 401),
+                              ("saved", 440, 401), ("home", 90, 401),
+                              ("cover", 270, 450), ("uncover", 270, 140),
+                              ("back", 42, 25)], "opening", size)
+                elif interact == "apple-navigation":
+                    exercise([("detail", 270, 125), ("back", 42, 25)], "opening", size)
                 resize(size)
                 save("resized", size)
                 if interact == "tier2-text":
@@ -145,7 +152,8 @@ def main():
     parser.add_argument("--out", type=Path, help="create this directory to retain full PNG captures")
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
-                                               "apple-vectors", "apple-appearance"),
+                                               "apple-vectors", "apple-appearance", "apple-tabs",
+                                               "apple-navigation"),
                         help="exercise the original example's buttons and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",

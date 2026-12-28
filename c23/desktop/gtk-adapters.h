@@ -246,11 +246,17 @@ static void configure_window(GtkWindow *window) {
     g_signal_connect(window, "map", G_CALLBACK(size_frame), NULL);
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), TRUE);
     window_back = gtk_button_new_with_label("Back");
+    set_id(window_back, "back");
+    gtk_style_context_add_class(gtk_widget_get_style_context(window_back), "native");
+    gtk_widget_set_valign(window_back, GTK_ALIGN_CENTER);
+    g_signal_connect(window_back, "draw", G_CALLBACK(native_button_face), NULL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), window_back);
     g_signal_connect(window_back, "clicked", G_CALLBACK(window_back_clicked), NULL);
     g_object_add_weak_pointer(G_OBJECT(window_back), (gpointer *)&window_back);
     gtk_window_set_titlebar(window, bar);
     gtk_widget_show(bar);
+    // Attaching the title bar replaces the caption's Pango context.
+    label_metrics(gtk_bin_get_child(GTK_BIN(window_back)));
 #endif
 #ifdef EX_APP_NAME
     gtk_window_set_title(window, EX_APP_NAME);
