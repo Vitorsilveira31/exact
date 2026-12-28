@@ -226,6 +226,10 @@ static void generate(void) {
         }
     }
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
+    if (web_target) for (int i=0;i<count;++i) if (nodes[i].paired_shadow) {
+        puts("#define EX_PAIRED_SHADOW 1");
+        break;
+    }
     if (web_target && style_value(&nodes[0],"background-color")) {
         if (panel_root) puts("#define EX_PANEL_GROUND 1");
         for (int j=0;j<nodes[0].style_count;++j) {

@@ -167,6 +167,17 @@ static bool covering_choice(const char *key, const char *code) {
     if (eq(key,"position")) return eq(value,"relative") || eq(value,"static");
     return eq(value,"100%");
 }
+// Like web/src/styles.rs, a shadow can select both colour schemes.
+// Only inspect result arms. A pair can first appear after activation.
+static bool paired_shadow(const char *code) {
+    for (int i=mode_count-1;i>=0;--i) {
+        const ModeChoice *choice=&mode_choices[i];
+        if (choice->result==code)
+            return paired_shadow(choice->yes) || paired_shadow(choice->no);
+    }
+    char value[CAP];
+    return decoded_bytes(code,value) && strstr(value,"light-dark(");
+}
 static Expr layout_atom(Node *n,char *key) {
     if (!web_target || n!=nodes || panel_root) return atom();
     mode_count=0;
@@ -267,11 +278,20 @@ static bool style_attr(Node *n, char *key) {
         n->start=1;
         n->styles[j].value="\"flex-start\"";
     } else {
+        bool shadow=web_target && eq(key,"box-shadow");
+        if (shadow) {
+            mode_count=0;
+            reading_mode=true;
+        }
         optional_style = web_target && eq(key,"color-scheme");
         Expr x = eq(key,"href") ? look_expression(&address_reads,false) :
                  web_target && eq(key,"-exact-mode") ? mode_expression() :
                  n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         optional_style = false;
+        if (shadow) {
+            reading_mode=false;
+            n->paired_shadow=paired_shadow(x.code);
+        }
         if (web_target && eq(key,"transition")) n->paint_transition=paint_transition(x.code);
         if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");
         if (string_type(x.type)) n->styles[j].value=x.code;
@@ -1271,6 +1291,7 @@ static void choose_class(Node *out,int index) {
     const Node *b=&other;
     out->box_edges |= b->box_edges;
     out->paint_transition |= b->paint_transition;
+    out->paired_shadow |= b->paired_shadow;
     // A property present on only one side of a conditional class
     // reverts to the default when that side is inactive.
     int *yes[]={&out->width,&out->height,&out->font_size,&out->padding,&out->gap,&out->top};
@@ -1344,6 +1365,7 @@ static void apply_class(Node *n) {
             }
             n->styles[k].key=base->styles[j].key;
             if (eq(n->styles[k].key,"transition")) n->paint_transition=base->paint_transition;
+            if (eq(n->styles[k].key,"box-shadow")) n->paired_shadow=base->paired_shadow;
             if (paint_key(base->styles[j].key) && strstr(base->styles[j].value,"class_flag")) paints_flag = true;
             n->styles[k].value=specialize_style(base->styles[j].value,n->class_arg);
         }
@@ -1362,17 +1384,25 @@ static void check_attrs(Node *n) {
     apply_class(n);
     check_box_edges(n);
     if (web_target) check_link_atoms(n);
-    // LLP 1104 D2. A background or border on any class branch replaces
-    // the native button face. A uniform corner radius keeps it.
-    if (web_target && n->kind == EX_BUTTON && !style_value(n, "appearance")) {
-        for (int i = 0; i < n->style_count; ++i) {
-            const char *key = n->styles[i].key;
-            if (n->paint_transition || eq(key, "background") || eq(key, "background-color") || eq(key, "background-image") ||
-                eq(key, "border") || (!strncmp(key, "border-", 7) && !eq(key, "border-radius"))) {
-                put_style(n, "appearance", "\"none\"");
-                break;
+    // LLP 1104 D2. The native button draws its own face. A shadow
+    // or filter, even on just one branch, requires a custom button.
+    if (web_target && n->kind==EX_BUTTON) {
+        const char *appearance=style_value(n,"appearance");
+        bool custom=n->paint_transition;
+        for (int i=0;i<n->style_count;++i) {
+            const char *key=n->styles[i].key;
+            if (eq(key,"box-shadow") || eq(key,"filter")) {
+                char value[CAP];
+                if (appearance && (eq(appearance,"\"auto\"") || (decoded_bytes(appearance,value) && eq(value,"auto"))))
+                    fail("lower-button-style-attr: a native button draws its own '%s'",key);
+                if (n->button_style) fail("lower-button-style: a custom button cannot use buttonStyle");
+                custom=true;
             }
+            if (eq(key,"background") || eq(key,"background-color") || eq(key,"background-image") ||
+                eq(key,"border") || (!strncmp(key,"border-",7) && !eq(key,"border-radius")))
+                custom=true;
         }
+        if (custom && !appearance) put_style(n,"appearance","\"none\"");
     }
     disabled_look(n);
     bool heading = n->is_heading, toggle = n->toggle;

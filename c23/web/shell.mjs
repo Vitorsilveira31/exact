@@ -284,7 +284,16 @@ if (duo || segments) {
 }
 // A plain link can use light-dark() for its ink without opting the
 // document into dark controls. Modal sheets and grouped rows opt in.
-if (chat || history || player || grouped || sheets || usesRolePair(ex,read,indices,roles) || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
+// Literal branches may change later. A bound shadow can also supply
+// a light-dark() pair directly on the first frame.
+const pairedShadow=flags.includes('#define EX_PAIRED_SHADOW 1') || gestureStyles.has('box-shadow') &&
+  indices.some(i=>{
+    for (let j=0;j<ex.ex_style_count(i);++j)
+      if (read(ex.ex_style_key(i,j))==='box-shadow' && read(ex.ex_style_value(i,j)).includes('light-dark(')) return true;
+    return false;
+  });
+if (chat || history || player || grouped || sheets || pairedShadow ||
+    usesRolePair(ex,read,indices,roles) || indices.some(i => tag(i) === 'svg' || read(ex.ex_color(i)).includes('light-dark(')))
   css += 'html{color-scheme:light dark}';
 if (ex.ex_full_height(0)) css += 'html{height:100%;height:100dvh}body{height:100%}';
 const root=describe(ex,read,0,roles);

@@ -59,7 +59,15 @@ try {
         rust.assets.set('/'+file,asset);
       }
       const body=readFileSync('build/web/index.html');
-      await pixels.compare('apps/'+name,rust.html,body,rust.assets,undefined,undefined,undefined,files);
+      const shadow=name==='web-fixture/shadow';
+      const change=shadow ? async (page,capture)=>{
+        await page.getByTestId('shadow').click();
+        await page.mouse.move(-1,-1);
+        await capture('changed');
+      } : undefined;
+      await pixels.compare('apps/'+name,rust.html,body,rust.assets,undefined,change,undefined,files);
+      if (shadow) await pixels.compare('apps/'+name+'/dark',rust.html,body,rust.assets,undefined,change,
+        page=>page.emulateMedia({colorScheme:'dark'}),files);
       ++matched;
       console.log('PASS apps/'+name);
     } catch (error) {
