@@ -512,15 +512,7 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
 [[maybe_unused]] static const List *nav_urls(List *out, const NavStack *s) {
     out->count = 0;
     for (int i = 0; i < s->count; ++i) {
-        const char *u = s->entries[i].url;
-        char *dest = out->item[out->count++];
-        int j = 0;
-        while (u[j] && j < 255) {
-            dest[j] = u[j];
-            ++j;
-        }
-        dest[j] = 0;
-        if (u[j]) overflow = 1;
+        if (!list_push(out,s->entries[i].url)) break;
     }
     return out;
 }
@@ -536,7 +528,7 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
         char value[CAP];
         const char *text=nav_param(value,&s->entries[i],key,true);
         if (!*text) continue;
-        append_text(out->item[out->count++],sizeof out->item[0],0,text);
+        list_push(out,text);
     }
     return out;
 }

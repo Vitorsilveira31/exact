@@ -267,9 +267,9 @@ static const Json *json_member(const Json *obj, const char *field) {
     out->count=json_count(list);
     return out;
 #else
-    const char *items[sizeof out->item/sizeof out->item[0] + 1] = {0};
+    const char *items[LIST_ROWS + 1] = {0};
     int count = 0;
-    for (const Json *v = list ? list->first : NULL; v && count < (int)(sizeof out->item/sizeof out->item[0]); v = v->next)
+    for (const Json *v = list ? list->first : NULL; v && count < LIST_ROWS; v = v->next)
         items[count++] = json_text(v);
     return literal_list(out, items);
 #endif
@@ -309,7 +309,7 @@ static bool json_shape(const Json *obj, const Schema *fields) {
             if (v->kind != f->kind) return false;
             if (f->members && !json_shape(v, f->members)) return false;
             if (v->kind == J_STRING) {
-                int max = f->array ? (int)sizeof ((List *)0)->item[0] : CAP;
+                int max = f->array ? LIST_WIDTH : CAP;
                 int bytes = 0;
                 while (v->text[bytes])
                     if (++bytes >= max) return false;

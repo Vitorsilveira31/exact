@@ -47,7 +47,7 @@ static const Json *record_cells(Json *root, Json *cells, const Json **items, int
     }
     for (int i = 0; i < n; ++i) {
         o->cells[i] =
-            (Json){.kind = J_STRING, .text = list->item[i], .next = i + 1 < n ? &o->cells[i + 1] : NULL};
+            (Json){.kind = J_STRING, .text = list_text(list,i), .next = i + 1 < n ? &o->cells[i + 1] : NULL};
     }
     return (Json){.kind = J_ARRAY, .key = key, .first = n ? o->cells : NULL, .count = n};
 }
@@ -68,7 +68,7 @@ static int append_text(char *out, int capacity, int n, const char *text) {
     int n = 0;
     for (int i = 0; i < list->count; ++i) {
         if (i) n = append_text(out, CAP, n, sep);
-        n = append_text(out, CAP, n, list->item[i]);
+        n = append_text(out, CAP, n, list_text(list,i));
     }
     out[n] = 0;
     return out;

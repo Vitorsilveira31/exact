@@ -26,7 +26,7 @@ static const Words *words_done(Words *w) {
 }
 [[maybe_unused]] static const Words *words_from_list(Words *w,const List *l) {
     w->count=l->count;
-    for (int i=0;i<l->count;++i) w->word[i]=l->item[i];
+    for (int i=0;i<l->count;++i) w->word[i]=list_text(l,i);
     return words_done(w);
 }
 [[maybe_unused]] static const Words *slice_words(Words *w,const Words *xs,double start,double end) {

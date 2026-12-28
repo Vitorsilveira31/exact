@@ -1067,7 +1067,7 @@ static void view(int parent, int level, char *visible) {
                     dynamic_key=format("\"%d\"",key);
                 } else if (*p==96) {
                     int outer=bound;
-                    bind_iteration(item,(Expr){STRING,format("(%s)->item[0]",list)},NULL,NULL);
+                    bind_iteration(item,(Expr){STRING,format("list_text(%s,0)",list)},NULL,NULL);
                     dynamic_key=as(atom(),STRING);
                     bound=outer;
                 } else need(item);
@@ -1088,13 +1088,13 @@ static void view(int parent, int level, char *visible) {
                 cursor = after;
                 indent = first;
                 line = saved_line;
-                bind_iteration(item,(Expr){STRING,format("(%s)->item[%d]",list,i)},
+                bind_iteration(item,(Expr){STRING,format("list_text(%s,%d)",list,i)},
                                index,index?format("%d",i):NULL);
                 int root=count;
                 view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
                 if (keyed && count>root) {
                     nodes[root].row_key_type=key_type;
-                    nodes[root].row_key=dynamic_key?dynamic_key:format("(%s)->item[%d]", list,i);
+                    nodes[root].row_key=dynamic_key?dynamic_key:format("list_text(%s,%d)", list,i);
                     if (i<EX_ROWS) keys[i]=format("(%s&&%d<(%s)->count?%s:NULL)",visible,i,list,nodes[root].row_key);
                 }
                 bound = saved;

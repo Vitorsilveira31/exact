@@ -200,7 +200,7 @@ typedef struct {
     if (n>EX_ROWS) {overflow=1;return;}
     // Claim survivors first so an insertion cannot displace a pending key.
     for (int i=0;i<n;++i) {
-        source_url(urls[i],pattern,(SourceArg[]){{param,ids->item[i]},{0}});
+        source_url(urls[i],pattern,(SourceArg[]){{param,list_text(ids,i)},{0}});
         order[i]=-1;
         for (int j=0;j<EX_ROWS;++j) if (equal(slots[j].url,urls[i])) {
             used[j]=true;

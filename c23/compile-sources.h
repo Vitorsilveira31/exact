@@ -555,7 +555,7 @@ static void member_resource(int i, SourceDecl *s, char *item) {
     char *setup="", *list=ids.code;
     if (keys!=STRING) {
         setup=format("Numbers xs=%s; List ids={0}; if(xs.count>EX_ROWS)overflow=1;"
-                     "else for(int j=0;j<xs.count;++j) copy_text(ids.item[ids.count++],%s);",
+                     "else for(int j=0;j<xs.count;++j) list_push(&ids,%s);",
                      ids.code,keys==BOOL?"xs.items[j]?\"true\":\"false\"":"decimal(number_key,slot_number(xs.items[j]))");
         if (keys==NUMBER) setup=format("char number_key[64];%s",setup);
         list="&ids";

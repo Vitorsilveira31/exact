@@ -94,7 +94,7 @@ static Type oracle_each(int i,char *source,char *start) {
     if (!words && !numbers && (!(sequence.type&ARRAY) || sequence.type&OPTIONAL))
         fail("expected a list for resource iteration");
     Type element=words ? STRING : sequence.type==BOOLS ? BOOL : numbers ? NUMBER : sequence.type&~ARRAY;
-    Expr value={element,words ? "xs->item[row]" : numbers ? "xs.items[row]" : "json_item(xs,row)"};
+    Expr value={element,words ? "list_text(xs,row)" : numbers ? "xs.items[row]" : "json_item(xs,row)"};
     int before=bound, outer=scope;
     scope=bound;
     bind(item,value,false);

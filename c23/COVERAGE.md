@@ -428,6 +428,22 @@ inert links. A page policy that blocks WebAssembly still prevents
 the C23 application from starting. The Rust publication can fall back
 to literal text when its separate Markdown reader is blocked.
 
+The [stream list test](tests/stream-lists.c) covers a long row, copying,
+slicing, overflow and recovery. Instead of allocating 64 KiB for each
+row, Live Replies now shares that space across a whole list. A row can
+use the entire remaining budget including its terminating byte. Ordinary
+lists keep their original per-row sizes.
+
+| Live Replies with `WASM_OPT=-Oz` | Initial Wasm memory | Wasm file | Standalone HTML |
+| --- | ---: | ---: | ---: |
+| Short rows, fails the long message | 1,376,256 B | 23,496 B | 70,469 B |
+| Full response space per row | 10,158,080 B | 23,526 B | 70,908 B |
+| Shared space per list | 2,293,760 B | 23,627 B | 71,044 B |
+
+The initial memory column measures `exports.memory.buffer.byteLength`
+directly after instantiation. It does not measure resident or peak memory.
+All three runs used the same original Contract and the C23 generator.
+
 With the three bundled MP4s, the [video part fixture](../web/tests/fixtures/video-part)
 matched [seven decoded frames](tests/video-part-frames.mjs) byte for byte.
 The [C23 publisher wrapper](tests/video-parts.mjs) ran the original

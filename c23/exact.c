@@ -335,56 +335,7 @@ static int order(unsigned char byte) { return byte == 0xee || byte == 0xef ? byt
     }
     return (a < b) == minimum ? a : b;
 }
-// Lists have a fixed upper bound so an edit never has to create a widget.
-// Store values inline. A later edit to the input that supplied a row cannot
-// change an item that was already added.
-typedef struct {
-    int count;
-#ifdef EX_SHEET
-    char item[26][1040];
-#elif defined(EX_FILES)
-    char item[128][256];
-#elif defined(EX_DUO)
-    char item[EX_ROWS][1024];
-#elif defined(EX_STRING_ROWS)
-    char item[EX_STRING_ROWS][256];
-#elif defined(EX_EVENT_STREAMS)
-    // A single accepted SSE message can fill the JSON byte budget.
-    char item[EX_ROWS][CAP];
-#else
-    char item[EX_ROWS][256];
-#endif
-#if defined(EX_SHEET) || defined(EX_CHAT_HISTORY) || defined(EX_FILES)
-    const void *source;
-#endif
-} List;
-[[maybe_unused]] static const List *literal_list(List *dst, const char **values) {
-    dst->count = 0;
-    while (*values) {
-        const char *s = *values++;
-        char *item = dst->item[dst->count++];
-        int i = 0;
-        while (*s && i < (int)sizeof dst->item[0]-1)
-            item[i++] = *s++;
-        item[i] = 0;
-        if (*s) overflow = 1;
-    }
-    return dst;
-}
-static void append_list(List *dst, const List *src, int start, int end) {
-    for (int i = start; i < end; ++i) {
-        if (dst->count >= (int)(sizeof dst->item/sizeof dst->item[0])) {
-            overflow = 1;
-            return;
-        }
-        int j = 0;
-        char *d = dst->item[dst->count++];
-        const char *s = src->item[i];
-        do {
-            d[j] = s[j];
-        } while (s[j++]);
-    }
-}
+#include "text-list.h"
 [[maybe_unused]] static const List *concat_list(List *dst, const List *a, const List *b) {
     dst->count = 0;
     append_list(dst, a, 0, a->count);
@@ -392,13 +343,13 @@ static void append_list(List *dst, const List *src, int start, int end) {
     return dst;
 }
 [[maybe_unused]] static int list_index(const List *src, const char *value) {
-    for (int j=0; j<src->count; ++j) if (equal(src->item[j],value)) return j;
+    for (int j=0; j<src->count; ++j) if (equal(list_text(src,j),value)) return j;
     return -1;
 }
 [[maybe_unused]] static const List *except_value(List *dst, const List *src, const char *value) {
     dst->count=0;
     for (int j=0; j<src->count; ++j)
-        if (!equal(src->item[j],value)) append_list(dst,src,j,j+1);
+        if (!equal(list_text(src,j),value)) append_list(dst,src,j,j+1);
     return dst;
 }
 // ToIntegerOrInfinity for list access. Clamp before converting to int so

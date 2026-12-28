@@ -191,8 +191,8 @@ static Expr map_numbers(Expr source) {
         add_numeric_helper(format(
             "static const List *project%d(List *out%s){out->count=0;"
             "for(int i=0;i<%d && !overflow;++i){"
-            "if(out->count==(int)(sizeof out->item/sizeof *out->item)){overflow=1;break;}"
-            "append_text(out->item[out->count++],sizeof *out->item,0,%s);}return out;}",
+            "if(out->count==LIST_ROWS){overflow=1;break;}"
+            "list_push(out,%s);}return out;}",
             k,map.params,n,body));
         return (Expr){LIST,format("project%d(%s%s)",k,list_buffer(),map.args)};
     }
@@ -259,7 +259,7 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     bool range=source.type==RANGE;
     NumericMap map={.outer=numeric_map,.first=bound,.params="",.args="",.track_loads=range};
     numeric_map=&map;
-    Expr input={element,range ? "((double)i)" : records ? "row" : strings ? "xs->item[i]" : "xs.items[i]"};
+    Expr input={element,range ? "((double)i)" : records ? "row" : strings ? "list_text(xs,i)" : "xs.items[i]"};
     if (matrix) input=project(element,"row");
     map.item=input.code;
     bind_iteration(item,input,index,"((double)i)");
@@ -312,8 +312,8 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
     char *body=as(value,STRING);
     add_numeric_helper(format(
         "static const List *collect%d(List *out,%s){out->count=0;%s%s"
-        "if(out->count==(int)(sizeof out->item/sizeof *out->item)){overflow=1;break;}"
-        "append_text(out->item[out->count++],sizeof *out->item,0,%s);}return out;}",id,params,loop,test,body));
+        "if(out->count==LIST_ROWS){overflow=1;break;}"
+        "list_push(out,%s);}return out;}",id,params,loop,test,body));
     return (Expr){LIST,format("collect%d(%s,%s)",id,list_buffer(),args)};
 }
 static Expr project_items(Expr source, bool filter) {

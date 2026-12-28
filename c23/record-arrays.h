@@ -2,7 +2,7 @@
 [[maybe_unused]] static bool strings_equal(const List *a, const List *b) {
     if (a->count!=b->count) return false;
     for (int i=0;i<a->count;++i)
-        if (!equal(a->item[i],b->item[i])) return false;
+        if (!equal(list_text(a,i),list_text(b,i))) return false;
     return true;
 }
 
@@ -213,8 +213,8 @@ typedef struct {
     out->count=0;
     for (const Json *row=xs?xs->first:NULL;row;row=row->next)
         for (const Json *v=row->first;v;v=v->next) {
-            if (out->count==(int)(sizeof out->item/sizeof *out->item)) { overflow=1;return out; }
-            append_text(out->item[out->count++],sizeof out->item[0],0,json_text(v));
+            if (out->count==LIST_ROWS) { overflow=1;return out; }
+            list_push(out,json_text(v));
         }
     return out;
 }
@@ -322,17 +322,17 @@ static void editor_keys(EditorRows *rows,Numbers values,bool *fresh) {
 // accept a new front item when the last one is discarded in that step.
 [[maybe_unused]] static const List *edit_list(List *out,const List *xs,const char *item,
                                                int cap,bool append,bool toggle) {
-    int capacity=(int)(sizeof out->item/sizeof out->item[0]);
+    int capacity=LIST_ROWS;
     bool remove=toggle && list_index(xs,item)>=0;
     out->count=0;
-    if (!append && !remove) append_text(out->item[out->count++],sizeof out->item[0],0,item);
+    if (!append && !remove) list_push(out,item);
     for (int i=0;i<xs->count && out->count<cap;++i) {
-        if (remove && equal(xs->item[i],item)) continue;
+        if (remove && equal(list_text(xs,i),item)) continue;
         append_list(out,xs,i,i+1);
     }
     if (append) {
         if (out->count==capacity) overflow=1;
-        else append_text(out->item[out->count++],sizeof out->item[0],0,item);
+        else list_push(out,item);
     }
     return out;
 }
@@ -366,7 +366,7 @@ static void editor_keys(EditorRows *rows,Numbers values,bool *fresh) {
 #endif
     if (index < 0) index += list->count;
     if (index < 0 || index >= list->count) return NULL;
-    *slot = (Json){.kind=J_STRING, .text=list->item[index]};
+    *slot = (Json){.kind=J_STRING, .text=list_text(list,index)};
     return slot;
 }
 [[maybe_unused]] static Numbers join_numbers(Numbers a, Numbers b) {

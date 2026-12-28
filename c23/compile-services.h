@@ -240,7 +240,7 @@ static Expr sequence_op(Expr input,bool mapping,bool every) {
     int saved=bound;
     bool rows=input.type&ARRAY;
     bool words=input.type==WORDS;
-    bind(element,(Expr){rows?input.type&~ARRAY:STRING,rows?"row":words?"xs->word[idx]":"xs->item[idx]"},false);
+    bind(element,(Expr){rows?input.type&~ARRAY:STRING,rows?"row":words?"xs->word[idx]":"list_text(xs,idx)"},false);
     if (index)bind(index,(Expr){NUMBER,"idx"},false);
     Expr body=expression(0);
     bound=saved;need(")");
@@ -343,9 +343,8 @@ static void emit_maps(void) {
                     "for(int idx=0;idx<xs->count;++idx){if(idx)n=append_text(out,CAP,n,sep);"
                     "n=append_text(out,CAP,n,%s);}out[n]=0;return out;}\n",i,row_maps[i]);
             else
-                printf("static const List *map_labels%d(List *out,const List *xs){out->count=xs->count;"
-                    "for(int idx=0;idx<xs->count;++idx){int n=append_text(out->item[idx],sizeof out->item[idx],0,%s);"
-                    "out->item[idx][n]=0;}return out;}\n",i,row_maps[i]);
+                printf("static const List *map_labels%d(List *out,const List *xs){out->count=0;"
+                    "for(int idx=0;idx<xs->count;++idx)if(!list_push(out,%s))break;return out;}\n",i,row_maps[i]);
             continue;
         }
         if (row_sort[i]) {
@@ -357,8 +356,7 @@ static void emit_maps(void) {
         if (row_text[i]) {
             printf("static const List *map_strings%d(List *out,const Json *list){out->count=0;"
                    "for(const Json *row=list?list->first:NULL;row;row=row->next){"
-                   "if(out->count>=(int)(sizeof out->item/sizeof out->item[0])){overflow=1;break;}"
-                   "int n=append_text(out->item[out->count],256,0,%s);out->item[out->count++][n]=0;}"
+                   "if(!list_push(out,%s))break;}"
                    "return out;}\n",i,row_maps[i]);
             continue;
         }

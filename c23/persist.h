@@ -40,7 +40,7 @@ static bool persist_decode(Json *v, const PersistType *t, bool item) {
         while (*a && !equal(*a, v->text)) ++a;
         if (!*a) return false;
     }
-    int capacity = item ? (int)sizeof ((List *)0)->item[0] : CAP;
+    int capacity = item ? LIST_WIDTH : CAP;
     for (int j = 0; j < capacity; ++j)
         if (!v->text[j]) return true;
     return false;
@@ -83,8 +83,7 @@ int ex_persist_load(int i, const char *bytes, int size) {
             List *list = s->edit;
             list->count = 0;
             for (const Json *p = v->first; p; p = p->next) {
-                char *item = list->item[list->count++];
-                for (int k = 0; (item[k] = p->text[k]); ++k) {}
+                if (!list_push(list,p->text)) { overflow=0; return 0; }
             }
         } else *(Numbers *)s->edit = number_array(v);
     } else if (t->kind == J_STRING) copy_text(s->edit, v->text);
@@ -142,7 +141,7 @@ const char *ex_persist_json(int i) {
         json_emit(&w, '[');
         for (int j = 0; j < n; ++j) {
             if (j) json_emit(&w, ',');
-            if (t->kind == J_STRING) json_quote(&w, text->item[j]);
+            if (t->kind == J_STRING) json_quote(&w, list_text(text,j));
             else json_encode(&w, &(Json){.kind = t->kind, .number = numbers->items[j]}, 0);
         }
         json_emit(&w, ']');
