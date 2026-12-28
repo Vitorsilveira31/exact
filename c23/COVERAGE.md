@@ -726,6 +726,12 @@ reorders rows in one list and across columns. The comparison uses wheel
 input for the browser scroller. The standalone C23 test also exercises
 drag handoff from the sheet to its contents.
 
+The reporter is opt-in. Among the 117 generated headers for 39 original
+apps on Web, Linux and Android, only the three Sentry headers enabled
+`EX_SENTRY`. The [import tests](tests/imports.py) check that listing
+`local/reporter` alone leaves Hello unchanged and that calling
+`startReporting()` without the package fails compilation.
+
 Sentry uses an intercepted loopback receiver. The test records the UUID
 inputs used for the SDK receipts and supplies those inputs to C23 so
 the visible event IDs can be compared without editing the screenshots.

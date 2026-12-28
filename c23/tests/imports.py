@@ -143,6 +143,7 @@ class Imports(unittest.TestCase):
     def test_checkout_requires_reporter_package(self):
         # A function name alone cannot opt an app into the sample transport.
         text = (c23.parent / "apps/sentry/app.contract").read_text()
+        hello = (c23.parent / "apps/hello/app.contract").read_text()
         manifest = self.root / "app.json"
         for flags in ((), ("--web",), ("--target", "linux"), ("--target", "android")):
             with self.subTest(flags=flags):
@@ -150,9 +151,10 @@ class Imports(unittest.TestCase):
                 self.generate(text, *flags, refusal="local/reporter")
                 manifest.write_text('{"packages":["local/reporter"]}')
                 self.assertIn(b"#define EX_SENTRY 1", self.generate(text, *flags))
+                # A manifest entry without the resource must also stay inert.
+                self.assertNotIn(b"EX_SENTRY", self.generate(hello, *flags))
         manifest.unlink()
         self.generate(text, refusal="local/reporter")
-        hello = (c23.parent / "apps/hello/app.contract").read_text()
         self.assertNotIn(b"EX_SENTRY", self.generate(hello, "--web"))
 
     def test_cached_import(self):
