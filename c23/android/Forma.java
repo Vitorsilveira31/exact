@@ -77,12 +77,14 @@ final class Forma {
             if (!controlPalette) {
                 String tag = decode(Native.tag(i));
                 controlPalette = "progress".equals(tag) || "link".equals(tag) && linkUsesPalette(i)
+                        || "image".equals(tag) && (has(i, "-exact-tint-color")
+                            || !decode(Native.icon(i)).isEmpty() && !decode(Native.color(i)).isEmpty())
                         || "list".equals(tag) && "inset-grouped".equals(prop(i, "listStyle"));
             }
         }
         simpleColors = Native.modern() && !hasRoles();
         // plan_uses_android_palette also enables the platform palette for
-        // progress controls, LinkText and implicit grouped list roles.
+        // progress controls, image tints, LinkText and implicit grouped list roles.
         // These preserve the canvas layout and typography.
         boolean fixedPalette = simpleColors && !controlPalette;
         surface = fixedPalette ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;

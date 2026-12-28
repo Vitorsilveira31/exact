@@ -33,8 +33,9 @@ Apple Images use test connections installed before Activity startup.
 The image case delays one reply to verify cancellation, shares downloads
 across rows and tests native decoding, tint, scaling and removal. An HTTP
 503 from the failing image delivers `error` to the Contract, matching the
-Rust image event. Process
-Identity checks two refreshes without opening a connection.
+Rust image event. The [pixel comparison](../compare/README.md) checks
+four stages of this same interaction with both Android hosts.
+Process Identity checks two refreshes without opening a connection.
 Surface Meter checks pixels, taps, two-finger zoom and the unscaled level.
 Apple List holds the first page pending during search, tests the 300 ms
 delay and cancellation, then scrolls two synthetic pages of 30 rows each.

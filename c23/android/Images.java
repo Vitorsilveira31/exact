@@ -4,6 +4,11 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.graphics.Path;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -16,6 +21,7 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -111,8 +117,12 @@ final class Images {
         opts.inSampleSize = 1;
         while ((long)(opts.outWidth / opts.inSampleSize) * (opts.outHeight / opts.inSampleSize) > 2_000_000)
             opts.inSampleSize *= 2;
-        Bitmap result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
-        if (result == null) throw new IOException("Image decode failed");
+        Bitmap result = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes)),
+                (decoder, info, source) -> {
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM);
+                    if (opts.inSampleSize > 1) decoder.setTargetSampleSize(opts.inSampleSize);
+                });
         // Preserve the intrinsic size in logical pixels after downsampling.
         result.setDensity(DisplayMetrics.DENSITY_DEFAULT / opts.inSampleSize);
         return result;
@@ -196,7 +206,8 @@ final class Images {
                 String tint = forma.prop(node, "-exact-tint-color");
                 if (!decode(Native.icon(node)).isEmpty()) tint = decode(Native.color(node));
                 setImageTintList(tint.isEmpty() ? null : ColorStateList.valueOf(forma.color(node, tint)));
-                switch (forma.prop(node, "object-fit")) {
+                if (!decode(Native.icon(node)).isEmpty()) setScaleType(ScaleType.FIT_CENTER);
+                else switch (forma.prop(node, "object-fit")) {
                     case "cover": setScaleType(ScaleType.CENTER_CROP); break;
                     case "contain": setScaleType(ScaleType.FIT_CENTER); break;
                     case "none": setScaleType(ScaleType.CENTER); break;
@@ -219,8 +230,14 @@ final class Images {
             }
             setImageDrawable(null);
             if (key.isEmpty()) return;
-            if ("symbol:sf/star.fill".equals(key)) {
-                setImageResource(android.R.drawable.btn_star_big_on);
+            if ("symbol:sf/star.fill".equals(key) || "symbol:star-fill".equals(key)) {
+                // The Android canvas scales the Exact symbol in a square view box.
+                Path path = new Path();
+                Svg.pathData(path, "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z");
+                ShapeDrawable star = new ShapeDrawable(new PathShape(path, 24, 24));
+                star.setIntrinsicWidth(24);
+                star.setIntrinsicHeight(24);
+                setImageDrawable(star);
                 return;
             }
             Bitmap cached = decoded.get(key);
@@ -238,7 +255,14 @@ final class Images {
         }
 
         void complete(Bitmap data) {
-            if (data != null) setImageBitmap(data);
+            if (data != null) {
+                setImageBitmap(data);
+                // Match the Android canvas paint when scaling across a colour edge.
+                var paint = ((BitmapDrawable)getDrawable()).getPaint();
+                paint.setDither(false);
+                paint.setAntiAlias(true);
+                paint.setFilterBitmap(true);
+            }
             int event = data == null ? ERROR : LOAD;
             if ((Native.eventMask(node) & event) == 0) return;
             int current = generation;

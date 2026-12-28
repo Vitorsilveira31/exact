@@ -93,6 +93,8 @@ public final class C23Render {
         main.sockets = () -> { throw new AssertionError("unexpected socket"); };
         StudioFixture studio = new StudioFixture();
         if ("studio".equals(APP)) main.sockets = studio;
+        ImagesFixture photos = "apple-images".equals(APP) ? new ImagesFixture() : null;
+        if (photos != null) main.sockets = photos;
         controller.setup();
         try {
             ViewGroup content = main.findViewById(android.R.id.content);
@@ -100,6 +102,8 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if (photos != null) {
+                photos.exercise(root, requests, phase -> capture(phase, "Remote image: error"));
             } else if ("apple-navigation".equals(APP)) {
                 capture("initial", "0");
                 tap(root, "external");

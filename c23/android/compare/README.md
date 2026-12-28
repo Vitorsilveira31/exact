@@ -1,8 +1,8 @@
 # Compare Android rendering with the Rust host
 
-The test compares 124 states from Hello, Apple Tabs, Apple Alerts, Notes,
+The test compares 128 states from Hello, Apple Tabs, Apple Alerts, Notes,
 Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors,
-Forma Starter, Product Tabs, Apple Navigation and Apple Appearance.
+Forma Starter, Product Tabs, Apple Navigation, Apple Images and Apple Appearance.
 Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
@@ -32,7 +32,7 @@ EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compa
 The comparison uses one JNI library for the listed apps. The script asks
 `exact-core-link` which Kotlin palette, progress and link implementations
 each plan needs. It compiles each combination once. Product Tabs, Apple
-Navigation and Apple Appearance need dynamic colors. The other eleven
+Navigation, Apple Images and Apple Appearance need dynamic colors. The other eleven
 use the fixed palette.
 The script also reads each plan's Material font sizes and generates
 `WindowFont.kt` as in the upstream build. Rebuild the native library
@@ -43,6 +43,17 @@ creates the same catalogue as the upstream APK builder. Set
 `EXACT_ANDROID_TOOL` if the binary is outside the Contract compiler folder.
 Use `EXACT_CORE_LINK` to override the path to `exact-core-link`.
 Only the reference needs Rust and these tools.
+
+Apple Images uses the original `assets/sample.png` and
+[shared response data](../tests/PhotoData.java) for twelve rows.
+Eleven photos share a URL. The twelfth request stays pending while the
+gallery changes tint. The test then changes that request to the small
+image, verifies cancellation and removes the gallery. All four captures
+show the load event for the asset, the error message from HTTP 503,
+a 40 × 20 image with intrinsic dimensions and the filled star.
+The Rust reference uses Android's ImageStore and the real size and event
+callbacks. Each host decodes the image bytes independently. The comparison
+does not measure latency or exercise a live server.
 
 Apple Navigation checks the initial screen, changes the navigation bar
 mode twice, resets it and visits the detail screen twice. Each time,
@@ -176,7 +187,6 @@ lists the inputs or host features required for a meaningful comparison.
 
 | App | What the two hosts need to exercise |
 | --- | --- |
-| Apple Images | Use the bundled image and the same successful, slow and failed responses. Wait for intrinsic sizing, image callbacks and cancellation before capturing. |
 | Caltrain | Start from the same timetable and clock, advance the same ticks and mount the map and stack surfaces. Rust uses its own registered data source. |
 | Files | Supply the same directory, file contents and selection to both hosts. Enable the Rust field commands and list reveal support. |
 | Frame | Run the camera preview module with a reproducible feed, permission result and shutter state. |

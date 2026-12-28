@@ -441,6 +441,13 @@ public final class Main extends Activity {
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
+                if (view instanceof Material.CanvasLabel && aligned && w == WRAP_CONTENT
+                        && !forma.has(parent, "overflow")) {
+                    // The last glyph can extend past its advance. Clip at the
+                    // enclosing viewport, as the Android canvas does.
+                    container.setClipChildren(false);
+                    ((Material.CanvasLabel)view).allowOverhang = true;
+                }
                 if (view instanceof Fixture.Picture) w = height = WRAP_CONTENT;
                 if (playlist != null && view instanceof Player) height = 0;
                 if (book != null && !row && grow > 0) height = 0;
@@ -1032,6 +1039,7 @@ public final class Main extends Activity {
                 boolean body = forma.simpleColors && level == 0 && (usesBodyFont(i) || sectionTitle);
                 if (caption || painted) text = material.new Caption(caption);
                 else if (forma.simpleColors && (body || level > 0 || forma.has(i, "line-height") || forma.has(i, "opacity")
+                        || owner >= 0 && (Native.start(owner) != 0 || forma.has(owner, "align-items"))
                         || forma.has(i, "letter-spacing") || forma.has(i, "text-decoration-line")
                         || forma.has(i, "text-decoration")))
                     text = material.new CanvasLabel();

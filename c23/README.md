@@ -31,7 +31,7 @@ behavior. For Android apps with custom operations or drawing, see
 | [Linux opening and resize](COVERAGE.md#linux) | 24 | 192/192 |
 | [Linux Fieldbook workspace](desktop/README.md#fieldbook) | 1 | 16/16 |
 | [Linux Surface Terminal](desktop/README.md#surface-terminal) | 1 | 20/20 |
-| [Android in Robolectric](android/compare/README.md) | 14 | 124/124 |
+| [Android in Robolectric](android/compare/README.md) | 15 | 128/128 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
 matched **172 of 172** frames across eleven apps with normal redraws.
@@ -291,10 +291,10 @@ provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
 Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple Gestures, Apple List,
 Apple Text, Apple Vectors, Apple Appearance, Forma Starter, Product Tabs,
-Apple Navigation, Notes and Studio against the Kotlin renderer and Rust JNI.
-All fourteen matched in 124 states, including the keyboard
+Apple Images, Apple Navigation, Notes and Studio against the Kotlin renderer and Rust JNI.
+All fifteen matched in 128 states, including the keyboard
 and autofill settings on visible native fields. See the
-[eleven other Android apps](android/compare/README.md#apps-awaiting-a-visual-comparison)
+[ten other Android apps](android/compare/README.md#apps-awaiting-a-visual-comparison)
 that pass both compiler checks and still need a visual comparison.
 
 The examples target checks every top-level application except the three

@@ -25,7 +25,9 @@ class RustRender {
         activity.setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar)
         controller.setup()
         val dm = activity.resources.displayMetrics
-        val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
+        val photos = if (APP == "apple-images") ImageRun() else null
+        val transport = HttpTransport({ photos ?: error("No HTTP") }, false)
+        val images = ImageStore(activity, activity.assets, transport, { it }) { photos?.ready() }
         val scene = SceneState()
         var dialogs = emptyList<ExactDialogHost.DialogSpec>()
         scene.dialogTailHook = { buf ->
@@ -37,14 +39,14 @@ class RustRender {
         }
         val measurer = TextMeasurer(dm.density)
         val planFile = File(checkNotNull(System.getProperty("plan")))
-        if (APP == "apple-vectors") {
+        if (APP == "apple-vectors" || photos != null) {
             // Robolectric has no application APK here. Attach the same
             // baked catalogue that the upstream Android packager supplies.
-            val path = planFile.resolveSibling("vectors.apk")
+            val path = planFile.resolveSibling(if (photos == null) "vectors.apk" else "images.apk")
             val assets = activity.assets
             val add = android.content.res.AssetManager::class.java.getMethod("addAssetPath", String::class.java)
             check(add.invoke(assets, path.absolutePath) as Int != 0)
-            assets.open("vectors.bin").use { check(it.read() != -1) }
+            assets.open(if (photos == null) "vectors.bin" else "app_assets/sample.png").use { check(it.read() != -1) }
         }
         val vectors = ExactVectorRenderer(activity.assets)
         val theme = ExactThemeState()
@@ -56,6 +58,7 @@ class RustRender {
         var fields: ExactFieldHost? = null
         try {
             theme.bootSession(handle, palette)
+            photos?.bind(images, scene, handle)
             lateinit var canvas: ExactCanvasView
             val settlements = ArrayDeque<() -> Unit>()
             canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
@@ -92,7 +95,7 @@ class RustRender {
             canvas.requestFocus()
             layout(surface)
 
-            fun syncScene(phase: String, changed: Boolean = true) {
+            fun syncScene(phase: String, changed: Boolean? = true) {
                 var count = 0
                 var measureList = APP == "apple-list" && phase == "loaded"
                 while (true) {
@@ -112,11 +115,13 @@ class RustRender {
                     scene.applyDelta(delta)
                     canvas.onSceneUpdated()
                     check(Native.acknowledgeDelta(handle, flight, scene.revision, scene.generation))
+                    if (photos != null)
+                        syncSceneImageDemands(scene, images, dm.density, WIDTH.toFloat(), HEIGHT.toFloat())
                 }
                 while (settlements.isNotEmpty()) settlements.removeFirst().invoke()
                 val error = Native.lastError(handle)
                 check(error.isEmpty()) { error }
-                check((count > 0) == changed) { "Unexpected scene delta count $count for $phase" }
+                check(changed == null || (count > 0) == changed) { "Unexpected scene delta count $count for $phase" }
             }
 
             fun capture(phase: String, label: String, changed: Boolean = true, afterDraw: Runnable? = null) {
@@ -153,6 +158,10 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (photos != null) {
+                photos.exercise(handle, scene, canvas, images, ::syncScene, ::press) {
+                    capture(it, "Remote image: error", false)
+                }
             } else if (APP == "apple-navigation") {
                 fun link(tag: String): String? {
                     val node = scene.nodes.values.single { it.testId == tag }
@@ -511,7 +520,7 @@ class RustRender {
             fields?.destroy()
             controller.pause().stop().destroy()
             images.shutdown()
-            Native.destroy(handle)
+            if (photos == null) Native.destroy(handle) else photos.close(handle)
         }
     }
 }

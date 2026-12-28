@@ -1,6 +1,5 @@
 package dev.exact.c23;
 
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
 import android.view.View;
@@ -23,6 +22,7 @@ import java.util.function.BooleanSupplier;
 import org.robolectric.shadows.ShadowLooper;
 
 import static dev.exact.c23.ModernFixture.displayed;
+import static capture.PhotoData.*;
 import static dev.exact.c23.Widgets.*;
 import static org.junit.Assert.*;
 
@@ -45,31 +45,12 @@ final class ImagesFixture implements Streams.Factory {
     private final byte[] small = png(40, 20), large = png(320, 160);
     private volatile String bad;
 
-    private static byte[] png(int width, int height) {
-        Bitmap b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        b.eraseColor(Color.BLACK);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertTrue(b.compress(Bitmap.CompressFormat.PNG, 100, out));
-        b.recycle();
-        return out.toByteArray();
-    }
-
     private static InputStream response(int code, byte[] body) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         String head = "HTTP/1.1 " + code + " Reply\r\nContent-Length: " + body.length + "\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.US_ASCII));
         out.write(body);
         return new ByteArrayInputStream(out.toByteArray());
-    }
-
-    private static byte[] rows() {
-        StringBuilder json = new StringBuilder("[");
-        for (int i = 0; i < 12; i++) {
-            if (i != 0) json.append(',');
-            json.append("{\"id\":").append(i).append(",\"url\":\"http://127.0.0.1:1/")
-                    .append(i == 11 ? "slow" : "image").append("\"}");
-        }
-        return json.append(']').toString().getBytes(StandardCharsets.UTF_8);
     }
 
     @Override public Socket create() {
@@ -116,6 +97,14 @@ final class ImagesFixture implements Streams.Factory {
     }
 
     void exercise(View root, BlockingQueue<Reply> requests) throws Exception {
+        exercise(root, requests, phase -> {});
+    }
+
+    interface Capture {
+        void draw(String phase) throws Exception;
+    }
+
+    void exercise(View root, BlockingQueue<Reply> requests, Capture capture) throws Exception {
         assertTrue(Native.modern());
         ImageView first = (ImageView)awaitTag(root, "photo-0");
         ImageView last = root.findViewWithTag("photo-11");
@@ -123,7 +112,9 @@ final class ImagesFixture implements Streams.Factory {
         ImageView asset = root.findViewWithTag("asset");
         ImageView symbol = root.findViewWithTag("symbol");
         waitFor(() -> first.getDrawable() != null && natural.getDrawable() != null
-                && asset.getDrawable() != null && slow.getCount() == 0);
+                && asset.getDrawable() != null && slow.getCount() == 0
+                && ModernFixture.find(root, "Bundled image loaded") != null
+                && ModernFixture.find(root, "Remote image: error") != null);
         resize((View)root.getParent(), 402, 920);
         assertEquals(dp(root, 40), natural.getWidth());
         assertEquals(dp(root, 20), natural.getHeight());
@@ -148,8 +139,10 @@ final class ImagesFixture implements Streams.Factory {
             assertEquals(Color.BLUE, photo.getImageTintList().getDefaultColor());
         }
         assertNull(root.findViewWithTag("photo-12"));
+        capture.draw("loaded");
         tap(root, "cache");
         assertEquals(Color.RED, first.getImageTintList().getDefaultColor());
+        capture.draw("tinted");
         tap(root, "repoint");
         waitFor(() -> cancelled.getCount() == 0 && last.getDrawable() != null);
         assertSame(((BitmapDrawable)natural.getDrawable()).getBitmap(), ((BitmapDrawable)last.getDrawable()).getBitmap());
@@ -157,11 +150,13 @@ final class ImagesFixture implements Streams.Factory {
         assertEquals(1, shared.get());
         displayed(root, "Bundled image loaded");
         displayed(root, "Remote image: error");
+        capture.draw("repointed");
         tap(root, "retire");
         assertNull(root.findViewWithTag("photo-0"));
         assertNull(root.findViewWithTag("photo-11"));
         assertNull(first.getDrawable());
         assertNull(last.getDrawable());
+        capture.draw("retired");
         assertTrue(requests.isEmpty());
     }
 }

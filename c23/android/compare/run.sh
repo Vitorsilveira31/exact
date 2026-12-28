@@ -19,7 +19,7 @@ out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
 java="$out/java"
 mkdir "$java"
-apps=(apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+apps=(apple-images apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
@@ -67,13 +67,14 @@ compile_host() {
             FieldLengthStub.kt|ExactPredictiveBackStub.kt|ExactVideoControlsStub.kt|PlaybackServiceStub.kt|\
             RouteSheetsStub.kt|WindowSchemeStub.kt|LayoutPanStub.kt|\
             ExactDialogHostStub.kt|KeyboardMotionStub.kt|NodeViewsStub.kt|\
+            ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
             ImageDataStub.kt|FrameTabsStub.kt|OptionGroupsStub.kt|OptionLinesStub.kt) continue;;
         esac
         if [[ ${path%/*} == "$src" ]]; then
             sources+=("$path")
         else
             case $path in
-                */symbols/ExactSymbolRenderer.kt|*/links/ExactExternalLink.kt|\
+                */images/*.kt|*/symbols/ExactSymbolRenderer.kt|*/links/ExactExternalLink.kt|\
                 */vectors/ExactVectorRenderer.kt|*/text/TextDecoration.kt|\
                 */scroll/SceneOverflow.kt|*/scroll/WheelScroll.kt|*/scroll/ScrollSnap.kt|\
                 */dialogs/RouteSheets.kt|*/scheme/WindowScheme.kt|*/pan/LayoutPan.kt|\
@@ -86,13 +87,13 @@ compile_host() {
     kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
     "${kotlin[@]}" -cp "$sdk:$stdlib" "${sources[@]}" -d "$host"
     javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
-        "$here"/{SurfaceCapture,C23Render}.java
+        "$here"/{SurfaceCapture,C23Render}.java "$here/../tests/PhotoData.java"
 
     classpath="$sdk:$stdlib:$host:$test"
     for lib in "$deps"/*.jar; do
         [[ $lib == *android-all-* ]] || classpath="$classpath:$lib"
     done
-    "${kotlin[@]}" -cp "$classpath" -Xfriend-paths="$host" "$here/RustRender.kt" -d "$test"
+    "${kotlin[@]}" -cp "$classpath" -Xfriend-paths="$host" "$here"/{RustRender,ImageRun}.kt -d "$test"
 }
 
 render() {
@@ -118,6 +119,11 @@ for app in "${apps[@]}"; do
         mkdir "$dir/assets"
         "$android_tool" bake-vectors "$dir/app.plan" "$dir/assets/vectors.bin"
         "$JAVA_HOME/bin/jar" --create --file "$dir/vectors.apk" --no-manifest -C "$dir" assets
+    fi
+    if [[ $app == apple-images ]]; then
+        mkdir -p "$dir/assets/app_assets"
+        cp "$root/apps/$app/assets/sample.png" "$dir/assets/app_assets/"
+        "$JAVA_HOME/bin/jar" --create --file "$dir/images.apk" --no-manifest -C "$dir" assets
     fi
     "$root/c23/build/contract" --target android "$source" > "$dir/app.h"
     "${CC:-cc}" -std=c23 -shared -fPIC -I"$root/c23" -I"$dir" -I"$java" \

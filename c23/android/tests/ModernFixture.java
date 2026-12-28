@@ -25,7 +25,7 @@ final class ModernFixture {
         return v;
     }
 
-    private static TextView find(View view, String text) {
+    static TextView find(View view, String text) {
         if (view.getVisibility() != View.VISIBLE) return null;
         if (view instanceof TextView && text.contentEquals(((TextView)view).getText())) return (TextView)view;
         if (view instanceof ViewGroup) {
