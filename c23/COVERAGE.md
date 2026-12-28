@@ -1291,11 +1291,11 @@ The test checks painted pixels before capturing the initial state. It
 changes the level, sends a two-finger pinch, verifies tap count and zoom,
 then resizes the viewport for the second capture at each width.
 The C23 surface draws directly to a canvas. The Rust reference uses a
-WebGPU worker. The separate Surface Terminal reference failed to start
-a Rust thread in this browser, so it has no matched pairs. The
-`wasm32-unknown-unknown` build calls `std::thread::spawn` in
-`apps/surface-terminal/src/source.rs`. Enabling cross-origin isolation
-and SharedArrayBuffer produced the same unsupported operation error.
+WebGPU worker. The [Surface Terminal check](tests/terminal-controls.mjs)
+opened four C23 panes with 10,000 lines each. All four Rust panes failed at
+`std::thread::spawn` on `wasm32-unknown-unknown`, even with cross-origin isolation.
+After closing both panes at each width, six pairs of controls matched.
+These pairs are excluded from the totals. Use `--require-panels` to fail on startup errors.
 
 SDUI Demo uses the original demo client and the companion server from
 the Rust repository. Build the server once from the repository root.
