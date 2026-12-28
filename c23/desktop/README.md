@@ -95,6 +95,12 @@ the move actions. The original list has twelve rows. GTK mounts those
 rows together and scrolls at the edges while dragging. Pinching uses
 GTK's zoom gesture. The tests inject zoom events without a touch panel.
 
+The original swipe card has a 64 px recognition threshold (`knee`)
+and a 110 px motion target (`commit`). GTK restores the authored position
+on release and dispatches the recognized swipe to the contract. Android
+and Web keep the committed translation. GTK resolves percentage knees
+against the allocated width at the start of each drag.
+
 ### Compare the native windows
 
 For a visual check, build the same app with both toolchains. Use trusted
@@ -244,6 +250,11 @@ with `--offline` at both scales and repeat with `--full-redraw`.
   clicks Save, returns to the list and reopens the edited item.
   Both processes start with separate empty data directories. Use
   `--offline --reduced-motion` and both scales.
+* `--interact apple-gestures` drags the first card by +125, −120, −80
+  and +80 logical pixels. Each drag should increment the count and
+  change the indicated direction. The two shorter drags exercise
+  recognition before reaching the motion target. Use
+  `--offline --reduced-motion` and both scales.
 
 The first Apple Tabs detail frame exposed two Back buttons in C23.
 The extra control and the title-bar styling accounted for 13,830
@@ -255,12 +266,13 @@ The header keeps its authored layout. Standalone vector symbols without
 dimensions use the 34 px Adwaita row size. Their paths are recorded
 at logical size before rasterization at the requested scale.
 
-| Post-click frames, both themes and scales | Default | Full redraw | RGB pixels per mode |
+| Frames after interaction, both themes and scales | Default | Full redraw | RGB pixels per mode |
 | --- | ---: | ---: | ---: |
 | Apple Tabs | 28/28 | 28/28 | 18,144,000 |
 | Apple Navigation | 8/8 | 8/8 | 5,184,000 |
 | Notes | 16/16 | 16/16 | 10,368,000 |
-| All eight examples | 126/132 | 132/132 | 94,940,100 |
+| Apple Gestures | 16/16 | 16/16 | 10,368,000 |
+| All nine examples | 142/148 | 148/148 | 105,308,100 |
 
 The 125 differing pixels in the default run were confined to Tier2
 Text. The totals exclude opening and

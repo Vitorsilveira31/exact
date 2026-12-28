@@ -197,7 +197,8 @@ static int scroll_text_width(int row, int width) {
 // background later rounds twice where a line crosses a glyph.
 static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
     bool plain = GPOINTER_TO_INT(data);
-    if (plain && gtk_widget_get_scale_factor(w) == 1) return FALSE;
+    if (plain && gtk_widget_get_scale_factor(w) == 1 && !g_object_get_data(G_OBJECT(w), "record-glyphs"))
+        return FALSE;
     GtkLabel *label = GTK_LABEL(w);
     if (gtk_label_get_use_markup(label) || gtk_widget_has_focus(w) ||
         gtk_label_get_selection_bounds(label, NULL, NULL)) return FALSE;
@@ -229,6 +230,9 @@ static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
         // at device scale can clip the top of capitals or the descenders.
         cairo_surface_t *glyphs = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
         cairo_t *recorder = cairo_create(glyphs);
+        // At 1x the recorded card glyphs blend against their moving
+        // backdrop once, avoiding a second rounding on overlapping ink.
+        if (gtk_widget_get_scale_factor(w) == 1) layer_background(recorder, dest);
         render_document_text(w, recorder, layout, x - box.x + overhang, y - box.y, overhang);
         cairo_destroy(recorder);
         cairo_set_source_surface(cr, glyphs, 0, 0);

@@ -78,9 +78,22 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
 
                 def exercise(steps, current, other):
                     previous = frames[current]
-                    for name, x, y in steps:
-                        xdo("mousemove", "--window", window, str(x * scale), str(y * scale),
-                            "click", "1", *away)
+                    for name, x, y, *distance in steps:
+                        def move(left):
+                            xdo("mousemove", "--window", window, str(left * scale), str(y * scale))
+
+                        if distance:
+                            move(x)
+                            xdo("mousedown", "1")
+                            try:
+                                for k in range(1, 11):
+                                    move(x + round(distance[0] * k / 10))
+                                    sleep(0.02)
+                            finally:
+                                xdo("mouseup", "1", *away)
+                        else:
+                            xdo("mousemove", "--window", window, str(x * scale), str(y * scale),
+                                "click", "1", *away)
                         if repaint:
                             resize(other)
                             stable_frame(window, other, None)
@@ -114,6 +127,12 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                               ("saved", 440, 401), ("home", 90, 401),
                               ("cover", 270, 450), ("uncover", 270, 140),
                               ("back", 42, 25)], "opening", size)
+                elif interact == "apple-gestures":
+                    # The last two swipes cross the 64 px knee but stay
+                    # short of the 110 px motion target. Each changes the count.
+                    exercise([("right", 250, 140, 125), ("left", 250, 140, -120),
+                              ("short-left", 250, 140, -80), ("short-right", 250, 140, 80)],
+                             "opening", size)
                 elif interact == "notes":
                     exercise([("detail", 270, 87)], "opening", size)
                     xdo("mousemove", "--window", window, str(120 * scale), str(67 * scale), "click", "1")
@@ -176,8 +195,8 @@ def main():
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
                                                "apple-vectors", "apple-appearance", "apple-tabs",
-                                               "apple-navigation", "notebook", "notes"),
-                        help="exercise the original example's buttons and compare every step")
+                                               "apple-navigation", "notebook", "notes", "apple-gestures"),
+                        help="exercise the original example's controls and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",
                         help="render the full client area in both GTK hosts without extra resizes")

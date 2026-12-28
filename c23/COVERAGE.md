@@ -24,9 +24,9 @@ All 290 first frames matched in Chromium. The engine survey also matched
 adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
-matched 136 GTK window pairs at startup and after resizing. A separate
-Linux click test matched 126 of 132 frames with normal redraws. Both
-hosts matched all 132 when asked to repaint the whole window.
+matched 144 GTK window pairs at startup and after resizing. A separate
+Linux interaction test matched 142 of 148 frames with normal redraws.
+Both hosts matched all 148 when asked to repaint the whole window.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
 On Android, 64 states from eight apps matched in Robolectric.
@@ -1333,6 +1333,7 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | apple-appearance | 4/4 |
 | apple-fields | 4/4 |
 | apple-images | 4/4 |
+| apple-gestures | 4/4 |
 | apple-list (offline) | 4/4 |
 | apple-navigation | 4/4 |
 | apple-tabs (offline) | 4/4 |
@@ -1346,7 +1347,7 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | studio (offline) | 4/4 |
 | product-tabs (shared icon, reduced motion) | 4/4 |
 
-All **68 of 68** pairs matched under the listed conditions.
+All **72 of 72** pairs matched under the listed conditions.
 Apple List and Apple Tabs used `--offline` to block IP sockets in both
 clients. These comparisons cover the failure screens. Loaded data still
 needs a paired check. The Linux host now preserves the initial size of
@@ -1374,8 +1375,8 @@ captures stayed identical across runs. The Rust captures at 190 and
 270 pt changed on a single scan line at y=347.
 These post-click samples are outside the table.
 
-All **68 additional comparisons** at `--scale 2` matched for the same
-17 apps. Together the 136 pairs compare 141,417,900 RGB pixels.
+All **72 additional comparisons** at `--scale 2` matched for the same
+18 apps. Together the 144 pairs compare 149,736,600 RGB pixels.
 [Notes](desktop/README.md#notes) opens the two original local rows.
 Navigation Forms keeps the tabs below the viewport-filling pane. Studio
 uses the intrinsic width of the entry and the block layout of its main
@@ -1386,19 +1387,20 @@ exposed differences in text and SVG rendering in Apple Appearance and
 Apple Vectors. The C23 host now uses device-scale text rendering and
 the system librsvg library for the affected artwork.
 
-The [click comparisons](desktop/README.md#compare-clicks) keep the
+The [interaction comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
 Apple Vectors matched 16/16, Apple Appearance 20/20, Apple Tabs 28/28,
 Apple Navigation 8/8, Product Tabs 16/16, Forma Starter 16/16, Notes
-16/16 and Tier2 Text 6/12. The two navigation sequences exposed a second Back control,
-a stretched checkmark and an extra horizontal layout on the detail page.
+16/16, Apple Gestures 16/16 and Tier2 Text 6/12. The two navigation
+sequences exposed a second Back control, a stretched checkmark and
+an extra horizontal layout on the detail page.
 The GTK host now keeps a single title-bar Back button and respects the
-declared layout. The direct comparison was **126/132**. The six differing
-frames contain 125 differing RGB pixels across 94,940,100 tested pixels,
+declared layout. The direct comparison was **142/148**. The six differing
+frames contain 125 differing RGB pixels across 105,308,100 tested pixels,
 all on text edges in Tier2 Text. Limiting pointer redraws on native
 buttons to the face or symbol resolved the 626 shadow pixels in Forma
 Starter. Keyboard focus still requests a full button redraw.
-With `--full-redraw` on both GTK hosts, all **132/132** matched without
+With `--full-redraw` on both GTK hosts, all **148/148** matched without
 an intervening resize. That option changes repaint cost. The comparison
 keeps incremental redraws as its default. In a separate 1× comparison
 of Tier2 Text at 190, 270 and 330 pt, the C23 pixels on the disputed

@@ -6,10 +6,132 @@ typedef struct {
     guint timeout;
     double x, y, scale, height;
     double start_x, start_y, start_scale, start_height, start_scroll;
-    double press_x, press_y, dx, dy, vx, vy, vs;
+    double press_x, press_y, dx, dy, vx, vy, vs, knee;
     guint32 stamp;
-    bool down, moved, held, zoom;
+    bool down, moved, held, zoom, shrink;
 } CardGesture;
+
+// In a vertical flex column a gesture overlay may shrink to the natural
+// height of its labels. Keep the authored height as its preferred size.
+typedef GtkOverlay ExactCardFrame;
+typedef GtkOverlayClass ExactCardFrameClass;
+G_DEFINE_TYPE(ExactCardFrame, exact_card_frame, GTK_TYPE_OVERLAY)
+
+static void card_height(GtkWidget *w, int width, int *minimum, int *natural) {
+    CardGesture *g = g_object_get_data(G_OBJECT(w), "card-gesture");
+    if (!g) { *minimum = *natural = 0; return; }
+    if (width <= 0) gtk_widget_get_preferred_height(g->box, minimum, natural);
+    else gtk_widget_get_preferred_height_for_width(g->box, width, minimum, natural);
+    *natural = MAX(1, lround(g->height));
+    *minimum = MIN(*minimum, *natural);
+}
+
+static void card_minimum(GtkWidget *w, int *minimum, int *natural) {
+    card_height(w, -1, minimum, natural);
+}
+
+static void exact_card_frame_class_init(ExactCardFrameClass *klass) {
+    GtkWidgetClass *wc = GTK_WIDGET_CLASS(klass);
+    wc->get_preferred_height = card_minimum;
+    wc->get_preferred_height_for_width = card_height;
+}
+
+static void exact_card_frame_init(ExactCardFrame *g) { (void)g; }
+
+// GTK3 floors the position of a centered row. Round to the nearest
+// device-independent pixel like the native scene.
+static void align_card_row(GtkWidget *w, GtkAllocation *a, gpointer data) {
+    (void)data;
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    GtkAllocation area;
+    gtk_widget_get_allocation(parent, &area);
+    int slack = area.height - a->height;
+    if (slack > 0 && slack % 2 && a->y == area.y + slack / 2) {
+        GtkAllocation aligned = *a;
+        aligned.y++;
+        gtk_widget_size_allocate(w, &aligned);
+    }
+}
+
+// Background::apply in host/linux/src/desktop/native.rs applies the same
+// fill to GTK's undershoot at either end of a scrollable area. Composite
+// its rounded edge onto the frame once in Cairo, as on the GTK 4 host.
+static gboolean card_undershoot(GtkWidget *w, cairo_t *dest, gpointer data) {
+    GtkAdjustment *axis = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+    double offset = gtk_adjustment_get_value(axis);
+    bool top = offset > gtk_adjustment_get_lower(axis);
+    bool bottom = offset + gtk_adjustment_get_page_size(axis) < gtk_adjustment_get_upper(axis);
+    if (!top && !bottom) return FALSE;
+    int i = GPOINTER_TO_INT(data);
+    GdkRGBA color;
+    if (!paint_color(i, property(i, "background-color"), &color)) return FALSE;
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    int edge = MIN(40, height); // GtkScrolledWindow UNDERSHOOT_SIZE, in logical pixels
+    int radius = pixels(property(i, "border-radius"));
+    cairo_surface_t *layer = paint_layer(width, edge, gtk_widget_get_scale_factor(w));
+    for (int k = 0; k < 2; ++k) {
+        if (!(k ? bottom : top)) continue;
+        cairo_save(dest);
+        if (k) cairo_translate(dest, 0, height - edge);
+        cairo_t *cr = layer ? cairo_create(layer) : dest;
+        bool composed = layer && layer_background(cr, dest);
+        if (layer && !composed) {
+            cairo_destroy(cr);
+            cr = dest;
+        }
+        native_outline(cr, width, edge, radius);
+        gdk_cairo_set_source_rgba(cr, &color);
+        cairo_fill(cr);
+        if (composed) {
+            paint_composed(dest, layer, width, edge);
+            cairo_destroy(cr);
+        }
+        cairo_restore(dest);
+    }
+    if (layer) cairo_surface_destroy(layer);
+    return FALSE;
+}
+
+static void card_child(GtkWidget *w, int i) {
+    // The worker measures a single caption at 1.5em. Moving labels
+    // are recorded at logical size, including on a 1x display.
+    if (GTK_IS_LABEL(w) && ex_font_size(i) > 0 && !ex_height(i) && !*property(i, "line-height") &&
+        !*property(i, "min-height") && !*property(i, "line-clamp")) {
+        int width;
+        gtk_widget_get_size_request(w, &width, NULL);
+        gtk_widget_set_size_request(w, width, MIN(34, (ex_font_size(i) * 3 + 1) / 2));
+        g_object_set_data(G_OBJECT(w), "record-glyphs", GINT_TO_POINTER(1));
+        gtk_label_set_yalign(GTK_LABEL(w), .5);
+    }
+    if (ex_kind(i) == EX_ROW && gtk_widget_get_valign(w) == GTK_ALIGN_CENTER)
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(align_card_row), NULL);
+    if ((GTK_IS_BOX(w) || (GTK_IS_BUTTON(w) && ex_rich_button(i))) &&
+        !g_object_get_data(G_OBJECT(w), "rounded-fill") && *property(i, "background-color") &&
+        pixels(property(i, "border-radius")) > 0 && !*property(i, "border-width") && !*property(i, "border") &&
+        !*property(i, "background-image") && !*property(i, "box-shadow") &&
+        !*property(i, "filter") && !*property(i, "transition")) {
+        GtkWidget *target = w;
+        if (!strcmp(ex_tag(i), "scroll")) {
+            // Rust styles the scroller itself, including the GTK undershoot.
+            // Keep the rounded fill on the fixed frame while the text moves.
+            target = g_object_get_data(G_OBJECT(w), "frame");
+            GtkWidget *viewport = gtk_widget_get_parent(w);
+            if (!GTK_IS_SCROLLED_WINDOW(target) || !GTK_IS_VIEWPORT(viewport)) return;
+            g_signal_connect_after(target, "draw", G_CALLBACK(card_undershoot), GINT_TO_POINTER(i));
+            GtkCssProvider *provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_data(provider, "scrolledwindow,viewport,undershoot {background:transparent;}",
+                                            -1, NULL);
+            gtk_style_context_add_provider(gtk_widget_get_style_context(viewport), GTK_STYLE_PROVIDER(provider),
+                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+            gtk_style_context_add_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider),
+                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+            g_object_unref(provider);
+        }
+        g_signal_connect(target, "draw", G_CALLBACK(rounded_fill), GINT_TO_POINTER(i));
+        g_object_set_data(G_OBJECT(w), "rounded-fill", GINT_TO_POINTER(1));
+        apply_theme(w, i);
+    }
+}
 
 static bool accepts(CardGesture *g, int kind) {
     return (g->mask & (1 << kind)) != 0;
@@ -18,6 +140,17 @@ static bool accepts(CardGesture *g, int kind) {
 static double gesture_option(CardGesture *g, const char *key, double fallback) {
     const char *p = strstr(property(g->i, "gesture"), key);
     return p ? g_ascii_strtod(p + strlen(key), NULL) : fallback;
+}
+
+// GestureProgram::measure resolves a percent knee once per drag, before
+// the dragged box moves. The threshold and the rubber band share it.
+static double swipe_threshold(CardGesture *g) {
+    const char *knee = strstr(property(g->i, "gesture"), "knee=");
+    if (!knee) return 64;
+    char *end;
+    double distance = g_ascii_strtod(knee + 5, &end);
+    if (!isfinite(distance) || distance <= 0) return 64;
+    return *end == '%' ? gtk_widget_get_allocated_width(g->frame) * distance / 100 : distance;
 }
 
 static int detent_points(CardGesture *g, double *points, int cap) {
@@ -56,7 +189,12 @@ static gboolean position_card(GtkOverlay *overlay, GtkWidget *child, GdkRectangl
 }
 
 static void show_card(CardGesture *g) {
-    if (accepts(g, EX_HEIGHT_RELEASE)) gtk_widget_set_size_request(g->frame, -1, lround(g->height));
+    if (accepts(g, EX_HEIGHT_RELEASE)) {
+        int h = lround(g->height);
+        // Keep live drags and expanded detents at their resolved height.
+        if (g->shrink && !g->down && h <= gesture_option(g, "min=", 0)) h = -1;
+        gtk_widget_set_size_request(g->frame, -1, h);
+    }
     gtk_widget_queue_allocate(g->frame);
     gtk_widget_queue_draw(g->frame);
 }
@@ -124,6 +262,7 @@ static gboolean card_down(GtkWidget *w, GdkEventButton *event, gpointer data) {
     g->start_x = g->x;
     g->start_y = g->y;
     g->start_height = g->height;
+    if (accepts(g, EX_SWIPE_LEFT) || accepts(g, EX_SWIPE_RIGHT)) g->knee = swipe_threshold(g);
     g->stamp = event->time;
     if (accepts(g, EX_DETENT_RELEASE)) {
         GtkAdjustment *a = sheet_adjustment(g);
@@ -166,9 +305,8 @@ static void move_card(CardGesture *g, double x, double y, guint32 time) {
         g->y = CLAMP(next, points[0], points[n-1]);
         g->y += resistance * (next - g->y);
     } else if (accepts(g, EX_SWIPE_LEFT) || accepts(g, EX_SWIPE_RIGHT)) {
-        double knee = gesture_option(g, "knee=", 64);
         if (!accepts(g, dx < 0 ? EX_SWIPE_LEFT : EX_SWIPE_RIGHT) || fabs(dx) < fabs(dy)) dx = 0;
-        g->x = CLAMP(dx, -knee, knee);
+        g->x = CLAMP(dx, -g->knee, g->knee);
         g->x += (dx - g->x) * resistance;
     } else if (accepts(g, EX_TRANSFORM_RELEASE) || g->held) {
         g->x = g->start_x + dx;
@@ -211,7 +349,9 @@ static gboolean card_up(GtkWidget *w, GdkEventButton *event, gpointer data) {
         }
     } else if (g->moved && accepts(g, EX_TRANSFORM_RELEASE)) kind = EX_TRANSFORM_RELEASE;
     else if (g->held && g->moved) kind = EX_PAN_RELEASE;
-    else if (fabs(g->dx) > fabs(g->dy) && fabs(g->dx) >= gesture_option(g, "commit=", 110))
+    // host/linux/src/desktop/gesture.rs restores the authored position
+    // before dispatch. The commit target is independent of recognition.
+    else if (g->moved && g->knee > 0 && fabs(g->dx) > fabs(g->dy) && fabs(g->dx) >= g->knee)
         kind = g->dx < 0 ? EX_SWIPE_LEFT : EX_SWIPE_RIGHT;
     if (kind) emit_card(g, kind);
     else sync_card(g);
@@ -271,7 +411,11 @@ static GtkWidget *gesture_card(GtkWidget *body, int i) {
     CardGesture *g = g_new0(CardGesture, 1);
     g->i = i;
     g->mask = ex_gesture_mask(i);
-    g->frame = gtk_overlay_new();
+    g->shrink = ex_parent(i) == 0 && ex_kind(0) == EX_COLUMN && ex_full_height(0) &&
+                !*property(i, "flex-shrink") && !*property(i, "min-height") &&
+                (ex_height(i) || (accepts(g, EX_HEIGHT_RELEASE) && pixels(property(i, "height"))));
+    if (g->shrink) g_object_set_data(G_OBJECT(widgets[0]), "card-column", GINT_TO_POINTER(1));
+    g->frame = g->shrink ? g_object_new(exact_card_frame_get_type(), NULL) : gtk_overlay_new();
     g->box = gtk_event_box_new();
     gtk_container_add(GTK_CONTAINER(g->frame), gtk_box_new(GTK_ORIENTATION_VERTICAL, 0));
     gtk_container_add(GTK_CONTAINER(g->box), body);
@@ -582,6 +726,14 @@ static GtkWidget *gesture_frame(GtkWidget *w, int i) {
 
 static void update_gesture(GtkWidget *w, int i) {
     CardGesture *g = g_object_get_data(G_OBJECT(w), "card-gesture");
+    if (widgets[0] && g_object_get_data(G_OBJECT(widgets[0]), "card-column")) {
+        if (!g_object_get_data(G_OBJECT(w), "card-ready")) {
+            if (g && g->shrink)
+                gtk_widget_set_size_request(g->frame, ex_width(i) ? ex_width(i) : -1, -1);
+            card_child(w, i);
+            g_object_set_data(G_OBJECT(w), "card-ready", GINT_TO_POINTER(1));
+        }
+    }
     if (g) {
         if (ex_visible(i)) sync_card(g);
         else cancel_card(g);

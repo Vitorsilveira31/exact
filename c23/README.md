@@ -8,10 +8,33 @@ outside the three game HUDs launch. See the [coverage list](COVERAGE.md)
 for the behavior exercised in each one. The platform adapters cover
 these examples and only a subset of the full Exact APIs. The compiler
 does not automatically translate an app's custom TypeScript or Rust
-providers into C. Check the [nested entry points](COVERAGE.md#nested-web-entry-points)
-and the [Web test sources](COVERAGE.md#standalone-web-sources) for the
-remaining language and provider gaps. The C23 compiler accepts the same
-223 standalone Web sources as Rust in the current 254-file survey.
+providers into C.
+
+## Compatibility with Rust
+
+For 39 top-level apps and 63 [nested entry points](COVERAGE.md#nested-web-entry-points),
+the compilers made the same **306 host decisions**. Both accepted 243
+combinations of source and platform and rejected 63. Use
+`make -C c23 check HOST=linux APP=../apps/notes/app.contract` to check
+an app against the target rules. The experimental build also runs
+some examples that the upstream host rejects.
+
+| Pixel comparison | Original apps | Matching states |
+| --- | ---: | ---: |
+| [Web in Chromium](COVERAGE.md#web-pixel-comparison) | 22 | 138/138 |
+| [Linux opening and resize](COVERAGE.md#linux) | 18 | 144/144 |
+| [Android in Robolectric](android/compare/README.md) | 8 | 64/64 |
+
+The separate [Linux interaction checks](desktop/README.md#compare-clicks)
+matched 142 of 148 frames. Six Tier2 Text frames differed on text edges
+after a width change. All 148 matched with full redraw enabled.
+The [Sentry example](desktop/README.md#sentry-local) opts into a local
+reporter. The other 38 original apps build without it.
+
+### Additional Web sources
+
+The C23 compiler accepts the same 223 sources as Rust in the
+[254-file Web survey](COVERAGE.md#standalone-web-sources).
 All 223 produced identical first frames in the Chromium comparison.
 The tests cover 93 of those files with interactions as well.
 The separate [engine survey](COVERAGE.md#engine-web-fixtures) covers all

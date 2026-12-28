@@ -65,13 +65,18 @@ static void check_card_gestures(void) {
     text("swipe-subtitle", "Swipes: 1 (right)");
     modern_idle(45);
     CHECK(card_axis("swipe-card", false) == start);
-    drop_at(begin_drag("swipe-card"), -42, 0);
+    // GTK restores the card as soon as the pointer is released. The knee
+    // triggers the action even when the drag stops short of the target.
+    drop_at(begin_drag("swipe-card"), -63, 0);
     text("swipe-subtitle", "Swipes: 1 (right)");
-    drop_at(begin_drag("swipe-card"), -160, 0);
+    drop_at(begin_drag("swipe-card"), -80, 0);
+    CHECK(card_axis("swipe-card", false) == start);
     text("swipe-subtitle", "Swipes: 2 (left)");
     drop_at(begin_drag("swipe-row-Row B"), 160, 0);
     CHECK(find(window, "swipe-row-Row B"));
-    drop_at(begin_drag("swipe-row-Row B"), -155, 0);
+    drop_at(begin_drag("swipe-row-Row B"), -55, 0);
+    CHECK(find(window, "swipe-row-Row B"));
+    drop_at(begin_drag("swipe-row-Row B"), -60, 0);
     CHECK(!find(window, "swipe-row-Row B"));
     CHECK(find(window, "swipe-row-Row A") && find(window, "swipe-row-Row C"));
 
@@ -207,7 +212,17 @@ static void check_reorder(void) {
     modern_idle(60);
     d = begin_drag("single-grip-t1");
     drag_move(d, 0, 176);
-    modern_idle(800);
+    // Each autoscroll tick advances 14 px. Wait for the actual end
+    // before releasing, even when rendering delays the 24 ms timer.
+    GtkWidget *scroll = d.target ? gtk_widget_get_ancestor(d.target, GTK_TYPE_SCROLLED_WINDOW) : NULL;
+    CHECK(scroll);
+    if (scroll) {
+        GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
+        gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+        while (gtk_adjustment_get_value(a) + gtk_adjustment_get_page_size(a) < gtk_adjustment_get_upper(a) &&
+               g_get_monotonic_time() < deadline) modern_idle(25);
+        CHECK(gtk_adjustment_get_value(a) + gtk_adjustment_get_page_size(a) >= gtk_adjustment_get_upper(a));
+    }
     drag_button(d, GDK_BUTTON_RELEASE, 0, 176);
     text("reorder-status", "Drops: 1 · t1->end");
     tap("tab-gestures");
