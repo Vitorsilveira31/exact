@@ -183,10 +183,13 @@ int ex_scroll(int i,double x,double y){
 #elif defined(EX_REFLOW)
     if(!ex_visible(i) || !equal(ex_tag(i),"scroll") || !(y>=0 && y<1e8))return 0;
 #endif
-#ifdef EX_WEB_SCROLL
+#ifdef EX_NATIVE_SCROLL
+    if (!ex_visible(i) || !(ex_event_mask(i)&EX_SCROLL_EVENT)) return 0;
+#endif
+#if defined(EX_WEB_SCROLL) || defined(EX_NATIVE_SCROLL)
     if (!ex_visible(i) || !(x>=-1e8 && x<=1e8 && y>=-1e8 && y<=1e8)) return 0;
 #endif
-#if defined(EX_LIVE_LIST) || defined(EX_REFLOW) || defined(EX_WEB_SCROLL)
+#if defined(EX_LIVE_LIST) || defined(EX_REFLOW) || defined(EX_WEB_SCROLL) || defined(EX_NATIVE_SCROLL)
     pending=model;scroll_action(i,x,y);return commit();
 #else
     (void)i;(void)x;(void)y;return 0;

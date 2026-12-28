@@ -168,6 +168,62 @@ bun tests/static-pages.mjs /absolute/path/to/static-blog
 bun tests/snapshots.mjs /absolute/path/to/products
 ~~~
 
+## Nested compiler comparison
+
+The [target survey](tests/nested_targets.py) compares `exact check`
+and C23 header generation on the same 63 nested `app.contract` files.
+It uses the original folder and supplies a temporary identity to both
+compilers when the manifest is missing. Each row counts compiler
+decisions only. A successful check alone says nothing about how the
+page renders, whether a package works or whether a service responds.
+
+| Target | Both accept | Rust only | C23 only | Both refuse |
+| --- | ---: | ---: | ---: | ---: |
+| Web | 59 | 0 | 1 | 3 |
+| Linux | 50 | 3 | 7 | 3 |
+| Android | 56 | 3 | 1 | 3 |
+
+On Linux both Notes collection examples (`notes/fixtures/local` and
+`notes/release`) still require native origin storage in C23. Android
+still needs the image paths in `web-fixture/nodes` and
+`web-fixture/wprops`. The deeply nested rows in `web-fixture/expr`
+exceed the C23 native compiler's expansion limit on both targets.
+The Web build of that fixture uses a reusable row template.
+
+Only C23 accepts the standalone Sheet Editor on all three targets.
+On Linux it also accepts six Web fixtures that Rust refuses for this
+target (`data`, `long-list`, `package-call`, `reach`, `requests`, `shadow`).
+These differences need contract and host checks before counting any
+of them as compatible. Repeat the survey from `c23` with
+`python3 tests/nested_targets.py build/contract --rust "$RUST_EXACT"`.
+
+### Native input and scrolling
+
+The original [events fixture](../apps/web-fixture/events/app.contract)
+runs in [GTK](tests/input-events-gtk.c) under Xvfb at scales 1 and 2
+and in [Android](android/tests/EventsFixture.java) under Robolectric.
+The tests cover editing, committing on blur, changing focus, and both
+scroll axes. GTK checks Enter, Escape and Tab through three listeners.
+Android text fields leave those listeners silent, consistent with the
+Rust target warnings. GTK runs without the HTTP adapter. The Android
+test returns a simulated list response.
+
+The [focus tests](tests/focus_route.py) extract two contracts and their
+expected logs from [the Linux host suite](../host/linux/tests/desktop/editor.rs).
+Both native C models reproduced the direct and bubbling order, skipped
+a retired listener and matched all nine moves between fields, buttons
+and the outside of a group. The [model checks](tests/input-events.c)
+also reject an invalid key payload, nonfinite offsets and scrolling
+on an unrelated field. These checks exercise events and state.
+Combined input and change listeners on one field, full IME behavior,
+physical devices and visual equivalence of these extra fixtures still
+need separate validation.
+
+~~~sh
+xvfb-run -a make -C c23 test-linux-events
+make -C c23 test-android APPS="apple-fields notes apple-list"
+~~~
+
 ## Other example entry points
 
 Some examples have more than one root in a directory. The

@@ -173,6 +173,70 @@ int ex_event(int i, int kind, const char *data) {
 }
 #endif
 
+// Keep the original target and route even if a handler edits the view.
+// The direct focus/blur event precedes focusin/out, from field to root.
+int ex_field_focus(int node,int related,int entering) {
+#ifdef EX_NATIVE_INPUT_EVENTS
+    if (!ex_visible(node) || ex_kind(node)!=EX_INPUT || ex_disabled(node)) return 0;
+    int direct=entering ? EX_FOCUS_EVENT : EX_BLUR_EVENT;
+    int bubble=entering ? EX_FOCUS_IN : EX_FOCUS_OUT;
+    struct { int node, kind; bool within; } route[sizeof nodes/sizeof *nodes+1];
+    int count=0;
+    if (ex_event_mask(node)&direct) {
+        route[count].node=node;
+        route[count++].kind=direct;
+    }
+    for (int i=node;i>=0;i=ex_parent(i)) if (ex_event_mask(i)&bubble) {
+        route[count].node=i;
+        route[count++].kind=bubble;
+    }
+    if (!count) return 0;
+#ifdef EX_FOCUS_EVENTS
+    if (related==node || !ex_visible(related) || ex_disabled(related)) related=-1;
+    for (int j=0;j<count;++j) {
+        route[j].within=false;
+        for (int i=related;i>=0;i=ex_parent(i))
+            if (route[j].node==i) { route[j].within=true; break; }
+    }
+    char payload[CAP];
+    JsonWriter w={.out=payload,.cap=CAP};
+    if (overflow) return 0;
+    json_raw(&w,"{\"target\":");
+    json_quote(&w,ex_dom_id(node));
+    json_raw(&w,",\"relatedTarget\":");
+    const char *other=related<0 ? "" : ex_dom_id(related);
+    if (*other) json_quote(&w,other);
+    else json_raw(&w,"null");
+    json_raw(&w,",\"within\":");
+    if (overflow || w.n>CAP-7) { overflow=0; return 0; }
+#else
+    (void)related;
+    const char *payload="";
+#endif
+    int changed=0;
+    for (int j=0;j<count;++j) {
+        int i=route[j].node;
+        if (!ex_visible(i) || ex_disabled(i)) continue;
+#ifdef EX_FOCUS_EVENTS
+        JsonWriter event=w;
+        json_raw(&event,route[j].within ? "true}" : "false}");
+        payload[event.n]=0;
+#endif
+        if (!ex_event(i,route[j].kind,payload)) break;
+        changed=1;
+#ifdef EX_STOP_EVENTS
+        if (route[j].kind==bubble && stopped_event) break;
+#endif
+    }
+    return changed;
+#else
+    (void)node;
+    (void)related;
+    (void)entering;
+    return 0;
+#endif
+}
+
 #if defined(__wasm__) && defined(EX_PRESENTATION)
 // The browser blocks physical input outside a modal. A script can still
 // invoke a mounted button's click handler, as in expr-browser.test.mjs.

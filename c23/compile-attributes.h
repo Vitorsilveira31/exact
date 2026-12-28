@@ -407,6 +407,10 @@ static void attrs(Node *n) {
                                  "color", "message", "class", "multiple", "document", NULL};
     static_assert(sizeof keys / sizeof keys[0] <= 65);
     while (!end()) {
+        if (n->kind==EX_BUTTON && !n->text && (*p=='"' || *p==96)) {
+            n->text=as(atom(),STRING);
+            continue;
+        }
         char *k = take("-") ? format("-%s", name()) : name();
         remember_edge(n,k);
         if (web_target) remember_alert_layout(n,k);
@@ -437,12 +441,15 @@ static void attrs(Node *n) {
             else n->blurred=handler(PRESS);
             continue;
         }
-        if (web_target && !duo && !caltrain) {
+        bool native_field=native_events_target && n->kind==EX_INPUT && uses_generic_host();
+        bool group_focus=native_events_target && uses_generic_host() && (eq(k,"focusin") || eq(k,"focusout"));
+        if ((web_target || native_field || group_focus) && !duo && !caltrain) {
             const char *events[]={"focus","blur","focusin","focusout","keyup","keycapture"};
             int slot=-1;
             for (int j=0;j<6;++j) if (eq(k,events[j])) slot=13+j;
             if (slot>=0) {
                 need("=");
+                if (!web_target) native_input_events=true;
                 if (n->custom[slot]) fail("duplicate input event");
                 n->custom[slot]=handler(slot>=17?INPUT:FOCUS_INPUT);
                 n->mask|=EX_CHANGE<<slot;
@@ -539,6 +546,7 @@ static void attrs(Node *n) {
         if (eq(k,"keydown") || eq(k,"beforeunload")) {
             need("=");
             int index=eq(k,"keydown") ? 10 : 11;
+            if (native_field && index==10) native_input_events=true;
             if (web_target && index==10 && uses_generic_host() && !fieldbook) {
                 if (n->custom[10]) fail("duplicate keydown listener");
                 key_events=true;
@@ -749,7 +757,8 @@ static void attrs(Node *n) {
             }
             continue;
         }
-        if((live_list || reflow_used || web_target) && eq(k,"scroll")){
+        if((live_list || reflow_used || web_target || (native_events_target && uses_generic_host())) && eq(k,"scroll")){
+            if (native_events_target && !live_list && !reflow_used) n->mask|=EX_SCROLL_EVENT;
             need("=");
             Action *a=find_action(name());
             if(!a || a->count!=2 || a->types[0]!=NUMBER || a->types[1]!=NUMBER || scroll_action)

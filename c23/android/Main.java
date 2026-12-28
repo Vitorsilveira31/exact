@@ -414,6 +414,13 @@ public final class Main extends Activity {
         if (saved != null) for (View view : views)
             if (view instanceof MapView) ((MapView) view).restore(saved);
         setContentView(page);
+        if (Native.inputEvents()) page.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> {
+            if (refreshing) return;
+            int from = focusedNode(old), to = focusedNode(next);
+            // The old field's own listener has already committed its edit.
+            boolean changed = fieldFocus(from, to, false);
+            if (fieldFocus(to, from, true) || changed) refresh();
+        });
         int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
@@ -678,6 +685,19 @@ public final class Main extends Activity {
         }
     }
 
+    private int focusedNode(View view) {
+        if (view != null) for (int i = 0; i < views.length; i++) if (views[i] == view) return i;
+        return -1;
+    }
+
+    // Android text controls send focus transitions but do not synthesize
+    // keydown, keyup or keycapture for keyboard or IME edits.
+    private boolean fieldFocus(int i, int other, boolean entering) {
+        if (i < 0 || Native.kind(i) != Native.INPUT) return false;
+        Native.clock();
+        return Native.fieldFocus(i, other, entering ? 1 : 0) != 0;
+    }
+
     private void commit(int i, Material.Field field) {
         if (refreshing || !field.edited) return;
         field.edited = false;
@@ -757,6 +777,11 @@ public final class Main extends Activity {
                 if ("exact-map".equals(decode(Native.tag(i)))) return new MapView(this, i, tiles, this::refresh);
                 if (forma.has(i, "clip-path")) return new Svg.ClipBox(this, forma.prop(i, "clip-path"));
                 if ("dialog".equals(decode(Native.tag(i)))) return orientation.panel(false);
+                if ((Native.eventMask(i) & Native.SCROLL) != 0 && "scroll".equals(decode(Native.tag(i)))) {
+                    String overflow = forma.prop(i, "overflow-x");
+                    return new Orientation.Scroller(this, i, "auto".equals(overflow) || "scroll".equals(overflow),
+                            this::refresh);
+                }
                 if ("modal".equals(forma.prop(i, "navigationPresentation"))) return orientation.panel(true);
                 if ("wrap".equals(forma.prop(i, "flex-wrap"))) return new Orientation.Wrap(this, dp(Native.gap(i)));
                 if ("scroll".equals(decode(Native.tag(i))) && forma.prop(i, "scroll-snap-type").startsWith("x "))
@@ -1025,7 +1050,8 @@ public final class Main extends Activity {
                 if ("normal".equals(forma.prop(i, "white-space"))) value = value.trim().replaceAll("\\s+", " ");
                 if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
-                boolean editing = text instanceof Material.Field && ((Material.Field) text).edited;
+                boolean editing = text instanceof Material.Field && (((Material.Field) text).edited
+                        || (Native.commitOnly(i) != 0 && Native.hasText(i) == 0));
                 if ((chat != null || files != null || duo != null) && "markdown".equals(forma.prop(i, "markup")))
                     LocalChat.format(text, value);
                 else if (book != null && "markdown-preview".equals(view.getTag()))

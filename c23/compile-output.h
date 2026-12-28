@@ -341,7 +341,9 @@ static void generate(void) {
         if (width) printf("#define EX_WINDOW_KEYS %d\n",width);
     }
     if (saved_navigation || guard_pending || resetting || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
-    if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
+    if (native_input_events) puts("#define EX_NATIVE_INPUT_EVENTS 1");
+    if (scroll_action && !live_list && !reflow_used)
+        puts(web_target ? "#define EX_WEB_SCROLL 1" : "#define EX_NATIVE_SCROLL 1");
     if (web_target && json_member(json_member(manifest,"web"),"snapshots")) {
         for (int i=0;i<route_count;++i)
             if (!routes[i].build) fail("Web snapshots require build routes");

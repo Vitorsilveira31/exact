@@ -859,6 +859,7 @@ static GtkWidget *modern_scroll(GtkWidget *w, int i) {
     GtkPolicyType cross = ex_height(i) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER;
     gtk_scrolled_window_set_policy(frame, s->vertical ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
                                   s->vertical ? GTK_POLICY_AUTOMATIC : cross);
+    listen_for_scroll(frame, i);
     // A navigation scroll is a page too. Keep its text and translucent
     // controls on the same opaque ground as a root scroller.
     if (*ex_dom_id(i) && !strcmp(ex_dom_id(i), property(ex_parent(i), "navigationScroll")) &&
@@ -1456,7 +1457,7 @@ static void modern_update(GtkWidget *w, int i) {
         update_pin(s);
         if (s->vertical && !s->pin) {
             bool hidden = !strcmp(property(i, "scrollbar-width"), "none");
-            gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s->frame), GTK_POLICY_NEVER,
+            gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s->frame), cross_scroll_policy(i, hidden),
                                            hidden ? GTK_POLICY_EXTERNAL : GTK_POLICY_AUTOMATIC);
             gtk_widget_set_margin_top(w, g_str_has_prefix(property(i, "padding-top"), "max(96px,") ? 96 : 0);
         }

@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
@@ -209,10 +210,28 @@ final class Orientation {
         final LinearLayout content;
 
         Scroller(Context context) {
+            this(context, -1, false, null);
+        }
+
+        Scroller(Context context, int node, boolean horizontal, Runnable refresh) {
             super(context);
             content = new LinearLayout(context);
             content.setOrientation(LinearLayout.VERTICAL);
-            addView(content, MATCH_PARENT, WRAP_CONTENT);
+            HorizontalScrollView across = horizontal ? new HorizontalScrollView(context) : null;
+            if (across != null) {
+                across.setFillViewport(true);
+                across.addView(content, WRAP_CONTENT, WRAP_CONTENT);
+                addView(across, MATCH_PARENT, WRAP_CONTENT);
+            } else addView(content, MATCH_PARENT, WRAP_CONTENT);
+            if (refresh == null) return;
+            double density = getResources().getDisplayMetrics().density;
+            OnScrollChangeListener report = (view, x, y, previousX, previousY) -> {
+                Native.clock();
+                double left = across == null ? 0 : across.getScrollX() / density;
+                if (Native.scroll(node, left, getScrollY() / density) != 0) refresh.run();
+            };
+            setOnScrollChangeListener(report);
+            if (across != null) across.setOnScrollChangeListener(report);
         }
     }
 

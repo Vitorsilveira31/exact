@@ -64,9 +64,9 @@ Live Video decodes a synthetic JPEG from a simulated chunked MJPEG stream,
 checks aspect fit, pause, resume, local pointer events and relay refusal.
 No socket connects to a real receiver.
 
-The Make target runs the persistence test followed by all 39 original
-apps. Koma runs twice to cover both entry points. Set `APPS` to select
-specific examples. The persistence test runs in both cases.
+The Make target runs the persistence and input event tests followed by
+all 39 original apps. Koma runs twice to cover both entry points. Set
+`APPS` to select specific examples. The two fixture tests run in both cases.
 
 ```sh
 make test-android
@@ -81,6 +81,12 @@ if any run fails.
 The separate persist case preloads SharedPreferences and opens the
 Activity. It checks that an invalid field keeps its default, a refused
 action leaves storage intact and an accepted edit updates the JSON values.
+
+Run `bash android/tests/widgets.sh web-fixture/events` from `c23/` to
+exercise the original events fixture. It uses a mock response for the
+rows request and checks focus changes, typing, commit on blur and both
+scroll axes. Android text fields leave the Contract's `keydown`, `keyup`
+and `keycapture` values empty, as the Rust compiler warns.
 
 The Surface Terminal and Web Fixture checks draw the sample log and
 the two bundled SVGs with Android's native graphics library. The suite

@@ -172,9 +172,15 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
-	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist $(APPS)
+	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist web-fixture/events $(APPS)
 
 test-compiler: build/contract
+	mkdir -p build/input-events
+	@set -e; for target in linux android; do \
+		build/contract --target $$target ../apps/web-fixture/events/app.contract > build/input-events/app.h; \
+		$(HOSTCC) $(CFLAGS) -I. -Ibuild/input-events exact.c tests/input-events.c -o build/input-events/check -lm; \
+		build/input-events/check; \
+	done
 	mkdir -p build/grapheme
 	build/contract ../apps/web-fixture/expr/graphemes.contract > build/grapheme/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/grapheme.c -o build/grapheme/check -lm
@@ -186,6 +192,7 @@ test-compiler: build/contract
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/canonical-locale.c -o build/grapheme/locale -lm
 	build/grapheme/locale ../engine/stdlib/src/language_tags.tsv
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/string_ops.py build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/focus_route.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/scalar_text.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 tests/id_types.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/id_lists.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -385,7 +392,15 @@ test-web:
 	$(BUN) tests/persist-settings.mjs
 	$(BUN) web/test.mjs $(APPS)
 
-test-linux: test-linux-persist
+.PHONY: test-linux-events
+test-linux-events: build/contract
+	mkdir -p build/gtk/events
+	build/contract --target linux ../apps/web-fixture/events/app.contract > build/gtk/events/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/events -DEX_MODERN_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/input-events-gtk.c exact.c -o build/gtk/events/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	G_DEBUG=fatal-criticals build/gtk/events/check
+
+test-linux: test-linux-persist test-linux-events
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

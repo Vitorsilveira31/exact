@@ -82,6 +82,9 @@ final class Native {
     static native void socketPop();
     static final int CHANGE = 64, MOVEEND = 128, CONTEXTMENU = 256;
     static final int REACHSTART = 512, REACHEND = 1024, SWIPE = 2048;
+    static final int SCROLL = 1 << 27;
+    static native boolean inputEvents();
+    static native int fieldFocus(int node, int related, int entering);
     static native byte[] effectKind();
     static native byte[] effectArgs();
     static native void effectPop();
@@ -240,6 +243,7 @@ final class Native {
     static native int minZero(int node);
     static native int isSwitch(int node);
     static native int commitOnly(int node);
+    static native int hasText(int node);
     static native int gap(int node);
     static native int padding(int node);
     static native int paddingX(int node);

@@ -8,6 +8,20 @@
 static_assert(EX_COLUMN == dev_exact_c23_Native_COLUMN && EX_ROW == dev_exact_c23_Native_ROW &&
               EX_TEXT == dev_exact_c23_Native_TEXT && EX_BUTTON == dev_exact_c23_Native_BUTTON &&
               EX_INPUT == dev_exact_c23_Native_INPUT && EX_TOGGLE == dev_exact_c23_Native_TOGGLE);
+static_assert(EX_SCROLL_EVENT == dev_exact_c23_Native_SCROLL);
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_inputEvents(JNIEnv *, jclass) {
+#ifdef EX_NATIVE_INPUT_EVENTS
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_fieldFocus(JNIEnv *, jclass, jint node,
+                                                             jint related, jint entering) {
+    return ex_field_focus(node, related, entering);
+}
 
 JNIEXPORT void JNICALL Java_dev_exact_c23_Native_initLanguage(JNIEnv *env, jclass, jstring tag) {
 #ifdef EX_LANGUAGES
@@ -299,6 +313,7 @@ INT_METHOD(submit)
 
 INT_AS(isSwitch, switch)
 INT_AS(commitOnly, commit_only)
+INT_AS(hasText, has_text)
 INT_AS(paddingTop, padding_top)
 INT_AS(paddingX, padding_x)
 INT_AS(richButton, rich_button)

@@ -95,6 +95,14 @@ EX_API(ex_timer_fire) int ex_timer_fire(int j);
 EX_API(ex_svg) int ex_svg(int i);
 EX_API(ex_pressable) int ex_pressable(int i);
 enum { EX_DOWN=1, EX_MOVE=2, EX_UP=4, EX_CANCEL=8, EX_KEY=16, EX_PAN=32, EX_CHANGE=64, EX_MOVEEND=128, EX_CONTEXTMENU=256, EX_REACHSTART=512, EX_REACHEND=1024, EX_SWIPE=2048, EX_IMAGE_LOAD=16384, EX_IMAGE_ERROR=32768, EX_HOVER=4096 };
+// Native text fields share the existing component event slots. A
+// scroll container reports its offsets through ex_scroll, without a
+// wheel payload (the Web host uses the same bit for wheel events).
+enum {
+    EX_KEY_DOWN=EX_CHANGE<<10, EX_FOCUS_EVENT=EX_CHANGE<<13, EX_BLUR_EVENT=EX_CHANGE<<14,
+    EX_FOCUS_IN=EX_CHANGE<<15, EX_FOCUS_OUT=EX_CHANGE<<16,
+    EX_KEY_UP=EX_CHANGE<<17, EX_KEY_CAPTURE=EX_CHANGE<<18, EX_SCROLL_EVENT=1<<27
+};
 enum { EX_RESIZE=1<<28, EX_SNAP=1<<29, EX_CONTROL=1<<30 };
 enum { EX_FINE, EX_COARSE, EX_NO_POINTER };
 EX_API(ex_map_config) const char *ex_map_config(void);
@@ -130,6 +138,8 @@ EX_API(ex_effect_kind) const char *ex_effect_kind(void);
 EX_API(ex_effect_args) const char *ex_effect_args(void);
 EX_API(ex_effect_pop) void ex_effect_pop(void);
 EX_API(ex_event_mask) int ex_event_mask(int i);
+// Native responder transition. A missing related node is -1.
+int ex_field_focus(int node, int related, int entering);
 // EX_PAN passes displacement since the previous sample in logical pixels.
 enum {
     EX_SWIPE_LEFT=1, EX_SWIPE_RIGHT, EX_TRANSFORM_RELEASE, EX_DOUBLE_CLICK, EX_LONG_PRESS,

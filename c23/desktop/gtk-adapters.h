@@ -230,8 +230,15 @@ static void initial_editor(GtkWindow *window, gpointer data) {
     }
 }
 
+#include "gtk-input-events.h"
+
 static void configure_window(GtkWindow *window) {
     g_signal_connect_after(window, "show", G_CALLBACK(initial_editor), NULL);
+#ifdef EX_NATIVE_INPUT_EVENTS
+    g_signal_connect_after(window, "show", G_CALLBACK(listen_for_fields), NULL);
+    g_signal_connect(window, "key-press-event", G_CALLBACK(field_key), NULL);
+    g_signal_connect(window, "key-release-event", G_CALLBACK(field_key), NULL);
+#endif
 #ifdef EX_HEADER_BAR
     GtkWidget *bar = gtk_header_bar_new();
     gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(bar), FALSE);
