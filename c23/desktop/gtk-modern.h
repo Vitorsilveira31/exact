@@ -1456,6 +1456,11 @@ static void modern_update(GtkWidget *w, int i) {
     if (*opacity || *disabled) {
         double alpha = number(*disabled && ex_disabled(i) ? disabled : opacity, 1);
         gtk_widget_set_opacity(w, CLAMP(alpha, 0, 1));
+        GtkWidget *box = gtk_widget_get_parent(w);
+        if (GTK_IS_BOX(w) && GTK_IS_BOX(box) && !g_object_get_data(G_OBJECT(box), "opacity-groups")) {
+            g_signal_connect(box, "draw", G_CALLBACK(paint_groups), NULL);
+            g_object_set_data(G_OBJECT(box), "opacity-groups", GINT_TO_POINTER(1));
+        }
     }
     // scene/src/read.rs::drawn_opacity dims the whole pressable. A
     // nested SVG's own fill does not style its containing button.

@@ -291,6 +291,8 @@ static void free_document_paint(gpointer data) {
 }
 
 static cairo_region_t *document_damage(DocumentPaint *last, GdkRectangle view, PangoLayout *layout, int x, int y) {
+    // A full redraw still clips glyphs at the visible viewport boundary.
+    if (full_redraw) return cairo_region_create_rectangle(&view);
     const char *text = pango_layout_get_text(layout);
     if (!gdk_rectangle_equal(&last->viewport, &view)) {
         last->viewport = view;

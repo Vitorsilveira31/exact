@@ -101,6 +101,9 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                 elif interact == "forma-starter":
                     exercise([("task", 255, 114), ("note", 255, 158),
                               ("list", 255, 205), ("add", 34, 243)], "opening", size)
+                elif interact == "apple-appearance":
+                    exercise([("half", 145, 66), ("opaque", 145, 66), ("enable", 145, 257),
+                              ("press", 145, 294), ("disable", 145, 257)], "opening", size)
                 elif interact == "apple-vectors":
                     exercise([("pressed", 20, 20), ("ready", 20, 20),
                               ("disabled", 30, 415), ("enabled", 30, 415)], "opening", size)
@@ -141,9 +144,13 @@ def main():
     parser.add_argument("c23", type=Path, help="trusted C23 executable for the same app")
     parser.add_argument("--out", type=Path, help="create this directory to retain full PNG captures")
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
-    parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter", "apple-vectors"),
+    parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
+                                               "apple-vectors", "apple-appearance"),
                         help="exercise the original example's buttons and compare every step")
-    parser.add_argument("--repaint", action="store_true",
+    redraw = parser.add_mutually_exclusive_group()
+    redraw.add_argument("--full-redraw", action="store_true",
+                        help="render the full client area in both GTK hosts without extra resizes")
+    redraw.add_argument("--repaint", action="store_true",
                         help="resize away and back after each click to compare fully repainted windows")
     parser.add_argument("--reduced-motion", action="store_true",
                         help="disable GTK animations in both programs before comparing every pixel")
@@ -161,6 +168,8 @@ def main():
         command = ["xvfb-run", "-a", "-s", screen,
                    sys.executable, __file__, "--in-xvfb", *sys.argv[1:]]
         return subprocess.call(command, env=dict(os.environ, MAGICK_THREAD_LIMIT="1"))
+    if args.full_redraw:
+        os.environ["GSK_DEBUG"] = "full-redraw"
     launcher = ()
     if args.offline:
         launcher = (sys.executable, "-I", Path(__file__).resolve().with_name("offline-linux.py"))

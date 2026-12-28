@@ -21,6 +21,54 @@ static void initialize_model(void) {
 }
 
 static bool system_dark;
+static bool full_redraw;
+
+// GTK 3 uses Cairo directly. Honor GTK 4's full-redraw diagnostic by
+// expanding existing invalidations without scheduling extra frames.
+static void invalidate_full(GdkWindow *window, cairo_region_t *region) {
+    GdkRectangle client = {0, 0, gdk_window_get_width(window), gdk_window_get_height(window)};
+    cairo_region_union_rectangle(region, &client);
+}
+
+static void configure_redraw(GtkWidget *window, gpointer data) {
+    (void)data;
+    gdk_window_set_invalidate_handler(gtk_widget_get_window(window), invalidate_full);
+}
+
+static GtkWidget *new_window(void) {
+    GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    full_redraw = !g_strcmp0(g_getenv("GSK_DEBUG"), "full-redraw");
+    if (full_redraw) g_signal_connect(window, "realize", G_CALLBACK(configure_redraw), NULL);
+    return window;
+}
+
+#ifdef EX_MODERN_HOST
+// A translucent group forms a stacking context. Paint it over ordinary
+// siblings as one unit, including the shadows at the group's edges.
+static bool translucent_group(GtkWidget *w) {
+    return GTK_IS_BOX(w) && gtk_widget_get_opacity(w) > 0 && gtk_widget_get_opacity(w) < 1;
+}
+
+static gboolean paint_groups(GtkWidget *box, cairo_t *cr, gpointer data) {
+    (void)data;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(box));
+    bool raised = false;
+    for (GList *it = children; it; it = it->next)
+        if (gtk_widget_get_visible(it->data) && translucent_group(it->data)) raised = true;
+    if (raised) {
+        GtkStyleContext *style = gtk_widget_get_style_context(box);
+        int width = gtk_widget_get_allocated_width(box), height = gtk_widget_get_allocated_height(box);
+        gtk_render_background(style, cr, 0, 0, width, height);
+        gtk_render_frame(style, cr, 0, 0, width, height);
+        for (int layer = 0; layer < 2; ++layer)
+            for (GList *it = children; it; it = it->next)
+                if (translucent_group(it->data) == layer)
+                    gtk_container_propagate_draw(GTK_CONTAINER(box), it->data, cr);
+    }
+    g_list_free(children);
+    return raised;
+}
+#endif
 
 static const char *property(int i, const char *key) {
     for (int n = 0; n < ex_style_count(i); ++n)

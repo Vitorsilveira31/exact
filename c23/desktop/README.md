@@ -186,10 +186,43 @@ each click. These counts exclude opening and resize checks.
 captures can vary between runs. Repeating the three affected sequences
 with `--repaint` matched **44 of 44** frames, or 37,916,100 pixels.
 
+For a separate comparison without the extra resizes, add
+`--full-redraw` to each `--interact` command. It sets
+`GSK_DEBUG=full-redraw` for both apps. GTK 4 redraws the whole scene.
+The C23 GTK 3 host expands each invalidation to the window bounds and
+draws all visible text, keeping the normal viewport clip. Rebuild the
+C23 binary to pick up this option. The two redraw modes are mutually
+exclusive. Leave `GSK_DEBUG` unset for the default comparison.
+
+With full redraw enabled in GTK 4.18.6 and the GTK 3.24.49 host,
+**60 of 60** post-click frames in these four sequences matched.
+All 48,284,100 RGB pixels were compared, including shadows and glyph
+edges. This diagnostic changes rendering cost and does not measure
+default partial redraws.
+
 In Apple Vectors, the disabled icon previously differed by 256 pixels
 at 1× and 1,024 at 2×. GTK now dims the entire unstyled content button
 to 45% opacity. The desktop compiler does not yet expose Rust's
 `DisabledStyled` flag for all combinations of custom styles.
+
+#### Check translucent controls
+
+Use `--offline --interact apple-appearance` with the original Apple
+Appearance builds. The two Advance clicks change the group opacity
+from zero to half and then to full. Three further clicks enable,
+press and disable the styled button. Test with both `--scale 1` and
+`--scale 2`, then repeat with `--full-redraw`.
+
+This sequence exposed missing shadows where translucent controls
+meet their neighbors. GTK now paints translucent groups above their
+ordinary siblings and includes overlapping button shadows in the
+repaint. **20 of 20** additional post-click frames matched in each
+mode across both themes and scales. Each run compared 12,960,000
+pixels.
+
+Together the five examples matched **61 of 80** post-click frames
+by default, with 805 differing pixels out of 61,244,100. With
+`--full-redraw`, **80 of 80** frames matched.
 
 ## Stocktake
 

@@ -1346,7 +1346,7 @@ int main(int argc, char **argv) {
 #ifdef EX_HTTP_HOST
     requests = g_new0(GTask *, ex_request_count());
 #endif
-    GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    GtkWidget *window = new_window();
     neutral_look(window);
 #ifdef EX_MODERN_HOST
     configure_window(GTK_WINDOW(window));

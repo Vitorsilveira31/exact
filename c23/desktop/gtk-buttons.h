@@ -306,7 +306,10 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     GdkRectangle damage;
     if (!gdk_cairo_get_clip_rectangle(dest, &damage)) return FALSE;
     bool full_row = damage.x <= 0 && damage.x + damage.width >= width;
-    int extent = height + (full_row || GTK_IS_TOGGLE_BUTTON(w));
+    // A group can blend over part of the shadow without touching the face.
+    GtkWidget *box = gtk_widget_get_parent(w);
+    bool layered = box && g_object_get_data(G_OBJECT(box), "opacity-groups");
+    int extent = height + (full_redraw || layered || full_row || GTK_IS_TOGGLE_BUTTON(w));
     GdkRectangle face = {0, 0, width, extent};
     if (!gdk_rectangle_intersect(&face, &damage, NULL))
         return FALSE;
