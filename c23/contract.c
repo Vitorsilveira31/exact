@@ -113,12 +113,13 @@ static char *number_literal(void) {
     if (*end || !(value <= DBL_MAX)) fail("invalid or oversized numeric literal");
     return format("%a", value);
 }
-// Both decimal-formatting operations require a literal whole number.
-static int decimal_places(void) {
+// Integer minor units allow up to 20 places. Measurements and styled
+// decimal/percent values accept up to 100.
+static int decimal_places(int maximum) {
     space();
     if (!digit(*p)) fail("expected decimal places as a number literal");
     double value = strtod(number_literal(), NULL);
-    if (value > 100 || (int)value != value) fail("expected 0 to 100 decimal places");
+    if (value > maximum || (int)value != value) fail("expected 0 to %d decimal places",maximum);
     return (int)value;
 }
 static char source[1 << 20];
@@ -185,9 +186,12 @@ static bool open_number_list;
 static bool declared_flags;
 static bool terminal_surface, entry_shape, sheet_app, caltrain;
 static char *string(void);
+static bool declared_numeric_id;
+static Type id_carrier(void);
 static Type type(void) {
     declared_limit = 0;
     declared_flags = false;
+    declared_numeric_id = false;
     if (caltrain && take("enum")) {
         need("<"); do {string();}while(take(",")); need(">"); return STRING;
     }
@@ -201,9 +205,7 @@ static Type type(void) {
         return (Type)(OPTIONAL | v);
     }
     if (take("Id")) {
-        need("<"); name(); need(",");
-        if (!take("number")) need("string");
-        need(">");
+        declared_numeric_id = id_carrier()==NUMBER;
         return STRING;
     }
     if (take("action")) return CALLBACK;
@@ -606,12 +608,7 @@ static Expr primary(void) {
     }
     if (digit(*p)) return (Expr){NUMBER, number_literal()};
     char *id = name();
-    if (eq(id,"parseId")) {
-        need("<"); name(); need(","); need("string"); need(">"); need("(");
-        char *v=as(expression(0),STRING);
-        need(")");
-        return (Expr){STRING,v};
-    }
+    if (eq(id,"parseId")) return parse_id();
     Type tagged = enum_type(id);
     if (tagged) return make_variant(tagged);
     if (take("(")) {
@@ -650,6 +647,7 @@ static Expr atom(void) {
             while (j < s->count && !eq(key, s->fields[j])) ++j;
             if (j == s->count) fail("unknown member %s.%s", s->name, key);
             x = (Expr){s->types[j] | OPTIONAL, format("json_member(%s,\"%s\")", x.code, key)};
+            if (s->numeric_id[j]) x.code=optional_id(x.code);
             continue;
         }
         // Keyed visit filters bind against each live entry in the view.
@@ -899,7 +897,7 @@ static Expr atom(void) {
             else x.code = format("slice_list(%s,%s,%s,%s)", list_buffer(), as(x, LIST), a, b);
         } else if (take("toFixed")) {
             need("(");
-            int places = decimal_places();
+            int places = decimal_places(100);
             need(")");
             x = (Expr){STRING, format("decimal_fixed(%s,%s,%d,false)", buffer(), as(x, NUMBER), places)};
         } else if (take("toString")) {

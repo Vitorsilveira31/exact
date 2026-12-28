@@ -1,4 +1,4 @@
-"""Exercise the same Unicode expressions against each native model."""
+"""Exercise Unicode and numeric display expressions against each model."""
 import json
 import os
 from pathlib import Path
@@ -27,6 +27,125 @@ with TemporaryDirectory() as tmp:
     for host in ['web', 'linux', 'android']:
         for fixture in ['graphemes', 'languages']:
             run(host, examples / (fixture + '.contract'))
+
+    # Forwarding and mixed-carrier ternaries from contract/cli/tests/it/
+    # fns.rs and compose.rs. Keep the original decimal fixture's refund
+    # action so the test also observes a change to the chosen branch.
+    decimal = root.parent / 'semantics/corpus/format/format-decimal.contract'
+    source = decimal.read_text().split('\ntest ', 1)[0]
+    source = source.replace('component App:', '''type Item = { id: Id<Item,number> }
+fn print(id: Id<Item>) -> string = formatId(id)
+fn forward(id: Id<Item, number>) -> string = print(id)
+component App:
+  state key: Id<Item, number> = parseId<Item, number>(41)
+  state other: Id<Item, number> = parseId<Item, number>(2)
+  state padded: Id<Item> = parseId<Item>("002")''')
+    source = source.replace('  action set(', '''  derive chosen = price > 0 ? (zero > 0 ? key : other) : padded
+  derive row = Item(id=other)
+  derive rows = [Item(id=key)]
+  action set(''')
+    app.write_text(source + '''      text forward(key) testId="forward"
+      text formatId(chosen) testId="chosen"
+      text formatId(parseId<Item, number>(price * zero)) testId="zero"
+      text formatId(parseId<Item, number>(1e21)) testId="large"
+      text formatId(row.id) testId="projected"
+      text formatId(rows.at(0)?.id ?? other) testId="first"
+      text formatId(rows.at(1)?.id ?? other) testId="missing"
+      text (key == parseId<Item>("41") ? "same" : "different") testId="compare"
+
+test "number IDs use canonical text and string IDs keep leading zeros":
+  expect text "forward" == "41"
+  expect text "chosen" == "2"
+  expect text "compare" == "same"
+  expect text "large" == "1e+21"
+  expect text "projected" == "2"
+  expect text "first" == "41"
+  expect text "missing" == "2"
+  tap "refund"
+  expect text "chosen" == "002"
+  expect text "zero" == "0"
+''')
+    for host in ['web', 'linux', 'android']:
+        run(host, app)
+
+    # The same numeric carrier must reach JSON as a number. A missing
+    # required ID starts at zero and an invalid send must publish nothing.
+    wire = source.replace('fn print(','''source readId() -> Id<Item, number>:
+  url "https://requests.example/id"
+source readItem() -> Item:
+  url "https://requests.example/item"
+source save(id: Id<Item,number>) -> Id<Item, number>:
+  url "https://requests.example/write"
+  method "POST"
+  body json
+fn print(''').replace('  action set(', '''  resource remote = readId() as shape Id<Item, number> else empty()
+  resource currentItem = readItem() as shape Item else empty()
+  mutation saved as shape Id<Item, number>
+  action store:
+    send saved = save(key)
+  action invalid:
+    send saved = save(parseId<Item, number>(1 / zero))
+  action set(''')
+    wire += '''      text formatId(remote) testId="remote"
+      text formatId(currentItem.id) testId="projected"
+      text formatId(saved ?? other) testId="reply"
+      button "Save" press=store testId="save"
+      button "Invalid" press=invalid testId="invalid"
+'''
+    probe = Path(tmp) / 'ids.c'
+    probe.write_text(r'''#include "exact.h"
+#include <assert.h>
+#include <string.h>
+static int find_id(const char *id) {
+    for (int i=0;i<ex_count();++i) if (!strcmp(ex_id(i),id)) return i;
+    assert(0);
+    return -1;
+}
+static void answer(int slot,const char *text) {
+    assert(ex_respond(slot,ex_request_token(slot),text,(int)strlen(text)));
+}
+int main(void) {
+    ex_init();
+    assert(ex_ready());
+    assert(!strcmp(ex_text(find_id("remote")),"0"));
+    assert(!strcmp(ex_text(find_id("projected")),"0"));
+    assert(!strcmp(ex_text(find_id("reply")),"2"));
+    answer(0,"71");
+    answer(1,"{\"id\":42}");
+    assert(!strcmp(ex_text(find_id("remote")),"71"));
+    assert(!strcmp(ex_text(find_id("projected")),"42"));
+    assert(!ex_press(find_id("invalid")));
+    assert(!ex_request_token(2));
+    assert(ex_press(find_id("save")));
+    assert(!strcmp(ex_request_body(2),"{\"id\":41}"));
+    answer(2,"43");
+    assert(!strcmp(ex_text(find_id("reply")),"43"));
+}
+''')
+    app.write_text(wire)
+    for host in ['web', 'linux', 'android']:
+        header.write_bytes(subprocess.check_output([compiler, '--target', host, app]))
+        subprocess.run([*cc, '-I', tmp, '-I', root, root / 'exact.c', probe,
+                        '-o', program, '-lm'], check=True)
+        subprocess.run([program], check=True)
+
+    # contract/cli/tests/it/format.rs distinguishes integer minor units
+    # (up to 20 places) from fixed and localized formats (up to 100).
+    for expr in ['formatDecimal(5, 20)', 'formatNumber(1, "percent", 100)',
+                 '(1.5).toFixed(100)', 'formatNumber(1, "decimal", 100)']:
+        app.write_text(source + f'      text {expr}\n')
+        subprocess.check_output([compiler, app])
+    for expr, reason in [
+        ('formatDecimal(5, 21)', '0 to 20 decimal places'),
+        ('formatNumber(1, "decimal", 101)', '0 to 100 decimal places'),
+        ('(1.5).toFixed(101)', '0 to 100 decimal places'),
+        ('formatNumber(1, "percent", 1.5)', '0 to 100 decimal places'),
+        ('formatId(parseId<Item, number>("41"))', 'expected number'),
+        ('formatId(parseId<Item>(41))', 'expected string'),
+    ]:
+        app.write_text(source + f'      text {expr}\n')
+        result = subprocess.run([compiler, app], capture_output=True, text=True)
+        assert result.returncode == 1 and reason in result.stderr, (expr, result)
 
     (app.parent / 'app.json').write_text(json.dumps({'lang': 'pt-BR'}))
     app.write_text('''component App:
@@ -68,4 +187,4 @@ test "the indices count UTF-16 units":
     generated = subprocess.check_output([compiler, app], text=True)
     assert 'EX_GRAPHEMES' not in generated
 
-print('Unicode expressions, page language, local names and invalid arguments passed')
+print('Unicode expressions, numeric IDs, page language, local names and invalid arguments passed')

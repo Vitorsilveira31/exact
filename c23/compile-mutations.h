@@ -128,13 +128,21 @@ static void mutation_decl(void) {
     need("as");
     need("shape");
     Type t = type();
+    bool numeric_result=declared_numeric_id;
     int index = mutation_count++;
     Mutation *m = &mutations[index];
     *m = (Mutation){.name=key, .type=t, .oracle_slot=-1, .oracle_refresh=""};
+    bool advance=true;
     if (live_list || modern) {
         m->queue = take("queue");
         m->parallel = web_target && !m->queue && take("parallel");
-        if (take("refreshes")) {
+        int level=indent;
+        if (web_target && end()) {
+            next();
+            advance=false;
+        }
+        if ((advance || indent>level) && take("refreshes")) {
+            advance=true;
             do {
                 char *target = name();
                 int slot = test_oracle ? oracle_index(target) : -1;
@@ -151,10 +159,11 @@ static void mutation_decl(void) {
             }
             while (take(","));
         }
-        if(take("then")) then_action[index]=name();
+        if(advance && take("then")) then_action[index]=name();
     }
-    bind(key, (Expr){(Type)(t | OPTIONAL), format("result_view(&model.replies[%d])", index)}, false);
-    next();
+    char *value=format("result_view(&model.replies[%d])",index);
+    bind(key,(Expr){(Type)(t | OPTIONAL),numeric_result ? optional_id(value) : value},false);
+    if (advance) next();
 }
 static char *send_stmt(void) {
     char *key = name();

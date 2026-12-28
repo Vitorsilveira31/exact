@@ -15,6 +15,7 @@ typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
     const char *url_literal;
     bool in_address[MAX_ARGS], in_header[MAX_ARGS], templated;
+    bool numeric_id[MAX_ARGS], numeric_result;
     Type types[MAX_ARGS], result;
     bool post, json, patch, compound, payload, local, serving, accept_json, live, has_timeout;
     unsigned timeout;
@@ -74,6 +75,29 @@ static Type atom_shape(void) {
     return atom_event_type;
 }
 
+// Id<T> and parseId<T> default to the string carrier. Read the carrier
+// from tokens so spacing cannot change a numeric field's JSON schema.
+static Type id_carrier(void) {
+    need("<");
+    name();
+    Type carrier=STRING;
+    if (take(",")) {
+        if (take("number")) carrier=NUMBER;
+        else need("string");
+    }
+    need(">");
+    return carrier;
+}
+// The model stores projected IDs in canonical string form. Use the
+// same binary64 spelling for numeric IDs constructed in expressions.
+static Expr parse_id(void) {
+    Type carrier=id_carrier();
+    need("(");
+    char *value=as(expression(0),carrier);
+    need(")");
+    return (Expr){STRING,carrier==NUMBER ? format("decimal(%s,%s)",buffer(),value) : value};
+}
+static char *optional_id(char *field);
 static Type function_type(void) {
     Type t=type();
     if (t==NUMBERS && declared_flags) t=BOOLS;
@@ -194,12 +218,8 @@ static void shape_decl(bool object) {
             if (eq(key, s->fields[i])) fail("duplicate member '%s'", key);
         s->fields[s->count] = key;
         need(":");
-        space();
-        if (!strncmp(p,"Id<",3)) {
-            char *number=strstr(p,", number>");
-            s->numeric_id[s->count]=number && !memchr(p,'>',(size_t)(number-p));
-        }
         s->types[s->count] = type();
+        s->numeric_id[s->count]=declared_numeric_id;
         s->open_numbers[s->count]=s->types[s->count]==NUMBERS && open_number_list;
         s->bounds[s->count] = declared_limit;
         s->flags[s->count++] = declared_flags;
@@ -245,14 +265,15 @@ static Expr record_member(Expr obj) {
             }
         }
     }
-    for (int i=0;i<s->count;++i)
-        if (s->numeric_id[i] && eq(key,s->fields[i]))
-            return (Expr){STRING,format("decimal(%s,json_num(json_member(%s,\"%s\")))",buffer(),obj.code,key)};
     for (int i = 0; i < s->count; ++i)
         if (duo && eq(key,s->fields[i]) && eq(obj.code,"NULL") && (s->types[i]&OPTIONAL))
             return (Expr){s->types[i],"NULL"};
         else if (eq(key, s->fields[i])) {
             char *field=format("json_member(%s,\"%s\")",obj.code,key);
+            if (s->numeric_id[i]) {
+                if (s->types[i]&OPTIONAL) return (Expr){STRING|OPTIONAL,optional_id(field)};
+                return (Expr){STRING,format("record_id(%s,%s)",buffer(),field)};
+            }
             // A nested row can ask for a sibling list length without copying its strings.
             char *start=p;
             if (s->types[i]==LIST && take(".") && take("length"))
@@ -305,6 +326,15 @@ static void check_header_value(SourceDecl *s,const char *v) {
     }
 }
 #include "compile-timeouts.h"
+static bool source_option(SourceDecl *s,const char *api) {
+    if (!api && !s->post && take("method")) {
+        if (take("\"PATCH\"")) s->patch=true;
+        else need("\"POST\"");
+        s->post=true;
+        return true;
+    }
+    return request_setting(s);
+}
 static void source_at(int parent,const char *api,const char *origin) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -322,6 +352,7 @@ static void source_at(int parent,const char *api,const char *origin) {
             s->params[i] = name();
             need(":");
             s->types[i] = type();
+            s->numeric_id[i] = declared_numeric_id;
             if (web_target && take("?")) s->types[i]|=OPTIONAL;
             Type t=s->types[i];
             if (web_target && (t&OPTIONAL)) {
@@ -351,13 +382,14 @@ static void source_at(int parent,const char *api,const char *origin) {
         need("shape");
     }
     s->result = type();
+    s->numeric_result = declared_numeric_id;
     if (take("?")) s->result |= OPTIONAL;
     Type base=s->result & ~(ARRAY | OPTIONAL);
     bool numeric_list=web_target && s->result==NUMBERS && open_number_list;
     if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING && !numeric_list)
         fail("expected a scalar or record result");
     int level = block(parent);
-    while (indent==level && request_setting(s)) next();
+    while (indent==level && source_option(s,api)) next();
     if (indent!=level) fail("expected source address");
     if (api) {
         if (take("post")) s->post=true;
@@ -405,7 +437,7 @@ static void source_at(int parent,const char *api,const char *origin) {
     next();
     bool pointer=false, accept=false;
     while (indent==level) {
-        if (request_setting(s)) {
+        if (source_option(s,api)) {
             next();
             continue;
         }
@@ -442,10 +474,6 @@ static void source_at(int parent,const char *api,const char *origin) {
         } else if (web_target && !s->post && !s->json && take("graphql")) {
             s->graphql=string();
             graphql_used=s->post=s->json=s->payload=true;
-        } else if (!api && !s->post && take("method")) {
-            if (take("\"PATCH\"")) s->patch=true;
-            else need("\"POST\"");
-            s->post=true;
         } else if (!s->json && take("body")) {
             need("json");
             s->json=true;
@@ -454,6 +482,10 @@ static void source_at(int parent,const char *api,const char *origin) {
     }
     if (s->serving && (s->post || s->header_count)) fail("serving streams require an uncredentialed GET");
     if (s->json && !s->post) fail("expected POST for body");
+    // Numeric IDs are stored as canonical text in the model. Keep them
+    // out of the raw scalar writer: request_fields validates their carrier.
+    if (s->json)
+        for (int k=0;k<s->count;++k) if (s->numeric_id[k]) s->payload=true;
     if (s->templated) {
         if (!s->json) fail("header arguments require a JSON body");
         s->payload=true;
@@ -531,6 +563,7 @@ static Expr resource_status(char *key) {
 }
 static Expr look_expression(int *out, bool full);
 static int address_reads;
+static Expr source_argument(SourceDecl *source,int index);
 // Evaluate each argument once. The URL and canonical JSON body share the same values.
 static char *request_fields(SourceDecl *s,const char *headers) {
     http_payload=true;
@@ -540,7 +573,11 @@ static char *request_fields(SourceDecl *s,const char *headers) {
         if (*p==')') fail("%s: argument %d is missing",s->name,k+1);
         if (k) need(",");
         // The credential-in-address check must also see POST arguments.
-        if (web_target && s->in_address[k] && s->types[k]==STRING) {
+        if (s->numeric_id[k]) {
+            char *arg=as(source_argument(s,k),s->types[k]);
+            const char *make=(s->types[k]&OPTIONAL) ? "id_option_field" : "id_number_field";
+            fields=format("%s%s(\"%s\",%s),",fields,make,s->params[k],arg);
+        } else if (web_target && s->in_address[k] && s->types[k]==STRING) {
             const char *value=as(look_expression(&address_reads,true),STRING);
             fields=format("%s{.key=\"%s\",.kind=J_STRING,.text=%s},",fields,s->params[k],value);
         } else fields=format("%s%s",fields,field_init(s->params[k],s->types[k]));
@@ -704,7 +741,10 @@ static void resource_decl(void) {
         http_members=true;
         r->prepare=format("resources[%d].member=true;%s%s",i,r->prepare,context ? context : "");
     }
-    bind(r->name,project(s->result,value),false);
+    Expr answer=project(s->result,value);
+    if (s->numeric_result) answer.code=(s->result&OPTIONAL) ? optional_id(value)
+        : format("record_id(%s,%s)",buffer(),value);
+    bind(r->name,answer,false);
     if (s->result==NUMBERS) {
         numeric_response=true;
         bindings[bound-1].number_extent=EX_KEYED_ROWS;
@@ -818,7 +858,7 @@ static void emit_sources(void) {
         Shape *s = &shapes[i];
         printf("[[maybe_unused]] static const Schema shape%d[]={\n", i);
         for (int j = 0; j < s->count; ++j) {
-            Type t = s->numeric_id[j] ? NUMBER : s->types[j];
+            Type t = s->numeric_id[j] ? NUMBER | (s->types[j]&OPTIONAL) : s->types[j];
             int base = t & ~(ARRAY | OPTIONAL);
             if (base==MATRIX || base==NUMBER_OPTIONS || base==NUMBERS || base==BOOLS) {
                 printf("{\"%s\",%s,%d,%d,NULL},\n",s->fields[j],base==BOOLS?"J_BOOL":"J_NUMBER",
@@ -835,7 +875,7 @@ static void emit_sources(void) {
     puts("static const Source sources[EX_SOURCES]={");
     for (int i = 0; i < resource_count; ++i) {
         SourceDecl *s = resources[i].source;
-        Type base=s->result & ~(ARRAY|OPTIONAL);
+        Type base=s->numeric_result ? NUMBER : s->result & ~(ARRAY|OPTIONAL);
         char *kind=base==STRING ? "J_STRING" : base==NUMBER || base==NUMBERS ? "J_NUMBER" : base==BOOL ? "J_BOOL" : "J_OBJECT";
         char *shape=base>=RECORD ? format("shape%d",base-RECORD) : "NULL";
         printf("{%s,%s,%d,%s,%d,%d},\n",s->pointer,shape,base==NUMBERS || (s->result&ARRAY),

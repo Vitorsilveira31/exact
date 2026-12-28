@@ -1,4 +1,31 @@
 [[maybe_unused]] static const Json empty_records={.kind=J_ARRAY};
+// An ID arrives as a number in JSON, but a local record constructor
+// already holds the canonical text. Never read its unused numeric slot.
+[[maybe_unused]] static const char *record_id(char *out,const Json *v) {
+    return v && v->kind==J_STRING ? json_text(v) : decimal(out,json_num(v));
+}
+[[maybe_unused]] static const Json *record_id_option(Json *slot,char *out,const Json *v) {
+    if (!v || v->kind!=J_NUMBER) return v;
+    *slot=(Json){.kind=J_STRING,.text=decimal(out,v->number)};
+    return slot;
+}
+#ifdef EX_HTTP_PAYLOAD
+// Rebuild a typed JSON number. Even a malformed stored value cannot
+// contribute literal JSON to the body. Reject noncanonical spellings
+// (including padded string IDs) before the action can publish a request.
+static Json id_number_field(const char *key,const char *text) {
+    double n;
+    char canonical[32];
+    if (text && parse_decimal(text,&n) && equal(decimal(canonical,n),text))
+        return (Json){.key=key,.kind=J_NUMBER,.number=n};
+    overflow=1;
+    return (Json){.key=key,.kind=J_NULL};
+}
+[[maybe_unused]] static Json id_option_field(const char *key,const Json *v) {
+    if (!v) return (Json){.key=key,.kind=J_NULL};
+    return id_number_field(key,json_text(v));
+}
+#endif
 [[maybe_unused]] static bool strings_equal(const List *a, const List *b) {
     if (a->count!=b->count) return false;
     for (int i=0;i<a->count;++i)

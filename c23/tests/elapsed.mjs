@@ -126,20 +126,27 @@ function checkLocales() {
   copyFileSync(fixture+'app.json',join(dir,'app.json'));
   mkdirSync(join(dir,'strings'));
   const expressions=new Map(), tables=new Map();
-  for (const [tag,fn,[ms,...args],expected] of oracle.rows) {
-    if (fn!=='formatDuration' && fn!=='relativeTime') continue;
-    const call=fn+'('+['k * '+ms,...args.filter(Boolean).map(s=>JSON.stringify(s))].join(', ')+')';
+  let numbers=0,elapsed=0;
+  for (const [tag,fn,[value,...args],expected] of oracle.rows) {
+    if (fn==='formatNumber') ++numbers;
+    else if (fn==='formatDuration' || fn==='relativeTime') ++elapsed;
+    else continue;
+    // The oracle represents negative zero as "-0" and an absent argument
+    // as "". Explicit zero fraction digits are distinct from the default.
+    const call=fn+'('+['k * '+value,...args.filter(x=>x!=='').map(s=>JSON.stringify(s))].join(', ')+')';
     if (!expressions.has(call)) expressions.set(call,'probe-'+expressions.size);
     if (!tables.has(tag)) {
-      tables.set(tag,new Map());
+      tables.set(tag,[]);
       const file=tag+'.json';
       if (tag==='de' || tag==='fr') copyFileSync(fixture+'strings/'+file,join(dir,'strings',file));
       else writeFileSync(join(dir,'strings',file),'{}');
     }
-    tables.get(tag).set(expressions.get(call),expected);
+    tables.get(tag).push([call,expected]);
   }
   assert.equal(tables.size,30);
-  assert.equal(expressions.size,111);
+  assert.equal(expressions.size,370);
+  assert.equal(elapsed,3330);
+  assert.equal(numbers,7786);
   const ex=compile(source,[...expressions.keys()]);
   const native=join(dir,'elapsed');
   execFileSync(process.env.HOSTCC||'cc',['-std=c23','-I.','-I'+dir,'exact.c','tests/elapsed.c','-lm','-o',native],
@@ -150,13 +157,13 @@ function checkLocales() {
   }));
   for (const [tag,expected] of tables) {
     const web=labels(ex,tag);
-    for (const [call,id] of expressions) {
-      assert.ok(expected.has(id),tag+' '+call);
-      assert.equal(web.get(id),expected.get(id),tag+' Web '+call);
-      assert.equal(actual.get(tag+' '+id),expected.get(id),tag+' native '+call);
+    for (const [call,text] of expected) {
+      const id=expressions.get(call);
+      assert.equal(web.get(id),text,tag+' Web '+call);
+      assert.equal(actual.get(tag+' '+id),text,tag+' native '+call);
     }
   }
-  console.log('PASS '+actual.size+' elapsed labels in '+tables.size+' locales on Web and native');
+  console.log('PASS '+elapsed+' elapsed and '+numbers+' number rows in '+tables.size+' locales on Web and native');
 }
 
 try {

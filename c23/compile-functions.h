@@ -446,6 +446,10 @@ static Expr date_call(char *id) {
 }
 
 static bool number_formats,styled_numbers;
+static char *optional_id(char *field) {
+    if (builder_count==256) fail("too many optional ID projections");
+    return format("record_id_option(&objects[%d].root,%s,%s)",builder_count++,buffer(),field);
+}
 static Expr number_format_call(void) {
     char *arg = as(expression(0), NUMBER);
     need(",");
@@ -475,7 +479,7 @@ static Expr number_format_call(void) {
     } else {
         if (take("\"percent\"")) style = "FMT_PERCENT";
         else { need("\"decimal\""); maximum = 3; }
-        if (take(",")) minimum = maximum = decimal_places();
+        if (take(",")) minimum = maximum = decimal_places(100);
     }
     need(")");
     number_formats = styled_numbers = true;
@@ -602,7 +606,7 @@ static Expr call(char *id) {
     if (eq(id, "formatDecimal")) {
         char *arg = as(expression(0), NUMBER);
         need(",");
-        int places = decimal_places();
+        int places = decimal_places(20);
         need(")");
         return (Expr){STRING, format("decimal_fixed(%s,%s,%d,true)", buffer(), arg, places)};
     }
