@@ -85,31 +85,35 @@ fn a_text_without_characters_takes_no_room() {
         line_height: Some(24.0),
         ..ResolvedStyle::initial()
     };
+    let measure = |runs: &[TextRun<'_>], width, line_clamp| {
+        cache.measure(&Measurement {
+            runs,
+            paragraph: Paragraph {
+                line_clamp,
+                ..Paragraph::initial(style)
+            },
+            width,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        })
+    };
     let empty = || TextRun::new("", style);
+    let widths = [
+        AxisOffer::Definite(80.0),
+        AxisOffer::MinContent,
+        AxisOffer::MaxContent,
+    ];
     for runs in [&[][..], &[empty()], &[empty(), empty()]] {
-        for width in [
-            AxisOffer::Definite(80.0),
-            AxisOffer::MinContent,
-            AxisOffer::MaxContent,
-        ] {
+        for width in widths {
             for line_clamp in [0, 1, 2] {
-                let size = cache.measure(&Measurement {
-                    runs,
-                    paragraph: Paragraph {
-                        line_clamp,
-                        ..Paragraph::initial(style)
-                    },
-                    width,
-                    height: AxisOffer::MaxContent,
-                    exclusions: &[],
-                    atoms: Default::default(),
-                });
+                let size = measure(runs, width, line_clamp);
                 assert_eq!(size, Metrics::new(0.0, 0.0, 0.0));
             }
         }
     }
     assert_eq!(cache.inner.0.get(), 0);
-    let beside = ask(&cache, &[empty(), TextRun::new("a", style)], 80.0);
+    let beside = measure(&[empty(), TextRun::new("a", style)], widths[0], 0);
     assert_eq!(beside.height, 24.0);
 }
 
