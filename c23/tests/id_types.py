@@ -94,6 +94,47 @@ def select_cases():
     wrong = replace(wrong, 'select value=value', 'select value=parseId<Deck>(value)')
     wrong = replace(wrong, 'state deck = parseId<Deck>("a")', 'state deck = "a"')
     yield 'Picker string setter for ID', wrong, 'type-handler-payload'
+    yield from late_select_cases()
+
+
+def late_select_cases():
+    # As in LLP 1259, the call that types init's parameter comes *after*
+    # the select. The original example infers a shelf, the second an ID.
+    suite = (IT / 'llp1259.rs').read_text().split('const LATE: &str = r#"', 1)[1]
+    late, suite = suite.split('"#;', 1)
+    value = suite.split('let value = r#"', 1)[1].split('"#;', 1)[0]
+    bound = replace(late, 'value=d.id change=choose', 'bind=deck')
+    bound = replace(bound, '  action choose(value):\n    deck = value\n', '')
+    plain = bound.replace('parseId<Deck>("a")', '"a"').replace('Id<Deck>', 'string')
+    yield 'late plain string binding', plain, None
+    for name, source in [('shelf', late), ('binding', bound), ('ID', value)]:
+        yield 'late ' + name, source, None
+        wrong = replace(source, '"A" value=parseId<Deck>', '"A" value=parseId<Card>')
+        yield 'late ' + name + ' wrong option entity', wrong, 'type-id-mismatch'
+        if name == 'binding':
+            continue
+        for ty in ['string', 'Id<Card>']:
+            typed = replace(source, 'choose(value)', f'choose(value: {ty})')
+            typed = replace(typed, 'deck = value', 'deck = parseId<Deck>("b")')
+            yield 'late ' + name + ' handler ' + ty, typed, 'type-handler-payload'
+
+    # The first select's payload in turn fixes the second select's value.
+    chain = replace(value, 'state picked = none', 'state picked = none\n  state next = none')
+    chain = replace(chain, 'deck = value', 'next = some(value)')
+    second = suite.split('let chain = value', 1)[1].split('r#"', 1)[1].split('"#', 1)[0]
+    chain = replace(chain, '      button', second)
+    for ty, rule in [('Id<Deck>', None), ('string', 'type-handler-payload')]:
+        handler = f'  action last(value: {ty}):\n    picked = none\n  view:'
+        yield 'late chain handler ' + ty, replace(chain, '  view:', handler), rule
+
+
+def annotated_select(source):
+    """Spell out the types inferred from the handler calls in LLP 1259."""
+    param, ty = ('shelf', 'Shelf') if 'action init(shelf)' in source else ('id', 'Id<Deck>')
+    source = replace(source, f'action init({param})', f'action init({param}: {ty})')
+    source = replace(source, 'state picked = none', f'state picked: {ty}? = none')
+    source = source.replace('action choose(value)', 'action choose(value: Id<Deck>)')
+    return source.replace('state next = none', 'state next: Id<Deck>? = none')
 
 
 def route_cases():
@@ -350,21 +391,36 @@ def check(args, directory):
     for name, source, rule in cases():
         work = notes if name.startswith('Notes ') else directory
         (work / 'app.contract').write_text(source)
+        explicit = name.startswith('late ') and not rule
+        if explicit:
+            (work / 'explicit.contract').write_text(annotated_select(source))
         if args.rust:
             proc = subprocess.run([args.rust, 'check', 'app.contract'], cwd=work, text=True, capture_output=True)
             if proc.returncode != int(bool(rule)) or (rule and f'[{rule}]' not in proc.stdout + proc.stderr):
                 raise AssertionError(f'Rust changed for {name} (expected {rule or "pass"})\n{proc.stdout}{proc.stderr}')
+            if explicit:
+                subprocess.run([args.rust, 'check', 'explicit.contract'], cwd=work, check=True, stdout=subprocess.DEVNULL)
         failed = []
         for target in ['web', 'linux', 'android']:
             proc = subprocess.run([args.compiler, '--target', target, 'app.contract'], cwd=work,
                                   text=True, capture_output=True)
             if proc.returncode == 0 and proc.stdout:
                 actual = 'accepted'
+                if explicit:
+                    typed = subprocess.check_output([args.compiler, '--target', target, 'explicit.contract'],
+                                                    cwd=work, text=True)
+                    if typed != proc.stdout:
+                        raise AssertionError(f'{target} {name}: inferred and explicit types generated different C')
             elif proc.returncode == 1 and 'app.contract:' in proc.stderr:
                 # A parser failure or an unsupported feature does not count
                 # as evidence that a bad ID was refused for a type reason.
                 detail = proc.stderr.split(':', 2)[-1]
-                type_error = re.search(r'\b(?:type|Id|IDs?|interpolate)\b', detail)
+                # A premature string inference can reject an option at the
+                # handler, or reject the handler at an unrelated option.
+                if rule in ('type-id-mismatch', 'type-handler-payload'):
+                    type_error = detail.strip().split(':', 1)[0] == rule
+                else:
+                    type_error = re.search(r'\b(?:type|Id|IDs?|interpolate)\b', detail)
                 actual = 'refused' if type_error else 'unrelated refusal'
             else:
                 raise AssertionError(f'Unexpected {target} compiler exit for {name}: {proc.returncode}\n{proc.stderr}')

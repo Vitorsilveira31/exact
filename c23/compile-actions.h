@@ -372,22 +372,41 @@ static void body(int parent) {
     --depth;
 }
 
-// A parameter without an annotation can get its scalar type from a direct
-// state assignment. The normal expression pass still checks every use.
-static Type inferred_type(int level, const char *param) {
+#include "compile-inference.h"
+
+// A parameter without an annotation can get its type from its assignment.
+// An option initialized with none can also need its caller's type.
+static Type inferred_type(int level, const char *param, const char *action, int index) {
     char *saved = p, *after = cursor;
     int old_line = line, old_indent = indent;
     Type t = STRING;
+    bool from_caller=false;
     for (;;) {
         p += strlen(p);
         next();
         if (indent <= level) break;
         if (!alpha(*p)) continue;
         Binding *target = lookup(name());
-        if (target && target->writable && take("=") && take(param) && end()) {
-            t = target->value.type;
-            break;
+        if (target && target->writable && take("=")) {
+            if (take(param) && end()) {
+                t=target->value.type;
+                from_caller=false;
+                break;
+            }
+            if (take("some") && take("(") && take(param) && take(")") && end()) {
+                Type slot=target->value.type;
+                if (slot==OPEN_OPTION) from_caller=true;
+                else if (slot&OPTIONAL) {
+                    t=slot&~OPTIONAL;
+                    from_caller=false;
+                    break;
+                }
+            }
         }
+    }
+    if (from_caller && !index) {
+        Type supplied=view_argument_type(level,action);
+        if (supplied!=OPEN_VALUE) t=supplied;
     }
     p = saved;
     cursor = after;
@@ -441,7 +460,7 @@ static void action(int level) {
                 } else a->types[i]=type();
                 if (take("?")) a->types[i]|=OPTIONAL;
             } else if(caltrain)a->types[i]=eq(a->params[i],"over")?BOOL:STRING;
-            else a->types[i]=inferred_type(level, a->params[i]);
+            else a->types[i]=inferred_type(level,a->params[i],id,i);
             char *arg = format("a%d", i);
             args = format("%s%s%s %s", args, i ? "," : "", ctype_name(a->types[i]), arg);
             for (int k=saved;k<bound;++k)

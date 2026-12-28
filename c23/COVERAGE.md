@@ -243,14 +243,18 @@ selection with an `InputEvent` in each generated model.
 
 The [ID and route type checks](tests/id_types.py) start from the upstream
 function, conditional, route and select cases and the original Notes source.
-The Rust CLI accepted 140 and refused 306 of the 446 inputs. All three C23 targets made
-the same decisions. The checks distinguish entities, carriers and plain
+The Rust CLI accepted 145 and refused 314 of the 459 inputs. All three
+C23 targets made the same decisions. The checks distinguish entities, carriers and plain
 values in comparisons, function calls, actions, optionals, record fields,
 selects, requests and responses. They compare acceptance and rejection,
 without requiring identical diagnostic text. Recheck with
 `python3 tests/id_types.py build/contract --rust "$RUST_EXACT"` from
-`c23`. Direct lists of IDs such as `Id<Item>[]` and ID inference through
-an untyped action assigning `some(value)` still need support.
+`c23`. In five cases from [LLP 1259](../contract/cli/tests/it/llp1259.rs)
+the first argument supplied by a view gives an untyped action and an
+optional state their types. Explicit annotations produced identical C
+in all 15 comparisons. The inference pass covers direct calls, row
+variables and select values in these examples. Direct lists of IDs
+such as `Id<Item>[]` still need support.
 
 The [route checks](tests/id_routes.py) perform 17 visits on each target
 model. They check padded text IDs, signed and unsigned safe integers,
@@ -259,10 +263,11 @@ after a rejected visit. They include the original
 [leading zeroes example](../contract/cli/tests/it/route_params.rs).
 The [Chromium comparison](tests/id-navigation.mjs) adds the navigation
 handler from [tab-outlet](../web/tests/routes/tab-outlet.contract) so the
-Rust static publisher can open those URLs. Five pairs matched exactly.
+Rust static publisher can open those URLs. Nine pairs matched exactly.
 They show `001/007`, links with signed and unsigned defaults, and the
-original Picker from [LLP 1259](../contract/cli/tests/it/llp1259.rs) before
-and after choosing Travel. These five pairs are outside the app totals.
+original Picker before and after choosing Travel. The two cases with
+inferred types also compare the initial page and the menu revealed by
+pressing Go. These nine pairs are outside the app totals.
 An unmatched ID in a controlled select now leaves the field blank until
 the user picks a value. The Web publisher includes the control runtime
 even when that select is the only interactive element on the page.

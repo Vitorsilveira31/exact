@@ -35,6 +35,15 @@ function routed(name) {
 }
 
 try {
+  for (const kind of ['ID','shelf']) {
+    await compare('late-'+kind,fixtures['late '+kind],'/',null,async (page,snapshot)=>{
+      const menu=page.getByRole('combobox',{name:'Deck'});
+      assert.equal(await menu.count(),0);
+      await page.getByRole('button',{name:'Go'}).click({timeout:3000});
+      assert.equal(await menu.inputValue({timeout:3000}),'a');
+      await snapshot('chosen');
+    });
+  }
   await compare('leading-zeroes',routed('route IDs with leading zeroes'),'/item/001',async page=>{
     assert.equal(await page.getByTestId('ids').textContent({timeout:3000}),'001/007');
   });

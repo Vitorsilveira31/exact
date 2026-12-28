@@ -19,7 +19,7 @@ RUNTIME = viewport-segments.h tab-panels.h languages.h language-format.h languag
 build/contract: compile-splits.h compile-box.h zone-names.h
 build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
 build/contract: compile-unicode.h compile-elapsed.h
-build/contract: compile-ids.h
+build/contract: compile-ids.h compile-inference.h
 build/contract: compile-control-input.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
