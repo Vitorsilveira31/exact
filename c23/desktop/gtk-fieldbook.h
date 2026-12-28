@@ -8,7 +8,7 @@
 #include <glib/gstdio.h>
 
 static struct {
-    char *directory, *path, *copy;
+    char *folder, *directory, *path, *copy;
     GBytes *last;
     int lock, version;
     GtkWindow *window;
@@ -67,14 +67,46 @@ static bool book_read_current(bool initial) {
     return true;
 }
 
-static bool book_open(void) {
+#ifndef EX_GTK_TEST
+// A fresh launch chooses the library. A window opened from an existing
+// one receives the same folder so it can observe edits by that window.
+static char *book_folder(int argc, char **argv, bool *dismissed) {
+    if (argc == 3 && !strcmp(argv[1], "--library"))
+        return *argv[2] ? g_canonicalize_filename(argv[2], NULL) : NULL;
+    GtkFileChooserNative *dialog = gtk_file_chooser_native_new(
+        "Choose a folder for the document library", NULL, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "Open Library", "_Cancel");
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
+    gtk_file_chooser_set_local_only(chooser, TRUE);
+    int answer = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog));
+    *dismissed = answer == GTK_RESPONSE_CANCEL || answer == GTK_RESPONSE_DELETE_EVENT;
+    char *path = answer == GTK_RESPONSE_ACCEPT ? gtk_file_chooser_get_filename(chooser) : NULL;
+    g_object_unref(dialog);
+    return path;
+}
+#endif
+
+static bool book_open(int argc, char **argv, bool *dismissed) {
+    struct stat info;
 #ifdef EX_GTK_TEST
+    (void)argc;
+    (void)argv;
+    (void)dismissed;
     library.directory = g_dir_make_tmp("exact-fieldbook-XXXXXX", NULL);
 #else
-    library.directory = g_build_filename(g_get_user_data_dir(), "exact-fieldbook", NULL);
+    library.folder = book_folder(argc, argv, dismissed);
+    if (*dismissed) return false;
+    if (!library.folder || lstat(library.folder, &info) || !S_ISDIR(info.st_mode)) {
+        g_printerr("Choose a local library folder.\n");
+        return false;
+    }
+    // Leave the Rust store and unrelated files in the selected folder
+    // alone. The original C23 data directory keeps its existing layout.
+    g_autofree char *legacy = g_build_filename(g_get_user_data_dir(), "exact-fieldbook", NULL);
+    library.directory = !strcmp(legacy, library.folder) ? g_strdup(legacy)
+        : g_build_filename(library.folder, ".exact-c23", NULL);
 #endif
-    struct stat info;
-    if (!library.directory || g_mkdir_with_parents(library.directory, 0700) ||
+    if (!library.directory || (g_mkdir(library.directory, 0700) && errno != EEXIST) ||
         lstat(library.directory, &info) || !S_ISDIR(info.st_mode) ||
         info.st_uid != geteuid() || (info.st_mode & 077)) {
         g_printerr("Fieldbook requires a private directory. Check the data directory permissions.\n");
@@ -225,7 +257,7 @@ static void book_actions(void) {
 #ifdef EX_GTK_TEST
             ++library.opens;
 #else
-            char *args[] = {"/proc/self/exe", NULL};
+            char *args[] = {"/proc/self/exe", "--library", library.folder, NULL};
             if (!g_spawn_async(NULL, args, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL))
                 book_message("Fieldbook could not open a second window", "Your current window is still open.");
 #endif
@@ -247,6 +279,7 @@ static void book_close(void) {
     g_rmdir(library.directory);
 #endif
     g_clear_pointer(&library.last, g_bytes_unref);
+    g_free(library.folder);
     g_free(library.directory);
     g_free(library.copy);
     g_free(library.path);

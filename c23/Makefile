@@ -105,6 +105,11 @@ build/app.wasm: build/wasm.flags $(RUNTIME) build/wasm/app.h
 
 build/web/index.html: ../web/src/tooltip.js
 linux: build/exact-linux
+.PHONY: test-linux-fieldbook-launch
+test-linux-fieldbook-launch: APP = ../apps/fieldbook/app.contract
+test-linux-fieldbook-launch: linux
+	xvfb-run -a dbus-run-session -- python3 -B tests/fieldbook-launch.py build/exact-linux
+
 .PHONY: linux-account-deb test-linux-account-package
 linux-account-deb test-linux-account-package: APP = ../apps/notes/release/app.contract
 linux-account-deb: linux

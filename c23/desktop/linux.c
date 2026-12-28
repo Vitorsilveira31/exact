@@ -1313,7 +1313,7 @@ int main(int argc, char **argv) {
     open_settings();
 #endif
 #ifdef EX_MODERN_HOST
-    if (!module_boot(argc, argv)) return 1;
+    if (!module_boot(argc, argv)) return module_dismissed ? 0 : 1;
 #endif
 #ifdef EX_LIVE_LIST_HOST
     if (!start_store()) {

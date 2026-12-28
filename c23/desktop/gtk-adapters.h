@@ -119,6 +119,7 @@ static bool module_attach(GtkWidget *item, int i, int parent) {
 #endif
 }
 
+static bool module_dismissed;
 static bool module_boot(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -137,7 +138,7 @@ static bool module_boot(int argc, char **argv) {
     sheet.open = argc == 2 && !strcmp(argv[1], "--open");
 #endif
 #ifdef EX_FIELDBOOK_HOST
-    if (!book_open()) return false;
+    if (!book_open(argc, argv, &module_dismissed)) return false;
 #endif
 #ifdef EX_STOCK_HOST
     start_labels();

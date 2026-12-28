@@ -370,6 +370,9 @@ through a browser route for the duration of the check.
 
 ## Fieldbook
 
+On Linux, choose a local library folder at startup. The [GTK
+host](desktop/README.md#fieldbook) also recognizes the original C23 storage path.
+
 Each host stores notes and the last draft in a private JSON snapshot,
 separate from the upstream database. The C implementation supports 512
 notes, 40 per page, within a 1 MiB snapshot and 16 KiB per body. The Web

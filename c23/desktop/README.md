@@ -653,12 +653,19 @@ outside this GTK adapter.
 
 ## Fieldbook
 
-Fieldbook keeps its library and pending draft in
-`$XDG_DATA_HOME/exact-fieldbook/library.json`, defaulting to
-`~/.local/share/exact-fieldbook/library.json`. The directory and files
-must be private to the current user. GTK uses atomic writes and
-monitors the directory for changes. New Window launches an independent
-process with its own selection. Clean windows reload published changes.
+Choose a local library folder at startup. Cancel exits without opening
+a library. Fieldbook keeps its library and pending draft in
+`.exact-c23/library.json` under the chosen folder and leaves the upstream
+database alone. To keep using an existing C23 library, select
+`$XDG_DATA_HOME/exact-fieldbook` (usually `~/.local/share/exact-fieldbook`).
+That specific folder retains the original `library.json` location.
+
+The storage directory and files must be private to the current user.
+GTK uses atomic writes and monitors the directory for changes. New
+Window starts a process with `--library DIR` to reuse the chosen folder.
+Clean windows reload published changes. Run
+`make -C c23 test-linux-fieldbook-launch` with Xvfb, xdotool and
+dbus-run-session to check the real picker and directory handling.
 
 If a second writer changed the file during an edit, GTK retains that
 file and saves this window's changes in a private `conflict-*.json`
