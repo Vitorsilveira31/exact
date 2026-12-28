@@ -499,6 +499,10 @@ static char *binding_edit(Binding *state,const char *member,Expr edit) {
                   "update_record(&objects[%d],pending.%s,&(Json){.key=\"%s\",%s},1));",
                   slot,slot,slot,builder_count++,slot,member,entry);
 }
+// A browser can report both input and change for one toggle. Change
+// carries the same checked bit even when input already rendered. The
+// ordinary press API supplies an empty string and inverts the model.
+static char *const web_checked="(*value?equal(value,\"true\"):!nodes[i].checked)";
 static char *action_invocation(int event, bool direct) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
@@ -576,7 +580,9 @@ static char *action_invocation(int event, bool direct) {
     } else if (event != PRESS) {
         if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
             fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);
-        args = format("%s%s%s", args, n ? "," : "", event==RANGE_INPUT?"range_value(value)":event == CHANGE ? "!nodes[i].checked" : "value");
+        const char *payload=event==RANGE_INPUT ? "range_value(value)" : "value";
+        if (event==CHANGE) payload=web_target ? web_checked : "!nodes[i].checked";
+        args = format("%s%s%s",args,n ? "," : "",payload);
         ++n;
     }
     if (n != a->count) fail("wrong argument count for '%s'", id);

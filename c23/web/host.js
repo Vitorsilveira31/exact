@@ -211,8 +211,13 @@ function mount(i, previous) {
     if (command) return boundDialogs.get(Math.abs(command)-1)?.press(i,command<0);
     if (clickNode(ex,i,e)) refresh(QUERY_ROUTES && name==='a');
   });
+  // A preview can render before the browser commits the same edit.
+  // Preserve what the user offered even if rendering rewrites the field.
+  const dual=FIELD_EVENTS && (kind===5 || tag==='range') && (ex.ex_event_mask(i)&(1<<25));
   if (kind===5) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input',()=>{
-    if (ex.ex_press(i)) refresh();
+    const checked=String(el.checked);
+    if (dual && !el.disabled) items[i].offered=checked;
+    if (ex.ex_radio(i) ? ex.ex_press(i) : ex.ex_input(i,write(checked))) refresh();
     else el.checked=!!ex.ex_checked(i);
   });
   const editable=kind===4 && tag!=='item-entry' && !(DUO && tag.startsWith('guide-'));
@@ -237,6 +242,7 @@ function mount(i, previous) {
   }
   if (editable) el.addEventListener(ex.ex_commit_only(i) ? 'change' : 'input', () => {
     if (FIELDBOOK) return book.input(i,el);
+    if (dual && !el.disabled) items[i].offered=el.value;
     const ptr = write(el.value,0,SHEET ? 65537 : LOCAL_CHAT ? 65536 : 1024);
     if (ptr && ex.ex_input(i, ptr)) refresh();
   });
@@ -307,10 +313,15 @@ function mount(i, previous) {
       el.addEventListener(events[j],event=>{
         // currentTarget belongs to this listener, including each ancestor
         // in a bubbling focus move. Capture it before any DOM updates.
+        let value=j===6 ? event.target.value??'' : event.key || '';
+        if (j===6 && dual) {
+          value=items[i].offered ?? (kind===5 ? String(el.checked) : el.value);
+          items[i].offered=undefined;
+        }
         const ptr=write(FOCUS_EVENTS && j<4 ? JSON.stringify({
           target:event.target.id??'',relatedTarget:event.relatedTarget?.id||null,
           within:event.relatedTarget!=null && event.currentTarget.contains(event.relatedTarget),
-        }) : j===6 ? event.target.value??'' : event.key || '');
+        }) : value);
         if (!ptr || !ex.ex_event(i,mask,ptr)) return;
         if (STOP_EVENTS && ex.ex_stopped()) event.stopPropagation();
         if (ex.ex_prevented()) event.preventDefault();
@@ -450,6 +461,8 @@ function refresh(link=false) {
   for (let i=0; i<items.length; ++i) {
     let item = items[i];
     if (!item) continue;
+    if (FIELD_EVENTS && item.offered!==undefined && (ex.ex_disabled(i) || !ex.ex_visible(i)))
+      item.offered=undefined;
     if (ALTERNATE_IMAGES && item.image!==undefined && item.image!==read(ex.ex_text(i))) {
       // Recreate the element with its own click handlers when a source
       // changes type. A stale photo load must not update its replacement.

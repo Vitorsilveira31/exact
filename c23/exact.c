@@ -1420,6 +1420,9 @@ static int text_event(int i, const char *s) {
 int ex_input(int i, const char *s) {
     if (!input_text_ok(s) || !ex_visible(i) || equal(property(i, "readonly"), "true")) return 0;
     if (ex_radio(i)) return equal(s, ex_option(i)) && ex_press(i);
+#ifdef __wasm__
+    if (ex_kind(i)==EX_TOGGLE) return (equal(s,"true") || equal(s,"false")) && event(i,s);
+#endif
     if (ex_kind(i)==EX_INPUT && !input_time_ok(i,s)) return 0;
     const char *tag = ex_tag(i);
     if (equal(tag, "select")) {

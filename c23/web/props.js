@@ -98,7 +98,7 @@ export function describe(ex, read, i, roles) {
   if (ex.ex_has_label(i)) attrs['aria-label'] = read(ex.ex_label(i));
   if (name === 'img') attrs.alt = read(ex.ex_label(i));
   put('aria-controls', read(ex.ex_controls(i)));
-  if (role === 'radio' || role === 'checkbox') attrs['aria-checked'] = String(!!ex.ex_checked(i));
+  if (role === 'radio' || role === 'checkbox' || kind===5) attrs['aria-checked'] = String(!!ex.ex_checked(i));
   if (role === 'tab') attrs['aria-selected'] = String(!!ex.ex_selected(i));
   if (name === 'a' && role === 'tab') style.color = 'inherit';
   if (ex.ex_pressed(i) >= 0) attrs['aria-pressed'] = ['false','true','mixed'][ex.ex_pressed(i)];

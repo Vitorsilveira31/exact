@@ -47,6 +47,8 @@ int ex_event(int i, int kind, const char *data) {
         ++len;
     if (len == CAP || !utf8_valid(data, len)) return 0;
     if (kind==EX_HOVER && !equal(data,"true") && !equal(data,"false")) return 0;
+    if (kind==(EX_CHANGE<<19) && ex_kind(i)==EX_TOGGLE && !ex_radio(i) &&
+        !equal(data,"true") && !equal(data,"false")) return 0;
     const Json *record = NULL;
 #ifdef EX_CONTROL_EVENTS
     if (kind>=EX_CONTROL) {

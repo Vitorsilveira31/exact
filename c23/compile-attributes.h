@@ -370,6 +370,7 @@ static int class_branch(void) {
 }
 static char *style_value(const Node *n,const char *key);
 #include "compile-atoms.h"
+#include "compile-control-input.h"
 static int split_width, split_index;
 static void remember_alert_layout(Node *n,const char *key);
 static void attrs(Node *n) {
@@ -582,7 +583,7 @@ static void attrs(Node *n) {
                 n->checked=as(value,BOOL);
                 n->event=CHANGE;
                 n->commit=web_target;
-                n->call=binding_edit(state,member,(Expr){BOOL,format("!(%s)",value.code)});
+                n->call=binding_edit(state,member,(Expr){BOOL,web_target ? web_checked : format("!(%s)",value.code)});
             } else if (n->kind==EX_INPUT || (n->tag && eq(n->tag,"select"))) {
                 n->text=as(value,STRING);
                 n->bound_value=state->name;
@@ -1097,46 +1098,7 @@ static void attrs(Node *n) {
         } else if (eq(k, "aria-level")) {
             n->heading = integer();
             if (n->heading < 1 || n->heading > 6) fail("heading level must be 1 to 6");
-        } else {
-            if (n->kind==EX_INPUT && n->call && n->event==INPUT && !n->custom[19] &&
-                ((eq(k,"change") && !n->commit) || (eq(k,"input") && n->commit))) {
-                n->custom[19]=n->commit?n->call:handler(INPUT);
-                if (n->commit) n->call=handler(INPUT);
-                n->commit=false;
-                n->mask|=EX_CHANGE<<19;
-                continue;
-            }
-            if (n->call) fail("only one event per node");
-            n->event = eq(k, "press") ? PRESS : eq(k, "input") ? INPUT : CHANGE;
-            if (n->kind==EX_TOGGLE && n->event!=PRESS) {
-                // Both checkbox events deliver a boolean. Keep their DOM
-                // timing distinct so a click dispatches the action once.
-                n->commit=web_target && n->event==CHANGE;
-                n->event=CHANGE;
-            }
-            if (n->event==CHANGE && n->tag && eq(n->tag,"select")) n->event=INPUT;
-            if (n->radio && n->event == CHANGE) {
-                n->call = handler(INPUT);
-                continue;
-            }
-            if (n->event == CHANGE && n->kind == EX_INPUT) {
-                // A text change supplies a string. A checkbox supplies a bool.
-                char *save = p;
-                char *id = name();
-                Action *a = find_action(id);
-                Binding *callback = lookup(id);
-                if (!a && callback && callback->value.type == CALLBACK)
-                    a = callback_call(callback->value).action;
-                p = save;
-                if ((n->tag && eq(n->tag,"range")) || (a && a->count && a->types[a->count - 1] == STRING)) {
-                    n->commit = 1;
-                    n->event = INPUT;
-                }
-            }
-            bool range=n->tag && eq(n->tag,"range") && n->event==INPUT;
-            n->call = handler(range?RANGE_INPUT:n->event);
-            n->press_action=press_action;
-        }
+        } else input_listener(n,k);
     }
     n->is_heading = heading;
     n->toggle = toggle;
