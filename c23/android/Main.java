@@ -419,6 +419,7 @@ public final class Main extends Activity {
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
+                if (view instanceof Navigation.Status) w = WRAP_CONTENT;
                 if (view instanceof Material.IconButton && ((Material.IconButton)view).canvas) w = WRAP_CONTENT;
                 if (!row && "flex-start".equals(forma.prop(i, "align-self"))) w = WRAP_CONTENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
@@ -889,7 +890,7 @@ public final class Main extends Activity {
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) {
                     if (navigation != null && "symbol:sf/checkmark.circle".equals(decode(Native.icon(i))))
-                        return navigation.status();
+                        return navigation.new Status();
                     if (!modern) return new Motion.Image(this, i, forma.prop(i, "object-fit"));
                     if (images == null) images = new Images(this, sockets, forma, this::refresh);
                     return images.new Photo(i);
@@ -912,7 +913,11 @@ public final class Main extends Activity {
                 if (Native.parent(i) >= 0 && "scroll".equals(decode(Native.tag(i))))
                     return new Orientation.Scroller(this);
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
-                if (!sdui && "header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
+                // The Android canvas keeps the authored heading and status
+                // children in flow. A modal panel has its own detent control.
+                if (!sdui && "header".equals(decode(Native.tag(i)))
+                        && (navigation == null || Native.parent(i) >= 0 && views[Native.parent(i)] instanceof Orientation.Panel))
+                    return material.new TopBar(this::up);
                 if ("tablist".equals(decode(Native.role(i))) && (!forma.simpleColors || Native.height(i) <= 0))
                     return material.new NavigationBar();
                 boolean segments = "radiogroup".equals(decode(Native.role(i)));

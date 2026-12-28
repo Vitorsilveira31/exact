@@ -38,8 +38,8 @@ Identity checks two refreshes without opening a connection.
 Surface Meter checks pixels, taps, two-finger zoom and the unscaled level.
 Apple List holds the first page pending during search, tests the 300 ms
 delay and cancellation, then scrolls two synthetic pages of 30 rows each.
-Apple Navigation follows internal links, button and system Back, header
-visibility, scrolling and both adjustable sheets without opening an external URL.
+Apple Navigation checks internal links, system Back, the size and position
+of the heading and status icon, scrolling, safe area changes and both adjustable sheets.
 Apple Appearance checks the opacity of a whole group, event propagation,
 tap targets, hover labels and the dimensions of the inset list.
 Product Tabs checks selected tabs, radio and toggle state, the busy panel

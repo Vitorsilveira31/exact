@@ -18,21 +18,15 @@ final class NavigationFixture {
         return (Material.TopBar)displayed(root, title).getParent();
     }
 
-    private static void back(View root, String title) {
-        View back = bar(root, title).getChildAt(0);
-        assertEquals("Back", back.getContentDescription());
-        assertEquals(View.VISIBLE, back.getVisibility());
-        assertTrue(back.performClick());
-    }
-
     static void exercise(Main main, View root) {
         View page = (View)root.getParent();
         resize(page, 402, 680);
         page.dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(
                 WindowInsets.Type.systemBars(), Insets.of(0, 16, 0, 8)).build());
         displayed(root, "0");
-        Material.TopBar home = bar(root, "Home");
-        assertEquals(View.GONE, home.getChildAt(0).getVisibility());
+        // Android draws the authored header and uses system Back.
+        View home = (View)displayed(root, "Home").getParent();
+        assertEquals(dp(root, 36), home.getHeight());
         assertTrue(root.findViewWithTag("external").isClickable());
         Orientation.Scroller body = root.findViewWithTag("home-body");
         resize(page, 402, 680);
@@ -44,24 +38,28 @@ final class NavigationFixture {
         ImageView ready = root.findViewWithTag("detail-ready");
         assertEquals("Ready", ready.getContentDescription());
         assertNotNull(ready.getDrawable());
-        back(root, "Detail");
+        resize(page, 402, 680);
+        assertEquals(dp(root, 16), ready.getWidth());
+        assertEquals(dp(root, 16), ready.getHeight());
+        assertEquals(dp(root, 36), ready.getTop());
+        main.onBackPressed();
         displayed(root, "1");
         assertFalse(ready.isShown());
         tap(root, "chrome");
-        assertEquals(Color.TRANSPARENT, ((ColorDrawable)home.getBackground()).getColor());
+        assertEquals(Color.WHITE, render(home).getPixel(home.getWidth() - 1, 0));
         tap(root, "cover");
         assertEquals(0, page.getPaddingTop());
         tap(root, "pad");
         assertFalse(body.isVerticalScrollBarEnabled());
         tap(root, "chrome");
         resize(page, 402, 680);
-        assertEquals(View.GONE, home.getVisibility());
+        assertEquals(View.VISIBLE, home.getVisibility());
         assertEquals(16, ((View)body.getParent()).getPaddingTop());
-        assertTrue(body.getTop() < home.getMinimumHeight());
+        assertEquals(home.getBottom(), body.getTop());
         tap(root, "reset");
         assertEquals(16, page.getPaddingTop());
         assertEquals(View.VISIBLE, home.getVisibility());
-        assertTrue(body.isVerticalScrollBarEnabled());
+        assertFalse(body.isVerticalScrollBarEnabled());
         tap(root, "detail");
         assertEquals("2 moves", label(root, "detail-moves"));
         main.onBackPressed();

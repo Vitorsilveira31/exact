@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 116 states from thirteen apps matched in Robolectric.
+On Android, 124 states from fourteen apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -36,7 +36,7 @@ listed below. See the [Linux limits](desktop/README.md#remaining-linux-compariso
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 26 | 13 |
-| Android (Robolectric) | 39 | 13 | 26 |
+| Android (Robolectric) | 39 | 14 | 25 |
 
 | App | Checks |
 | --- | --- |
@@ -1418,6 +1418,7 @@ the plans in the original ARM64 APKs byte for byte.
 | Original app | Identical RGBA pairs | States |
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
+| apple-navigation | 8/8 | Initial header, transparent, hidden, reset, two detail visits and two returns via system Back |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 6/6 | Initial, Keep, Remove, Cancel, guarded dismissal and resized sheet closure |
 | apple-appearance | 10/10 | Pointer overrides, disabled, half and full opacity, two list scrolls |
@@ -1431,12 +1432,11 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 42,901,440 pixels, label counts and test ID counts matched.
+All 45,860,160 pixels, label counts and test ID counts matched.
 Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
-The [Reorder tab](android/compare/README.md) keeps the original offscreen rows mounted
-and accepts a drop into the empty Done list.
+The [Reorder tab](android/compare/README.md) keeps offscreen rows mounted and accepts a drop into the empty Done list.
 Notes preserves fixed colors and caption sizes. It aligns the text of
 a filled input when it loses focus. Returning to the list
 and opening another note keeps focus on the page until a field requests

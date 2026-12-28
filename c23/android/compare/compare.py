@@ -24,6 +24,7 @@ PHASES = {
     "apple-alerts": ("initial", "kept", "removed", "cancelled", "guarded-closed", "sheet-closed"),
     "apple-fields": ("initial", "full-name", "empty"),
     "apple-text": ("initial",),
+    "apple-navigation": ("initial", "transparent", "hidden", "reset", "detail", "back", "second", "returned"),
     "apple-appearance": (
         "initial", "sticky", "transparent-hit", "restored", "enabled", "styled", "half", "static", "opaque", "disabled",
     ),

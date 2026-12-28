@@ -51,25 +51,22 @@ final class Navigation {
 
     private int dp(float n) { return Math.round(main.getResources().getDisplayMetrics().density * n); }
 
-    ImageView status() {
-        ImageView icon = new ImageView(main);
-        Path path = new Path();
-        path.addCircle(12, 12, 9.5f, Path.Direction.CW);
-        path.moveTo(7.5f, 12);
-        path.lineTo(11, 15.5f);
-        path.lineTo(17, 9);
-        ShapeDrawable drawable = new ShapeDrawable(new PathShape(path, 24, 24));
-        drawable.setIntrinsicWidth(dp(24));
-        drawable.setIntrinsicHeight(dp(24));
-        Paint paint = drawable.getPaint();
-        paint.setColor(material.ink);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        icon.setImageDrawable(drawable);
-        icon.setPadding(dp(4), 0, dp(4), 0);
-        return icon;
+    final class Status extends ImageView {
+        Status() {
+            super(main);
+            // sf/checkmark.circle uses the select glyph from kernel/tables/schema.json.
+            Path path = new Path();
+            Svg.pathData(path, "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6");
+            ShapeDrawable glyph = new ShapeDrawable(new PathShape(path, 24, 24));
+            glyph.setIntrinsicWidth(dp(16));
+            glyph.setIntrinsicHeight(dp(16));
+            Paint paint = glyph.getPaint();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            setImageDrawable(glyph);
+        }
     }
 
     // Resolve the inset expressions against the space still occupied by
@@ -149,6 +146,7 @@ final class Navigation {
         for (int i = 1; i < views.length; i++) {
             View view = views[i];
             if (view == null || Native.visible(i) == 0) continue;
+            if (view instanceof Status) ((Status)view).setColorFilter(forma.foregroundColor(i));
             if (view instanceof Material.TopBar) bar((Material.TopBar)view, i, modal);
             if (forma.has(i, "height") && Native.height(i) > 0 && view.getLayoutParams() != null) {
                 ViewGroup.LayoutParams lp = view.getLayoutParams();
@@ -170,7 +168,7 @@ final class Navigation {
                     lp.topMargin = -shift;
                     view.setLayoutParams(lp);
                 }
-                view.setVerticalScrollBarEnabled(!"none".equals(forma.prop(i, "scrollbar-width")));
+                view.setVerticalScrollBarEnabled(!forma.simpleColors && !"none".equals(forma.prop(i, "scrollbar-width")));
                 ((Orientation.Scroller)view).setClipToPadding(!overlay);
             }
             if (forma.has(i, "padding-top")) {

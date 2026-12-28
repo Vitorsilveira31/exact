@@ -1,6 +1,7 @@
 package dev.exact.c23;
 
 import android.app.Dialog;
+import android.content.Intent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -99,6 +100,21 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("apple-navigation".equals(APP)) {
+                capture("initial", "0");
+                tap(root, "external");
+                Intent link = org.robolectric.Shadows.shadowOf(main).getNextStartedActivity();
+                assertNotNull(link);
+                assertEquals(Intent.ACTION_VIEW, link.getAction());
+                assertEquals("https://example.com", link.getDataString());
+                assertFalse(main.isFinishing());
+                tap(root, "chrome"); capture("transparent", "Change chrome");
+                tap(root, "chrome"); capture("hidden", "Change chrome");
+                tap(root, "reset"); capture("reset", "Home");
+                tap(root, "detail"); capture("detail", "1 move");
+                main.onBackPressed(); capture("back", "1");
+                tap(root, "detail"); capture("second", "2 moves");
+                main.onBackPressed(); capture("returned", "2");
             } else if ("product-tabs".equals(APP)) {
                 capture("initial", "A waxed canvas tote.");
                 assertTrue(ModernFixture.displayed(root, "Details").isSelected());

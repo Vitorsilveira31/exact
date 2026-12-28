@@ -153,6 +153,23 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "apple-navigation") {
+                fun link(tag: String): String? {
+                    val node = scene.nodes.values.single { it.testId == tag }
+                    return HrefNative.pressOrExternalHref(handle, scene.revision, node.id,
+                        node.generation, SystemClock.uptimeMillis(), "")
+                }
+                capture("initial", "0")
+                check(link("external") == "https://example.com")
+                press("chrome"); capture("transparent", "Change chrome")
+                press("chrome"); capture("hidden", "Change chrome")
+                press("reset"); capture("reset", "Home")
+                check(link("detail") == null); capture("detail", "1 move")
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("back", "1")
+                check(link("detail") == null); capture("second", "2 moves")
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("returned", "2")
             } else if (APP == "product-tabs") {
                 fun control(title: String): SceneNode {
                     val label = scene.nodes.values.single { it.text == title }

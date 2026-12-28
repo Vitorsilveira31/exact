@@ -1,8 +1,8 @@
 # Compare Android rendering with the Rust host
 
-The test compares 116 states from Hello, Apple Tabs, Apple Alerts, Notes,
-Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors
-as well as Forma Starter, Product Tabs and Apple Appearance.
+The test compares 124 states from Hello, Apple Tabs, Apple Alerts, Notes,
+Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors,
+Forma Starter, Product Tabs, Apple Navigation and Apple Appearance.
 Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
@@ -23,7 +23,7 @@ Rust workspace dependencies cached.
 make -C c23 build/contract
 cargo build --offline --locked --profile host-dev -p contract --bin contract
 cargo build --offline --locked --profile host-dev -p exact-android-tool -p exact-core-link --bins
-RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_dynamic_colours --cfg exact_dialogs --cfg exact_invokers --cfg exact_single_line_inputs --cfg exact_vectors --cfg exact_canvas_images --cfg exact_typography --cfg exact_vector_images --cfg exact_text_decoration --cfg exact_material_type' \
+RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_dynamic_colours --cfg exact_dialogs --cfg exact_invokers --cfg exact_single_line_inputs --cfg exact_vectors --cfg exact_canvas_images --cfg exact_typography --cfg exact_vector_images --cfg exact_text_decoration --cfg exact_material_type --cfg exact_hrefs --cfg exact_android_image_events --cfg exact_android_image_sizes --cfg exact_route_sheets' \
   CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
   cargo build --offline --locked -j 1 -p exact-android --lib
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compare/run.sh
@@ -31,17 +31,26 @@ EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compa
 
 The comparison uses one JNI library for the listed apps. The script asks
 `exact-core-link` which Kotlin palette, progress and link implementations
-each plan needs. It compiles each combination once. Product Tabs and Apple
-Appearance need dynamic colors. The other eleven use the fixed palette.
+each plan needs. It compiles each combination once. Product Tabs, Apple
+Navigation and Apple Appearance need dynamic colors. The other eleven
+use the fixed palette.
 The script also reads each plan's Material font sizes and generates
 `WindowFont.kt` as in the upstream build. Rebuild the native library
-with `exact_material_type` and `exact_dynamic_colours`
-before running this version. The JNI font argument is now an array.
+with the flags shown above before running this version. The JNI font
+argument is an array and Apple Navigation requires `exact_hrefs`.
 For Apple Vectors, `exact-android-tool bake-vectors`
 creates the same catalogue as the upstream APK builder. Set
 `EXACT_ANDROID_TOOL` if the binary is outside the Contract compiler folder.
 Use `EXACT_CORE_LINK` to override the path to `exact-core-link`.
 Only the reference needs Rust and these tools.
+
+Apple Navigation checks the initial screen, changes the navigation bar
+mode twice, resets it and visits the detail screen twice. Each time,
+system Back returns to the updated move counter. The Android canvas
+keeps the authored header visible in all three modes. Both hosts check
+the external link destination without opening a browser. The Rust host
+reads the result of `pressOrExternalHref` and the C23 host verifies the
+outgoing Android intent under Robolectric.
 
 Each run saves fresh PNGs and tab-separated diagnostic files under
 `c23/build/android-comparison.*`. It checks the initial screen of Hello and
@@ -154,3 +163,27 @@ closed. Pixels inside separate dialog windows,
 keyboard interaction, IME composition and fling gestures are outside this
 comparison. The C23 APK for each app is independent of the test code and
 the Rust host.
+
+## Apps awaiting a visual comparison
+
+Both [compiler checks](../../HOST_CHECKS.md) accept 25 of the 39 original
+Android apps when the Rust TypeScript tools are installed. The other 14
+fail both checks. C23 also runs its own [widget tests](../tests/README.md)
+on all 39. A passing widget test says nothing about how many pixels match.
+
+The following apps need more than the current capture setup. The table
+lists the inputs or host features required for a meaningful comparison.
+
+| App | What the two hosts need to exercise |
+| --- | --- |
+| Apple Images | Use the bundled image and the same successful, slow and failed responses. Wait for intrinsic sizing, image callbacks and cancellation before capturing. |
+| Caltrain | Start from the same timetable and clock, advance the same ticks and mount the map and stack surfaces. Rust uses its own registered data source. |
+| Files | Supply the same directory, file contents and selection to both hosts. Enable the Rust field commands and list reveal support. |
+| Frame | Run the camera preview module with a reproducible feed, permission result and shutter state. |
+| Koma | Enable document headings in the Rust plan and shortcut handling in Kotlin. The opening view precedes any request to capture displays. |
+| Process Identity | Load the app worker and diagnostics module. The UUID is process-specific. Check its format and stability across refreshes. Comparing pixels requires the same identifier on both hosts. |
+| SDUI Demo | Use the [original Android host](../../../apps/sdui-demo/android/run-android.sh) for remote screens and widgets, with the same server responses. |
+| Sentry | Load the original worker and reporter module. Compare the ready state separately from event delivery, where IDs and timestamps vary. |
+| Shop | Use the item entry and code modules, the same catalogue replies, images and text shaping. The Android plan requests Tier 2 text. |
+| Stocktake | Mount the original label view and entry field. Compare the QR code with empty storage before testing counts, camera access or persistence. |
+| Tier2 Text | Run the Rust shaper on Android. Its [JNI installation](../../../android/hybrid/src/tier2_text.rs) is conditional on the Android target. |

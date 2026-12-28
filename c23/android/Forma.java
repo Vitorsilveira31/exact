@@ -76,17 +76,36 @@ final class Forma {
             styles.add(names);
             if (!controlPalette) {
                 String tag = decode(Native.tag(i));
-                controlPalette = "progress".equals(tag)
+                controlPalette = "progress".equals(tag) || "link".equals(tag) && linkUsesPalette(i)
                         || "list".equals(tag) && "inset-grouped".equals(prop(i, "listStyle"));
             }
         }
         simpleColors = Native.modern() && !hasRoles();
         // plan_uses_android_palette also enables the platform palette for
-        // progress controls and implicit grouped list roles. Neither changes
-        // the canvas layout or typography.
+        // progress controls, LinkText and implicit grouped list roles.
+        // These preserve the canvas layout and typography.
         boolean fixedPalette = simpleColors && !controlPalette;
         surface = fixedPalette ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;
         ink = fixedPalette ? dark ? 0xfff8fafc : 0xff0f172a : material.ink;
+    }
+
+    // contract/lower/src/tags.rs assigns LinkText to text links without
+    // their own ink. A link around a layout container keeps its parent ink.
+    private boolean linkUsesPalette(int node) {
+        if (!decode(Native.color(node)).isEmpty() || !decode(Native.role(node)).isEmpty()
+                || has(node, "href") && prop(node, "href").isEmpty()) return false;
+        boolean words = false;
+        for (int i = node + 1; i < foreground.length; i++) {
+            int parent = Native.parent(i);
+            if (parent < node) break;
+            if (parent != node) continue;
+            if (Native.kind(i) != Native.TEXT) {
+                String tag = decode(Native.tag(i));
+                if (!"image".equals(tag) && !"strong".equals(tag) && !"em".equals(tag)) return false;
+            }
+            words = true;
+        }
+        return words;
     }
 
     private boolean hasRoles() {
@@ -140,9 +159,13 @@ final class Forma {
         return name;
     }
 
-    String svgInk(int node) {
+    int foregroundColor(int node) {
         String name = foreground[node];
-        int argb = name == null || name.isEmpty() ? ink : color(node, name);
+        return name == null || name.isEmpty() ? ink : color(node, name);
+    }
+
+    String svgInk(int node) {
+        int argb = foregroundColor(node);
         return String.format(java.util.Locale.ROOT, "#%08x", argb << 8 | argb >>> 24);
     }
 

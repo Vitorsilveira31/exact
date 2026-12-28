@@ -19,7 +19,7 @@ out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
 java="$out/java"
 mkdir "$java"
-apps=(product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+apps=(apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
@@ -61,7 +61,7 @@ compile_host() {
                 sources+=("$path"); continue;;
             LinkRoleStub.kt) [[ $links == 0 ]] || path="$src/links/LinkRole.kt"
                 sources+=("$path"); continue;;
-            WindowFont.kt|ExactSymbolStub.kt|\
+            WindowFont.kt|ExactSymbolStub.kt|ExactExternalLinkStub.kt|\
             ExactVectorRendererStub.kt|TextDecorationStub.kt|SceneOverflowStub.kt|WheelScrollStub.kt|ScrollSnapStub.kt|\
             Tier2Shaper.kt|InputEditTextStub.kt|GestureControllerStub.kt|ChildOrderStub.kt|VirtualHitTestStub.kt|\
             FieldLengthStub.kt|ExactPredictiveBackStub.kt|ExactVideoControlsStub.kt|PlaybackServiceStub.kt|\
@@ -73,7 +73,7 @@ compile_host() {
             sources+=("$path")
         else
             case $path in
-                */symbols/ExactSymbolRenderer.kt|\
+                */symbols/ExactSymbolRenderer.kt|*/links/ExactExternalLink.kt|\
                 */vectors/ExactVectorRenderer.kt|*/text/TextDecoration.kt|\
                 */scroll/SceneOverflow.kt|*/scroll/WheelScroll.kt|*/scroll/ScrollSnap.kt|\
                 */dialogs/RouteSheets.kt|*/scheme/WindowScheme.kt|*/pan/LayoutPan.kt|\

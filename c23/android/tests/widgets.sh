@@ -54,7 +54,7 @@ run_widget_test() {
         extra=:$ZXING
     fi
     # Native font metrics are needed for the Forma button heights and icon bounds.
-    case "$1" in apple-text|apple-vectors|apple-images|forma-starter|product-tabs|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|apple-navigation|forma-starter|product-tabs|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
     mkdir -p "$dir" || return 1
     case "$1" in logical-box-inline|logical-box-original|logical-box-live|logical-box-class|logical-box-fallback)
         python3 -B tests/native_box.py --extract "$dir" --case "${1#logical-box-}" || return 1
