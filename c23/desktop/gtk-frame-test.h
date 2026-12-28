@@ -17,9 +17,17 @@ static void check_frame(void) {
     CHECK(GTK_IS_DRAWING_AREA(finder));
     if (!finder) return;
     CHECK(named_widget(window, "No photos saved"));
+    GtkWidget *phase = named_widget(window, "CAMERA");
+    CHECK(phase && gtk_widget_get_allocated_width(phase) >= 98);
     int sample_width = gtk_widget_get_allocated_width(named_button("Try sample"));
     int enable_width = gtk_widget_get_allocated_width(named_button("Enable camera"));
     CHECK(abs(enable_width - (int)round(1.4 * sample_width)) <= 2);
+    // The original portrait crop exposes both the sun and the lower
+    // headland. A wide viewfinder crops them out of the photo.
+    gtk_window_resize(GTK_WINDOW(window), 480, 760);
+    for (int n = 0; n < 50 && gtk_widget_get_allocated_height(finder) <= 500; ++n)
+        modern_idle(20);
+    CHECK(gtk_widget_get_allocated_height(finder) > 500);
     click_name("Enable camera");
     CHECK(named_widget(window, "Allow camera access in Settings."));
     click_name("Open Settings");

@@ -93,7 +93,7 @@ static char *normal_whitespace(const char *s, bool keep_lines) {
 
 // The neutral layout reserves a 1.5em line for single-line body text.
 static int body_minimum(int i) {
-#ifdef EX_BADGE_HOST
+#if defined(EX_BADGE_HOST) || defined(EX_FRAME_HOST)
     if (ex_font_size(i) && !ex_height(i) && !*property(i, "line-height"))
         return MIN(24, (3 * ex_font_size(i) + 1) / 2);
 #endif
@@ -445,7 +445,10 @@ static void vector_attr(GString *s, int i, const char *key) {
         }
         GdkRGBA color;
         if (source < 0) {
-            GtkStyleContext *context = gtk_widget_get_style_context(widgets[i]);
+            int owner = i;
+            while (owner >= 0 && !widgets[owner]) owner = ex_parent(owner);
+            if (owner < 0) return;
+            GtkStyleContext *context = gtk_widget_get_style_context(widgets[owner]);
             gtk_style_context_get_color(context, gtk_style_context_get_state(context), &color);
         }
         if (source < 0 || paint_color(source, raw, &color)) {
@@ -478,6 +481,8 @@ static void modern_vector(GtkWidget *w, int i) {
             vector_attr(s, j, "cy");
             vector_attr(s, j, "r");
         } else continue;
+        // Each shape can override the inherited stroke and fill.
+        for (size_t k = 1; k < G_N_ELEMENTS(attrs); ++k) vector_attr(s, j, attrs[k]);
         g_string_append(s, "/>");
     }
     g_string_append(s, "</svg>");
@@ -1255,6 +1260,10 @@ static void modern_configure(GtkWidget *w, int i) {
     if (GTK_IS_BOX(w) && !strcmp(ex_tag(i), "main") && !*property(i, "display"))
         gtk_box_set_spacing(GTK_BOX(w), 0);
     configure_button_layout(w, i);
+    if (GTK_IS_LABEL(w) && !ex_width(i)) {
+        int minimum = pixels(property(i, "min-width"));
+        if (minimum > 0) gtk_widget_set_size_request(w, minimum, -1);
+    }
     if (GTK_IS_SPINNER(w) && ex_height(i))
         g_signal_connect(w, "draw", G_CALLBACK(native_spinner_face), GINT_TO_POINTER(i));
 #ifdef EX_CHAT_HISTORY_HOST

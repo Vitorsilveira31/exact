@@ -681,6 +681,12 @@ static void check_studio(void) {
 #endif
 
 static void check_modern(const char *fixture) {
+#if defined(EX_FRAME_HOST) || defined(EX_STOCK_HOST) || defined(EX_SHOP_HOST)
+    int initial_width, initial_height;
+    gtk_window_get_default_size(GTK_WINDOW(window), &initial_width, &initial_height);
+    CHECK(initial_width == 540 && initial_height == 480);
+    CHECK(gtk_window_get_titlebar(GTK_WINDOW(window)));
+#endif
     if (!strcmp(fixture, "forma-starter")) {
         text("starter-count", "0 actions");
         tap("starter-primary");
