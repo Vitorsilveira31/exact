@@ -245,8 +245,9 @@ static void generate(void) {
         printf("#define EX_ROUTE_SPLIT %d\n#define EX_SPLIT_WIDTH %d\n",split_index,split_width);
     }
     if (guard_pending) {
-        if (!guard_test || resource_count!=1 || remote_mutations || service_count)
-            fail("expected a guarded outlet with one source");
+        if (!guard_test || !guard_sources || remote_mutations || service_count || post_reads)
+            fail("expected a guarded outlet with read-only sources");
+        printf("#define EX_GUARD_SOURCES %uu\n",guard_sources);
         puts("#define EX_ROUTE_GUARD 1");
         printf("#define EX_GUARD_PANES [");
         for (int j=0;j<route_count;++j)
@@ -345,6 +346,7 @@ static void generate(void) {
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
     if (failure_handlers) puts("#define EX_FAILURE_HANDLERS 1");
+    emit_local_reads();
     if (source_problems) puts("#define EX_SOURCE_PROBLEMS 1");
     if (graphql_used) puts("#define EX_GRAPHQL 1");
     if (visit_reads) puts("#define EX_VISIT_READS 1");
@@ -655,13 +657,17 @@ static void generate(void) {
     if (guard_pending) {
         // Reset invalidates an earlier authorization. Keep the last answer
         // for plain labels until the guarded route has a fresh response.
-        puts("if(model.recheck) {"
-             "const Json *last=resources[0].value;resources[0].changed=true;"
-             "source_publish(resources,&sequence);resources[0].value=last;model.recheck=false;}");
-        printf("model.guard_wait=false; if(equal(nav_top(%s)->name,\"%s\")) {"
-               "if(resources[0].token||resources[0].changed) model.guard_wait=true;"
-               "else if(!(%s)) nav_apply(route_table,&model.nav,model.tabs,NAV_REPLACE,%s);}\n",
-               active_stack,guard_route->name,guard_test,guard_redirect->pattern);
+        puts("model.guard_wait=false;"
+             "for(int i=0;i<EX_SOURCES;++i) if(EX_GUARD_SOURCES & (1u<<i)) {"
+             "Resource *r=&resources[i];"
+             "if(model.recheck) {const Json *last=r->value;r->changed=true;"
+             "source_publish(r,&sequence);r->value=last;}"
+             "if(r->token||r->changed) model.guard_wait=true;}"
+             "model.recheck=false;");
+        printf("if(!equal(nav_top(%s)->name,\"%s\")) model.guard_wait=false;"
+               "else if(!model.guard_wait&&!(%s)) nav_apply(route_table,&model.nav,model.tabs,%s,%s);\n",
+               active_stack,guard_route->name,guard_test,
+               guard_redirect==routes ? "NAV_OPEN" : "NAV_REPLACE",guard_redirect->pattern);
     }
     if (remote_section)
         printf("if(%s) demo_section=%s;\n",remote_active,remote_section);

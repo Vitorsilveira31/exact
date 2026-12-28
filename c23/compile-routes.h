@@ -43,6 +43,7 @@ static bool declared_splits, split_outlet;
 static RouteDecl *screen_route;
 static char *guard_pending, *guard_id, *guard_target, *guard_test;
 static RouteDecl *guard_route, *guard_redirect;
+static unsigned guard_sources;
 static char *router, *back_call, *navigate_call;
 static char *active_stack = "(&model.tabs[model.nav.selected])";
 
@@ -247,7 +248,7 @@ static void route_block(int level, int parent) {
         next();
         if (web_target && indent>level && take("when")) {
             if (!guard_pending && r->component) fail("a guarded outlet needs a pending component");
-            if (guard_route || parent<0) fail("expected one guarded child route");
+            if (guard_route || (parent<0 && (!guard_pending || index==0))) fail("expected a single guarded leaf route");
             guard_route=r;
             guard_id=name();
             need("else"); need("redirect");

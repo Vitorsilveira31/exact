@@ -14,6 +14,7 @@ static Type imported_shape(Shape s) {
 #include "compile-manifest.h"
 #include "compile-map.h"
 #include "compile-pages.h"
+#include "compile-local-reads.h"
 static void import_local(char **names, char **aliases, int n, bool content);
 static Type input_shape, size_shape;
 static char *item_normalizer;
@@ -58,6 +59,10 @@ static void module_import(void) {
     if (shop_app && n == 1 && eq(names[0], "normalize") && take("\"local/item-code\"")) {
         if (item_normalizer) fail("duplicate item normalizer");
         item_normalizer = aliases[0];
+        next();
+        return;
+    }
+    if (web_target && import_reads(names,aliases,n)) {
         next();
         return;
     }

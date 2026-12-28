@@ -12,6 +12,7 @@ import { browserRoles, usesRolePair } from './roles.mjs';
 import { motionPlan, template } from './motion.mjs';
 import { widgetKeys } from './widgets.mjs';
 import { settingsPlan } from './settings.mjs';
+import { readPlugin } from './local-reads.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 const title = app.name || app.app?.name || '';
@@ -42,6 +43,7 @@ const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.e
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
 const flags = readFileSync('build/wasm/app.h','utf8');
+const localReads=JSON.parse(flags.match(/^#define EX_LOCAL_READS (.+)$/m)?.[1] || 'null');
 const frameTasks = ex.ex_timer_frame
   ? Array.from({length:ex.ex_timer_count()}, (_, i) => !!ex.ex_timer_frame(i))
   : false;
@@ -372,11 +374,12 @@ if (ex.ex_build_page || snapshots) {
   if (!duo && indices.some(i=>Array.from({length:ex.ex_style_count(i)},
       (_,j)=>read(ex.ex_style_key(i,j))).includes('retainFocus')))
     resize+='\n;((r)=>{'+readFileSync('../web/src/control/retain-focus.js','utf8')+'})(document.body);\n';
-  const opening=sources && flags.includes('#define EX_CLIENT_ROUTES 1') && wasm.length<8*1024*1024 &&
+  const opening=sources && !localReads && flags.includes('#define EX_CLIENT_ROUTES 1') && wasm.length<8*1024*1024 &&
     !ex.ex_wants_viewport() && !ex.ex_live_page && !ex.ex_wall && !offsets && !persist && !localized &&
     !history && !chat && !identity && !player && !sdui && !book && !files && !sheet && !shop && !train && !duo;
   const defs = {
     OPENING: opening,
+    LOCAL_READS: localReads && localReads.map(([, ,params])=>params),
     OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
     SELECTS: indices.some(i=>tag(i)==='select'), LINE_MENUS: lineMenus.length ? lineMenus : null,
     LAYOUT_PANS: layoutPans, PHOTO_HANDLES: photoHandles, HEIGHT_HANDLES: heightHandles,
@@ -426,7 +429,7 @@ if (ex.ex_build_page || snapshots) {
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
-    plugins:sdui?[sdui.demoPlugin]:[],
+    plugins:[sdui?.demoPlugin,localReads && readPlugin(dirname(path),localReads)].filter(Boolean),
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);

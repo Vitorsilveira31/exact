@@ -199,22 +199,24 @@ export function navigation(ex, items, read, write, refresh) {
     addEventListener('wheel',()=>cancelAnimationFrame(splitFrame),{passive:true});
     addEventListener('resize',()=>splitView(visit));
   }
-  let preparing=false,guardDepth;
+  // A guarded main can share its parent with controls outside the outlet.
+  const guardRoot=GUARD_PANES ? ex.ex_parent(GUARD_PANES[0][0]) : 0;
+  let preparing=false,guardDepth,focusGuard;
   function prepare() {
     // Blur is synchronous. A nested blur action must amend the same
     // history transaction, before a new pane or request is published.
     if (preparing) return false;
     preparing=true;
     try {
-      const root=items[0].el;
-      if (visit && visit!==read(ex.ex_nav_key(0)) && root.contains(document.activeElement))
-        document.activeElement.blur();
+      const root=items[guardRoot].el;
+      focusGuard=visit && visit!==read(ex.ex_nav_key(guardRoot)) && root.contains(document.activeElement);
+      if (focusGuard) document.activeElement.blur();
       const depth=ex.ex_guard_depth();
       const reset=ex.ex_guard_reset();
       if (online && (reset || current.path!==route())) {
         const entry={path:route(),previous:reset?undefined:current.path};
         try {
-          if (reset || depth===guardDepth) history.replaceState(entry,'',entry.path);
+          if (reset || depth<=guardDepth) history.replaceState(entry,'',entry.path);
           else history.pushState(entry,'',entry.path);
         } catch {
           ex.ex_guard_commit(0);
@@ -240,7 +242,7 @@ export function navigation(ex, items, read, write, refresh) {
       }
     }
     if (STACK_FRAMES) updateFrames();
-    const key = read(ex.ex_nav_key(0));
+    const key = read(ex.ex_nav_key(guardRoot));
     if (layout) layout(key);
     else if (ROUTE_SPLIT) splitView(key);
     if (!ROUTE_SPLIT && key && key !== visit && visit) {
@@ -250,9 +252,11 @@ export function navigation(ex, items, read, write, refresh) {
         for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
       }
       if (GUARD_PANES) {
-        const root=items[0].el;
-        if (!root.hasAttribute('tabindex')) root.tabIndex=-1;
-        root.focus({preventScroll:true});
+        if (focusGuard) {
+          const root=items[guardRoot].el;
+          if (!root.hasAttribute('tabindex')) root.tabIndex=-1;
+          root.focus({preventScroll:true});
+        }
       } else if (LIVE_PAGES && ex.ex_route_level()<level) {
         if (document.activeElement===items[0].el) document.activeElement.blur();
       } else if (LIVE_PAGES) requestAnimationFrame(()=>{

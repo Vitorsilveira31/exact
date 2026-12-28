@@ -1198,23 +1198,44 @@ EX_API(ex_split_path) const char *ex_split_path(void) {
 // A synthetic blur may cause another action before history accepts the
 // first change. Keep the last published state across both model commits.
 static struct Model guard_saved;
-static int guard_token;
-static bool guard_failed;
-static const Json *guard_value;
+// A rejected navigation may have changed unrelated GET arguments as
+// well. Restore their published addresses without copying JSON buffers.
+static struct {
+    char url[CAP];
+    int token;
+    bool failed;
+    const Json *value;
+#ifdef EX_VISIT_READS
+    int visit;
+#endif
+} guard_reads[EX_SOURCES];
 EX_API(ex_guard_reset) int ex_guard_reset(void) { return model.guard_reset!=guard_saved.guard_reset; }
 EX_API(ex_guard_depth) int ex_guard_depth(void) { return selected_stack()->count; }
 EX_API(ex_guard_commit) void ex_guard_commit(int accept) {
-    Resource *r=resources;
     if (accept) {
         guard_saved=model;
-        guard_token=r->token;
-        guard_failed=r->failed;
-        guard_value=r->value;
+        for (int i=0;i<EX_SOURCES;++i) {
+            Resource *r=&resources[i];
+            copy_text(guard_reads[i].url,r->url);
+            guard_reads[i].token=r->token;
+            guard_reads[i].failed=r->failed;
+            guard_reads[i].value=r->value;
+#ifdef EX_VISIT_READS
+            guard_reads[i].visit=r->visit;
+#endif
+        }
     } else {
         model=guard_saved;
-        r->token=guard_token;
-        r->failed=guard_failed;
-        r->value=guard_value;
+        for (int i=0;i<EX_SOURCES;++i) {
+            Resource *r=&resources[i];
+            copy_text(r->url,guard_reads[i].url);
+            r->token=guard_reads[i].token;
+            r->failed=guard_reads[i].failed;
+            r->value=guard_reads[i].value;
+#ifdef EX_VISIT_READS
+            r->visit=guard_reads[i].visit;
+#endif
+        }
         render();
     }
 }

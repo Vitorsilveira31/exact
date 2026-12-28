@@ -1,3 +1,16 @@
+async function readPackage(url) {
+  const which=Number(/^read\/([0-9]+)$/.exec(url.pathname)?.[1]);
+  const fields=LOCAL_READS[which];
+  if (!fields) throw Error('Unknown local read');
+  const args=Object.fromEntries(fields.map(([name,type])=>{
+    const value=url.searchParams.get(name);
+    if (value===null) throw Error('Missing read argument');
+    return [name,type==='string'?value:type==='boolean'?value==='true':Number(value)];
+  }));
+  const fn=localFunctions[which];
+  return Response.json(await (fields.length?fn(args):fn()));
+}
+
 export function sources(ex, read, refresh, opening) {
   const pending = new Map();
   // Save only the bytes returned for a mounted outlet's GET. The Wasm
@@ -29,8 +42,9 @@ export function sources(ex, read, refresh, opening) {
       const local = sameLocal || localSource || readBoard || url.href === 'http://127.0.0.1:1/rows' || item ||
         (items && url.pathname==='/api/items');
       const diagnostics = IDENTITY && url.href === 'local:processIdentity';
+      const readLocal = LOCAL_READS && url.protocol==='local:' && !url.host && url.pathname.startsWith('read/');
       const get = method === 'GET' && (NOTES ? note || url.href==='https://notes.example/notes' :
-        local || diagnostics || url.protocol === 'https:');
+        local || diagnostics || readLocal || url.protocol === 'https:');
       if (url.username || url.password || !(get || operation))
         throw Error('Invalid source URL');
       bytes = new Uint8Array(RESPONSE_LIMIT);
@@ -53,7 +67,8 @@ export function sources(ex, read, refresh, opening) {
         opening.delete(i);
         controller.signal.addEventListener('abort',()=>early.controller.abort(),{once:true});
       }
-      let response = adopted ? await early.response : diagnostics ? Response.json(await (await identity).processIdentity()) : await window.fetch(url, {
+      let response = readLocal ? await readPackage(url) : adopted ? await early.response :
+        diagnostics ? Response.json(await (await identity).processIdentity()) : await window.fetch(url, {
         method, headers, body, signal: controller.signal, redirect: 'error', credentials: 'omit',
         cache: 'no-store', referrerPolicy: 'no-referrer',
       });

@@ -16,7 +16,7 @@ typedef struct {
     const char *url_literal;
     bool in_address[MAX_ARGS], in_header[MAX_ARGS], templated;
     Type types[MAX_ARGS], result;
-    bool post, json, patch, compound, payload;
+    bool post, json, patch, compound, payload, local;
     char *graphql;
     char *headers[8], *values[8], *normalized[8];
     int header_count;
@@ -498,6 +498,17 @@ static char *request_fields(SourceDecl *s,const char *headers) {
     return format("(RequestFields){.values=%s%s}",object_call(fields,s->count),options);
 }
 static Expr source_argument(SourceDecl *source,int index) {
+    if (source->local) {
+        space();
+        if (alpha(*p)) {
+            char *at=p, *key=name();
+            space();
+            if (*p=='=' && p[1]!='=') {
+                ++p;
+                if (!eq(key,source->params[index])) fail("expected argument '%s'",source->params[index]);
+            } else p=at;
+        }
+    }
     if (web_target && source->in_address[index]) return look_expression(&address_reads,true);
     return expression(0);
 }

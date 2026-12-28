@@ -190,6 +190,15 @@ permission dialogs and available capture surfaces.
   the Web and the interactive desktop screenshot portal on Linux. Its
   shortcut is local to the app. The Windows sample's global shortcut
   and simultaneous all-monitor capture are outside these checks.
+* Web apps can import scalar `read` functions from a `local/name` package
+  listed in `app.json`. Declare each function on one line in
+  `modules/name/module.contract` and export it from `modules/name/web/index.mjs`.
+  The [Cards fixture](../web/tests/fixtures/local-read) shows the layout.
+  This path accepts strings, numbers and booleans. Pass arguments in
+  declaration order. The C23 runtime checks replies and ignores stale
+  results. Custom native implementations and non-scalar signatures need
+  separate support. The paired Rust test uses the upstream TypeScript
+  tools via `EXACT_TS_TOOLS_DIR` or the default cache.
 * [Sentry](../apps/sentry) is an optional checkout example. The C23
   reporter requires both `local/reporter` in the manifest's `packages`
   and a `startReporting()` resource. The compiler rejects this resource
