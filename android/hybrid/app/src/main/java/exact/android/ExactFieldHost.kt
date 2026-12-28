@@ -371,6 +371,8 @@ internal class ExactFieldHost(
         var radiusPx: Float = -1f
         var borderPx: Int = -1
         var borderColor: Int = 0
+        /** Whether the border in the editor's background is opaque and the whole border of the field. */
+        var borderCovers: Boolean = false
         var fontSize: Float = -1f
         var typefaceKey: Long = typefaceKey(0, 400, false)
         var textColor: Int = 0

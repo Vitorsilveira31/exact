@@ -175,8 +175,17 @@ class FieldOpacityTest {
         }
         above.borderLeft = 0f
         fields.sync(darkMode = false)
-        assertEquals("The editor must not add a missing edge", 0, fields.bindings.getValue(above.id).view.background.alpha)
+        val ground = { fields.bindings.getValue(above.id).view.background.alpha }
+        assertEquals("The editor must not add a missing edge", 0, ground())
         above.borderLeft = 4f
+        // The node has the colours of a hover look only while the style is read.
+        for ((look, resting, shown) in listOf(Triple(Color.RED, Color.BLUE, 255), Triple(Color.BLUE, Color.RED, 0))) {
+            above.borderColorLeft = look
+            fields.sync(darkMode = false)
+            above.borderColorLeft = resting
+            fields.syncTransforms()
+            assertEquals("The border that shows decides", shown, ground())
+        }
 
         // The field beneath shows through a translucent one, and each paints its colour once.
         below.text = ""

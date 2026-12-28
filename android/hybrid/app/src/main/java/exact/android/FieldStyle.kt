@@ -15,15 +15,12 @@ private val ExactFieldHost.editorsPaintBoxes get() = canvasView == null || UNIFO
 // An opaque stroke may have to hide text even when the canvas has already painted a translucent fill.
 internal fun ExactFieldHost.editorFill(color: Int) = if (color ushr 24 == 255 || editorsPaintBoxes) color else 0
 
-private fun ExactFieldHost.hasOpaqueBorder(binding: FieldBinding): Boolean {
-    if (binding.borderColor ushr 24 != 255) return false
-    val node = scene.nodes[binding.id] ?: return false
-    // The editor repeats the top edge and its first corner on every side.
-    return node.borderTop == node.borderRight && node.borderTop == node.borderBottom && node.borderTop == node.borderLeft &&
+/** Whether every side has the top edge and the first corner, which the editor repeats all around. */
+private fun ExactFieldHost.isBorderEven(node: SceneNode) =
+    node.borderTop == node.borderRight && node.borderTop == node.borderBottom && node.borderTop == node.borderLeft &&
         node.borderColorTop == node.borderColorRight && node.borderColorTop == node.borderColorBottom &&
         node.borderColorTop == node.borderColorLeft && node.radiusTL == node.radiusTR &&
         node.radiusTL == node.radiusBR && node.radiusTL == node.radiusBL && (!BORDER_PATTERNS || scene.borderPattern(node) == 0)
-}
 
 /** Only opaque parts of an overlapping editor need to cover text drawn after the canvas. */
 internal fun ExactFieldHost.showBoxes() {
@@ -41,7 +38,7 @@ internal fun ExactFieldHost.showBoxes() {
     }
     for (binding in bindings.values) {
         val edit = binding.view
-        val covers = compare && edit.alpha == 1f && (binding.bgColor ushr 24 == 255 || hasOpaqueBorder(binding)) &&
+        val covers = compare && edit.alpha == 1f && (binding.bgColor ushr 24 == 255 || binding.borderCovers) &&
             (edit.parent as? FieldScrollLayout)?.isOverAnother(edit) == true
         val background = edit.background ?: continue
         val alpha = if (all || covers) 255 else 0
@@ -140,6 +137,8 @@ internal fun ExactFieldHost.syncVisualStyle(
         0
     }
     val bColor = if (bPx > 0) node.borderColorTop else 0
+    // `showBoxes` can run when the node no longer has the colours of a hover look.
+    binding.borderCovers = bColor ushr 24 == 255 && isBorderEven(node)
     if (!binding.bgColorSet || binding.bgColor != bg || binding.radiusPx != rad || binding.borderPx != bPx || binding.borderColor != bColor) {
         binding.bgColorSet = true
         binding.bgColor = bg
