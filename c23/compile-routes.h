@@ -292,9 +292,23 @@ static char *path_value(const QueryDecl *param, Expr value) {
     return key_text(value);
 }
 
+#include "compile-route-fragments.h"
 static Expr route_path(void) {
     char *route=as(expression(0),STRING), *args="", *query="", *keys[MAX_ARGS];
     int count=0, positional=0;
+    char literal[CAP], *owner=NULL;
+    if (decoded_bytes(route,literal) && !strncmp(literal,"./",2)) {
+        RouteDecl *child=relative_route(literal+2);
+        route=data_string(child->name,(int)strlen(child->name));
+        owner=format("nav_recent(%s,\"%s\")",active_stack,outlet_route->name);
+        for (int i=0;i<outlet_route->capture_count;++i) {
+            const char *key=outlet_route->captures[i].name;
+            if (i>=child->capture_count || !eq(child->captures[i].name,key))
+                fail("route-parent-param: expected '%s' in the child path",key);
+            args=format("%snav_param(%s,%s,\"%s\",true),",args,buffer(),owner,key);
+            ++positional;
+        }
+    }
     RouteDecl *decl=named_route(route);
     while (take(",")) {
         space();
@@ -318,8 +332,9 @@ static Expr route_path(void) {
     }
     need(")");
     if (positional!=decl->capture_count) fail("missing path parameter");
-    return (Expr){STRING,format("nav_path(%s,route_table,%s,(const char*[]){%sNULL},%s)",
-        buffer(),route,args,count ? format("(const char*[]){%sNULL}",query) : "NULL")};
+    char *call=owner ? format("nav_relative(%s,\"%s\",",owner,outlet_route->name) : "nav_path(";
+    return (Expr){STRING,format("%s%s,route_table,%s,(const char*[]){%sNULL},%s)",
+        call,buffer(),route,args,count ? format("(const char*[]){%sNULL}",query) : "NULL")};
 }
 
 static char *split_condition(const RouteDecl *r) {
@@ -362,9 +377,25 @@ static void split_declaration(RouteDecl *r) {
     }
 }
 
-static void route_block(int level, int parent) {
+static void route_block(int level, int parent,bool fragment) {
     enter();
     while (indent == level) {
+        if (parent<0 && route_fragment_header()) {
+            skip_route_body(level);
+            continue;
+        }
+        char *use=route_fragment_call();
+        if (use) {
+            if (parent<0) fail("syntax-expected: mount a fragment under a route");
+            RouteFragment *definition=find_route_fragment(use);
+            mounted_fragments=true;
+            next();
+            Position after=position();
+            restore(definition->body);
+            route_block(indent,parent,true);
+            restore(after);
+            continue;
+        }
         if (shop_app && take("redirect")) {
             string();need("->");name();next();continue;
         }
@@ -373,8 +404,9 @@ static void route_block(int level, int parent) {
         RouteDecl *r = &routes[index];
         bool tab = take("tab");
         r->name = name();
+        if (fragment) r->name=format("%s.%s",routes[parent].name,r->name);
         for (int i = 0; i < index; ++i)
-            if (eq(routes[i].name, r->name)) fail("duplicate route '%s'", r->name);
+            if (eq(routes[i].name, r->name)) fail("route-duplicate: duplicate route '%s'", r->name);
         if (tab) {
             if (parent >= 0 || tab_count == EX_ROWS) fail("expected up to 16 top-level tabs");
             tabbed = true;
@@ -388,11 +420,18 @@ static void route_block(int level, int parent) {
             r->pattern = "\"\"";
         } else {
             space();
-            if (p[0] != '"' || p[1] != '/') fail("a route must start with /");
+            if (p[0] != '"' || (!fragment && p[1] != '/')) fail("a route must start with /");
             r->pattern = string();
             char path[CAP];
             if (!decoded_bytes(r->pattern,path)) fail("invalid route pattern");
-            r->pattern_text=format("%s",path);
+            if (fragment) {
+                const char *base=routes[parent].pattern_text;
+                if (!base) fail("syntax-expected: fragments need a named route");
+                size_t n=strlen(base);
+                while (n && base[n-1]=='/') --n;
+                r->pattern_text=format("%.*s/%s",(int)n,base,path);
+                r->pattern=data_string(r->pattern_text,(int)strlen(r->pattern_text));
+            } else r->pattern_text=format("%s",path);
             route_captures(r);
             if (take("?")) route_queries(r);
             if (take("modal")) {
@@ -445,7 +484,7 @@ static void route_block(int level, int parent) {
             guard_target=name();
             next();
             if (indent>level) fail("expected a single guard on a leaf");
-        } else if (indent > level) route_block(indent, index);
+        } else if (indent > level) route_block(indent, index,fragment);
         if (r->width && route_count==index+1) fail("split route needs a child");
     }
     --depth;
@@ -453,7 +492,9 @@ static void route_block(int level, int parent) {
 static void parse_routes(void) {
     router = name();
     if (web_target && take("pending")) { need("="); guard_pending=name(); }
-    route_block(block(0), -1);
+    int level=block(0);
+    index_route_fragments(level);
+    route_block(level,-1,false);
     if (!tabbed) tab_count = 1;
     if (!route_count) fail("route-pattern: missing root");
     for (int i=0;i<tab_count;++i)

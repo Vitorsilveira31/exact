@@ -128,15 +128,6 @@ static void insets(Node *n) {
 #include "compile-svg.h"
 #include "compile-attributes.h"
 #include "compile-delete.h"
-static Position position(void) { return (Position){p, cursor, line, indent, path, limit}; }
-static void restore(Position at) {
-    p = at.p;
-    cursor = at.cursor;
-    line = at.line;
-    indent = at.indent;
-    path=at.path;
-    limit=at.limit;
-}
 typedef struct {
     char *id;
     Position at;
@@ -1361,7 +1352,7 @@ static void view(int parent, int level, char *visible) {
             for (int k=0;k<n->style_count;++k) {
                 if (!eq(n->styles[k].key,"href")) continue;
                 char *url=n->styles[k].value;
-                if (strncmp(url,"nav_path(",9) && strncmp(url,"join(",5) &&
+                if (strncmp(url,"nav_path(",9) && strncmp(url,"nav_relative(",13) && strncmp(url,"join(",5) &&
                     (strncmp(url,"\"\\057",5) || !strncmp(url+5,"\\057",4))) continue;
                 n->event=PRESS;
                 n->call=format("return dispatch(-2,%s);",url);

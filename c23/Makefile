@@ -35,6 +35,7 @@ build/contract: compile-structure.h compile-style-check.h compile-worker-check.h
 build/contract: compile-command-args.h compile-command-checks.h
 build/contract: compile-collections-check.h
 build/contract: compile-gesture-check.h compile-operators.h compile-assert-check.h compile-task-checks.h
+build/contract: compile-position.h compile-route-fragments.h
 RUNTIME += pagination.h
 RUNTIME += grapheme.h grapheme-data.h grapheme-rows.h accent.h accent-data.h
 RUNTIME += normalize.h normalize-data.h compose-data.h
@@ -272,6 +273,7 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	python3 -B tests/asserts_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/providers_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/collection_checks.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/route_fragments.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/action_cycles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

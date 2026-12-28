@@ -616,6 +616,13 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     return "";
 }
 
+// An outlet can project links even when its visit has not been mounted.
+// Leave them empty until the owner supplies the inherited path parameters.
+[[maybe_unused]] static const char *nav_relative(const Visit *visit,const char *owner,
+        char *out,RouteTable table,const char *name,const char *const *params,const char *const *query) {
+    return equal(visit->name,owner) ? nav_path(out,table,name,params,query) : "";
+}
+
 [[maybe_unused]] static bool nav_has_id(const NavStack *stack, double id) {
     for (int i=0; i<stack->count; ++i)
         if (stack->entries[i].id==id) return true;

@@ -453,6 +453,7 @@ static void function(void) {
     }
 }
 
+#include "compile-position.h"
 #include "compile-routes.h"
 static void emit(char *);
 static int loop_counter;

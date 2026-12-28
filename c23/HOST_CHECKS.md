@@ -114,6 +114,21 @@ against the rejection corpus without invoking Rust.
 python3 -B tests/rejections.py build/contract --all --rust "$RUST_EXACT"
 ```
 
+## Reused route groups
+
+The [Editor Steps fixture](../contract/tests/fixtures/editor-steps.contract)
+mounts the same two routes in both the cards and archive editors. Calling
+`path("./picker")` in the archive editor uses the current archive item ID.
+For example, opening `/archive/7/edit/sentence` directly creates the archive
+and editor visits. The first Back returns to `/archive/7/edit`. Choosing
+Pick then opens `/archive/7/edit/picker`, and Done returns to the same editor.
+
+The [fragment checks](tests/route_fragments.py) compare 13 inputs per host,
+including forward declarations, additional typed parameters, missing children
+and recursive fragment calls. The [C model test](tests/route-fragments.c)
+checks the URLs, link targets, visit identities and Back behavior for each
+host. Browser session history and platform sheet animations are separate.
+
 ## Layout reads
 
 On Web, Linux and Android, `frame` and `measure` can read layout inside an
@@ -177,6 +192,7 @@ python3 -B tests/tasks_check.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/asserts_check.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/providers_check.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/collection_checks.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/route_fragments.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/action_cycles.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/check_apps.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT"

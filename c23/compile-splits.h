@@ -61,7 +61,10 @@ static void render_outlet(int parent,int level,char *visible) {
         char *shown=format("(%s&&%s)",visible,outlet_visibility(j,current));
         int first=count;
         ++outlet_depth;
+        const RouteDecl *outer_route=outlet_route;
+        outlet_route=r;
         component(parent,level,shown,r->component,r);
+        outlet_route=outer_route;
         --outlet_depth;
         if (guard_pending) {
             if (count==first) fail("expected a guarded outlet root");

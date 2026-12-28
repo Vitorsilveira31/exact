@@ -1103,7 +1103,8 @@ static void generate(void) {
         printf("case -1: %s return 1;\n", back_call ? back_call :
                "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
         if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
-        else if (split_outlet || guard_route || window_commands) puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
+        else if (split_outlet || mounted_fragments || guard_route || window_commands)
+            puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
         else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
     }
     for (int i = 0; i < count; ++i) {

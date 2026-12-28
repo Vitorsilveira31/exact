@@ -1483,9 +1483,3 @@ static void check_disclosure(int i) {
     if (i+1>=count || !nodes[i+1].tag || !eq(nodes[i+1].tag,"summary"))
         fail("details must start with a summary");
 }
-typedef struct {
-    char *p, *cursor;
-    int line, indent;
-    const char *path;
-    char *limit;
-} Position;
