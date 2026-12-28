@@ -37,6 +37,7 @@ pub fn entry_url(plan: &Plan, raw: &str) -> Result<String, exact_location::Refus
     if !exact_location::is_web_url(raw) {
         return canonical_url(plan, Some(raw));
     }
+    // Normalize dot segments and escape raw spaces before filtering the query.
     let location = exact_location::location_of(raw);
     let (page, fragment) = location.split_at(location.find('#').unwrap_or(location.len()));
     let filtered = exact_location::web_entry_query(page, |name| declares(plan, name))?;

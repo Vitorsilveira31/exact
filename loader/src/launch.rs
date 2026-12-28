@@ -43,15 +43,8 @@ pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
         return Vec::new();
     };
     let set: LaunchSet<String> = LaunchSet::derive(&plan);
-    let path = match url.find("://") {
-        Some(i) if !url.starts_with('/') && !exact_location::is_web_url(url) => {
-            url[i + 3..].find('/').map_or("/", |j| &url[i + 3 + j..])
-        }
-        // `top` reads a web address as the engine does.
-        _ => url,
-    };
     let Some((entry, params, route_idx)) = (!set.rows.is_empty())
-        .then(|| top::<ROUTED>(&plan, path))
+        .then(|| top::<ROUTED>(&plan, url))
         .flatten()
     else {
         return Vec::new();
@@ -238,6 +231,15 @@ fn top<const ROUTED: bool>(
     plan: &Plan,
     url: &str,
 ) -> Option<(Option<Entry>, Vec<String>, Option<usize>)> {
+    let url = if url.starts_with('/') || exact_location::is_web_url(url) {
+        url
+    } else if let Some(rest) =
+        exact_location::url::scheme(url).and_then(|(_, s)| s.strip_prefix("//"))
+    {
+        rest.find('/').map_or("/", |i| &rest[i..])
+    } else {
+        url
+    };
     if plan.router.is_none() {
         let opens = url == "/" || exact_location::is_web_url(url);
         return opens.then(|| (None, Vec::new(), None));
@@ -414,6 +416,13 @@ component App:
         const WITHOUT_RESOURCES: u128 = BASE_MASK & !(1 << RESOURCES);
         let preload = requests_for_product::<false, BASE_MASK>(&encoded, "exact3:///");
         assert_eq!(preload.len(), 1);
+        for (url, count) in [("HTTPS://shop.example/a", 1), ("https:foo", 0)] {
+            assert_eq!(
+                requests_for_product::<false, BASE_MASK>(&encoded, url).len(),
+                count,
+                "{url}"
+            );
+        }
         assert!(
             requests_for_product::<false, WITHOUT_RESOURCES>(&encoded, "exact3:///").is_empty()
         );
@@ -462,6 +471,7 @@ component App:
             ("https://shop.example/item/7?from=mail&from=ad", 0),
             ("https://shop.example?next=/item/7?from=mail", 0),
             ("/?next=https://shop.example/item/7?from=mail", 0),
+            ("item/7?next=https://shop.example/item/7?from=mail", 0),
         ] {
             let requests = requests(&encoded, url);
             assert_eq!(requests.len(), asked, "{url}");

@@ -164,5 +164,12 @@ private fun extractActionViewRouteUrl(intent: Intent?, restored: Boolean = false
  * a widget and a live activity put a path of the app's own after `https://localhost`, and such a
  * path is strict.
  */
-internal fun webEntry(address: String): String =
-    if (address.startsWith("https://localhost/")) address.substring("https://localhost".length) else address
+internal fun webEntry(address: String): String {
+    val origin = "https://localhost"
+    if (!address.startsWith(origin, ignoreCase = true)) return address
+    return when (address.getOrNull(origin.length)) {
+        '/' -> address.substring(origin.length)
+        null, '?', '#' -> "/" + address.substring(origin.length)
+        else -> address
+    }
+}

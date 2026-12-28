@@ -55,10 +55,21 @@ pub fn location_of(href: &str) -> String {
     }
 }
 
-/// Whether a URL is a web address: its scheme is `http` or `https`, in any case.
+/// Products without routes need only the HTTP or HTTPS prefix to open their one page.
+#[inline]
 pub fn is_web_url(href: &str) -> bool {
-    let href = href.trim_start_matches(|c: char| c <= ' ');
-    scheme(href).is_some_and(|(name, _)| is_web(name))
+    let mut bytes = href.as_bytes();
+    while let [0..=b' ', rest @ ..] = bytes {
+        bytes = rest;
+    }
+    let Some((prefix, rest)) = bytes.split_at_checked(4) else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case(b"http")
+        && matches!(
+            rest,
+            [b':', b'/', b'/', ..] | [b's' | b'S', b':', b'/', b'/', ..]
+        )
 }
 
 /// A declared Web App Manifest protocol handler's in-app location. The
@@ -208,7 +219,8 @@ fn clean(input: &str, trim_start: bool) -> Cow<'_, str> {
     }
 }
 
-fn scheme(input: &str) -> Option<(&str, &str)> {
+/// Split a URL at its first colon if the prefix is a scheme (RFC 3986 section 3.1).
+pub fn scheme(input: &str) -> Option<(&str, &str)> {
     let (name, rest) = input.split_once(':')?;
     let mut bytes = name.bytes();
     if !bytes.next()?.is_ascii_alphabetic()

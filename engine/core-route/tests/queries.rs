@@ -219,6 +219,15 @@ component Home
     running.open("/").unwrap();
     for (raw, opened) in [
         ("https://shop.example", Ok("/")),
+        (
+            "https://shop.example/a/../item/7?from=a b&utm=1",
+            Ok("/item/7?from=a%20b"),
+        ),
+        ("https:foo", Err(Reason::Syntax)),
+        (
+            "item/7?next=https://shop.example/item/7?from=mail",
+            Err(Reason::Syntax),
+        ),
         ("https://shop.example?gclid=1", Ok("/")),
         ("https://shop.example/item/7?utm_source=mail", Ok("/item/7")),
         ("HTTP://shop.example:80/item/7?utm_source", Ok("/item/7")),
@@ -264,6 +273,7 @@ component Home
         ("https://shop.example/item/7?q=1", true),
         ("http://shop.example", true),
         ("HTTPS://shop.example/", true),
+        ("http:foo", false),
         ("/item/7", false),
         ("shop://item/7", false),
     ] {
