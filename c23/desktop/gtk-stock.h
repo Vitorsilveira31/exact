@@ -394,26 +394,12 @@ static void stock_space(GtkWidget *row) {
     g_list_free(children);
 }
 
-static gboolean stock_panel(GtkWidget *w, cairo_t *cr, gpointer data) {
-    int i = GPOINTER_TO_INT(data), scale = gtk_widget_get_scale_factor(w);
-    int width = gtk_widget_get_allocated_width(w) * scale;
-    int height = gtk_widget_get_allocated_height(w) * scale;
-    GdkRGBA color;
-    if (!paint_color(i, property(i, "background-color"), &color)) return FALSE;
-    cairo_save(cr);
-    cairo_scale(cr, 1. / scale, 1. / scale);
-    gdk_cairo_set_source_rgba(cr, &color);
-    scene_outline(cr, width, height, pixels(property(i, "border-radius")) * scale);
-    cairo_fill(cr);
-    cairo_restore(cr);
-    return FALSE;
-}
-
-// The neutral scene is sampled in logical pixels behind the native entry.
-// On a HiDPI display bilinear sampling reaches beyond the GTK frame.
-static gboolean stock_field_frame(GtkWidget *row, cairo_t *dest, gpointer data) {
+// The stock card and field are painted in logical pixels. Include a
+// pixel of the parent's background for sampling across the widget edge.
+static gboolean stock_frame(GtkWidget *row, cairo_t *dest, gpointer data) {
     int i = GPOINTER_TO_INT(data);
-    if (gtk_widget_get_scale_factor(row) <= 1 || !ex_visible(i)) return FALSE;
+    bool outside = row != widgets[i];
+    if (!ex_visible(i) || (outside && gtk_widget_get_scale_factor(row) <= 1)) return FALSE;
     GtkAllocation a;
     gtk_widget_get_allocation(widgets[i], &a);
     int x, y;
@@ -422,9 +408,11 @@ static gboolean stock_field_frame(GtkWidget *row, cairo_t *dest, gpointer data) 
     int parent = ex_parent(i);
     while (parent >= 0 && !*property(parent, "background-color")) parent = ex_parent(parent);
     GdkRGBA edge, ground;
-    if (parent < 0 || !paint_color(parent, property(parent, "background-color"), &ground) ||
-        !g_str_has_prefix(border, "1px solid ") || !paint_color(i, border + strlen("1px solid "), &edge))
-        return FALSE;
+    if (parent < 0 || !paint_color(parent, property(parent, "background-color"), &ground)) return FALSE;
+    if (GTK_IS_ENTRY(widgets[i])) {
+        if (!g_str_has_prefix(border, "1px solid ") || !paint_color(i, border + strlen("1px solid "), &edge))
+            return FALSE;
+    } else if (!paint_color(i, property(i, "background-color"), &edge)) return FALSE;
     cairo_surface_t *layer = paint_layer(a.width + 2, a.height + 2, 1);
     if (!layer) return FALSE;
     cairo_t *cr = cairo_create(layer);
@@ -440,12 +428,66 @@ static gboolean stock_field_frame(GtkWidget *row, cairo_t *dest, gpointer data) 
     cairo_pattern_set_extend(cairo_get_source(dest), CAIRO_EXTEND_PAD);
     cairo_pattern_set_filter(cairo_get_source(dest), CAIRO_FILTER_BILINEAR);
     cairo_rectangle(dest, x - 1, y - 1, a.width + 2, a.height + 2);
-    cairo_rectangle(dest, x, y, a.width, a.height);
+    if (outside) cairo_rectangle(dest, x, y, a.width, a.height);
     cairo_set_fill_rule(dest, CAIRO_FILL_RULE_EVEN_ODD);
     cairo_fill(dest);
     cairo_restore(dest);
     cairo_surface_destroy(layer);
     return FALSE;
+}
+
+// GTK 4 damages the union of the previous and replacement glyph runs.
+// At 1x, bound the single-line update to that surface. Drawing directly
+// to X11 can extend antialiasing past the rounded edge of the changed run.
+typedef struct {
+    int right, damage;
+    GtkAllocation box;
+    char *text;
+} StockNotice;
+
+static void free_stock_notice(gpointer data) {
+    StockNotice *last = data;
+    g_free(last->text);
+    g_free(last);
+}
+
+static gboolean stock_notice(GtkWidget *w, cairo_t *dest, gpointer data) {
+    StockNotice *last = data;
+    GtkLabel *label = GTK_LABEL(w);
+    PangoLayout *layout = gtk_label_get_layout(label);
+    if (full_redraw || gtk_widget_get_scale_factor(w) != 1 || pango_layout_get_line_count(layout) != 1) {
+        g_clear_pointer(&last->text, g_free);
+        return FALSE;
+    }
+    const char *text = gtk_label_get_text(label);
+    GtkAllocation box;
+    int x, y;
+    gtk_widget_get_allocation(w, &box);
+    gtk_label_get_layout_offsets(label, &x, &y);
+    bool moved = !last->text || !gdk_rectangle_equal(&box, &last->box);
+    if (moved || strcmp(text, last->text)) {
+        PangoRectangle ink;
+        pango_layout_get_extents(layout, &ink, NULL);
+        pango_extents_to_pixels(NULL, &ink);
+        int right = x - box.x + ink.x + ink.width;
+        last->damage = moved ? box.width : MAX(last->right, right);
+        last->box = box;
+        last->right = right;
+        g_free(last->text);
+        last->text = g_strdup(text);
+    }
+    if (last->damage >= box.width) return FALSE;
+    cairo_surface_t *layer = paint_layer(last->damage, box.height, 1);
+    if (!layer) return FALSE;
+    cairo_t *cr = cairo_create(layer);
+    bool composed = layer_background(cr, dest);
+    if (composed) {
+        gtk_render_layout(gtk_widget_get_style_context(w), cr, x - box.x, y - box.y, layout);
+        paint_composed(dest, layer, last->damage, box.height);
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(layer);
+    return composed;
 }
 
 static void stock_layout(void) {
@@ -465,8 +507,10 @@ static void stock_layout(void) {
         if ((GTK_IS_BUTTON(w) || GTK_IS_BOX(w)) && *property(i, "background-color") &&
             pixels(property(i, "border-radius")) > 0 && !*property(i, "border") && !*property(i, "border-width") &&
             !g_object_get_data(G_OBJECT(w), "rounded-fill")) {
-            g_signal_connect(w, "draw", GTK_IS_BOX(w) ? G_CALLBACK(stock_panel) : G_CALLBACK(rounded_fill),
+            g_signal_connect(w, "draw", GTK_IS_BOX(w) ? G_CALLBACK(stock_frame) : G_CALLBACK(rounded_fill),
                              GINT_TO_POINTER(i));
+            if (GTK_IS_BOX(w))
+                g_signal_connect_after(widgets[0], "draw", G_CALLBACK(stock_frame), GINT_TO_POINTER(i));
             g_object_set_data(G_OBJECT(w), "rounded-fill", GINT_TO_POINTER(1));
         }
         if (GTK_IS_ENTRY(w) && ex_font_size(i) && !*property(i, "appearance")) {
@@ -482,7 +526,7 @@ static void stock_layout(void) {
             int border = 0, used = 0;
             if (sscanf(property(i, "border"), "%4dpx solid %n", &border, &used) == 1 && used && border > 0) {
                 gtk_widget_set_size_request(w, -1, ex_height(i) + 2 * border);
-                g_signal_connect_after(widgets[0], "draw", G_CALLBACK(stock_field_frame), GINT_TO_POINTER(i));
+                g_signal_connect_after(widgets[0], "draw", G_CALLBACK(stock_frame), GINT_TO_POINTER(i));
             }
         }
         if (GTK_IS_BUTTON(w) && ex_height(i) && ex_kind(ex_parent(i)) == EX_ROW &&
@@ -490,6 +534,11 @@ static void stock_layout(void) {
         if (GTK_IS_LABEL(w) && ex_font_size(i) && !ex_height(i) && !*property(i, "line-height")) {
             gtk_widget_set_size_request(w, -1, (3 * ex_font_size(i) + 1) / 2);
             gtk_label_set_yalign(GTK_LABEL(w), .5);
+            if (!strcmp(ex_id(i), "notice")) {
+                StockNotice *last = g_new0(StockNotice, 1);
+                g_object_set_data_full(G_OBJECT(w), "stock-notice", last, free_stock_notice);
+                g_signal_connect(w, "draw", G_CALLBACK(stock_notice), last);
+            }
             if (*property(i, "font-weight")) g_object_set_data(G_OBJECT(w), "record-glyphs", GINT_TO_POINTER(1));
             if (ex_kind(ex_parent(i)) == EX_ROW && !strcmp(property(ex_parent(i), "align-items"), "center"))
                 gtk_widget_set_valign(w, GTK_ALIGN_FILL);

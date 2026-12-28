@@ -246,6 +246,9 @@ with `--offline` at both scales and repeat with `--full-redraw`.
   when the remote read fails. No product data is injected.
 * `--interact apple-navigation` follows Details and clicks Back. The
   returned page includes the updated navigation count.
+* `--interact stocktake` resizes the window, counts the sample LIME-42,
+  opens All counts and returns with Done. Both apps start with empty
+  private inventory directories. Install the [QR libraries](#stocktake).
 * `--interact notes` opens the second local note, replaces the title,
   clicks Save, returns to the list and reopens the edited item.
   Both processes start with separate empty data directories. Use
@@ -279,7 +282,8 @@ at logical size before rasterization at the requested scale.
 | Notes | 16/16 | 16/16 | 10,368,000 |
 | Apple Gestures | 16/16 | 16/16 | 10,368,000 |
 | Surface Meter | 12/12 | 12/12 | 7,776,000 |
-| All ten examples | 154/160 | 160/160 | 113,084,100 |
+| Stocktake | 12/12 | 12/12 | 17,180,100 |
+| All eleven examples | 166/172 | 172/172 | 130,264,200 |
 
 The 125 differing pixels in the default run were confined to Tier2
 Text. The totals exclude opening and
@@ -300,14 +304,16 @@ the [host check](../COVERAGE.md#top-level-compiler-comparison).
 | All 26 apps | 26 | 228/228 | 248,801,900 |
 
 Each comparison checks entire client windows in light and dark mode at
-both device scales. The table excludes the ten interaction sequences
+both device scales. The table excludes the eleven interaction sequences
 above. A matching view says nothing about other states or native services.
 
 * Badge and Frame include the initial controls and artwork. The crop
   dialog, camera and post-capture views have separate behavior tests.
-* Stocktake includes the generated QR label. Additional light and dark
-  checks at 1× matched after trying LIME-42 and opening All counts.
-  Returning with Done left two different pixels on the notice in each theme.
+* Stocktake includes the generated QR label. The separate interaction
+  test above exposed an edge around the saved count at 2× and a change
+  to the notice after Done at 1×. The card now samples its background
+  at logical resolution. Text updates repaint the union of the previous
+  and replacement notice bounds.
 * [Shop](#shop) uses an offline Home request on both hosts. The default
   local catalog has no paired Linux screenshot here.
 * [Fieldbook](#fieldbook) compares the empty workspace. Its native folder
@@ -391,6 +397,11 @@ Run both the approval and denial paths after `test-linux` with
 Neither test calls the screenshot portal.
 
 ## Sentry Local
+
+The original [reporter module](../../apps/sentry/modules/reporter)
+has no Linux provider. Both `exact check linux` and the C23 host check
+reject the sample for that reason. The C23 Linux build has its own
+local adapter. Only the Sentry sample enables it among the 39 originals.
 
 For the Sentry sample, follow the [local receiver guide](../../apps/sentry/GUIDE.md#start-the-receiver).
 The GTK host uses libcurl to send the C-generated envelopes to the

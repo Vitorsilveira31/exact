@@ -39,6 +39,10 @@ for an app that fails the host check.
   including `listNotes` and `saveNote`. The Linux store supplies them
   on Linux. The [export tests](tests/check_exports.py) also exercise
   aliases, re-exports and repeated uses of one operation.
+* On Linux, both checks reject [Sentry](../apps/sentry) because the
+  original `local/reporter` package lacks a Linux provider. The C23
+  build supplies a [local adapter](desktop/README.md#sentry-local) for
+  this example. It does not add a provider to other apps.
 * On Web, the [Caltrain](../apps/caltrain/app.contract) station query
   reads a selection that can change at runtime. The Rust Web publisher
   cannot precompute that query once for the life of the page.

@@ -28,8 +28,8 @@ some examples that the upstream host rejects.
 | [Android in Robolectric](android/compare/README.md) | 8 | 77/77 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
-matched 154 of 160 frames. Six Tier2 Text frames differed on text edges
-after a width change. All 160 matched with full redraw enabled.
+matched 166 of 172 frames. Six Tier2 Text frames differed on text edges
+after a width change. All 172 matched with full redraw enabled.
 The Linux rows in the table cover selected states of all 26 apps that
 Rust accepts on Linux.
 The Shop comparison requires `SAMPLE_DATA=0` and uses the offline failure

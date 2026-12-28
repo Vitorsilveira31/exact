@@ -25,7 +25,7 @@ adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
 matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
-interaction test matched 154/160 frames by default and 160/160 with full redraw.
+interaction test matched 166/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
 On Android, 77 states from eight apps matched in Robolectric.
@@ -1394,15 +1394,15 @@ The [interaction comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
 Apple Vectors matched 16/16, Apple Appearance 20/20, Apple Tabs 28/28,
 Apple Navigation 8/8, Product Tabs 16/16, Forma Starter 16/16, Notes
-16/16, Apple Gestures 16/16, Surface Meter 12/12 and Tier2 Text 6/12.
+16/16, Apple Gestures 16/16, Surface Meter 12/12, Stocktake 12/12 and Tier2 Text 6/12.
 Navigation exposed a second Back control and a stretched checkmark.
 The GTK host now keeps a single title-bar Back button and respects the
-declared layout. The direct comparison was **154/160**. The six differing
-frames contain 125 differing RGB pixels across 113,084,100 tested pixels,
+declared layout. The direct comparison was **166/172**. The six differing
+frames contain 125 differing RGB pixels across 130,264,200 tested pixels,
 all on text edges in Tier2 Text. Limiting pointer redraws on native
 buttons to the face or symbol resolved the 626 shadow pixels in Forma
 Starter. Keyboard focus still requests a full button redraw.
-With `--full-redraw` on both GTK hosts, all **160/160** matched without
+With `--full-redraw` on both GTK hosts, all **172/172** matched without
 an intervening resize. That option changes repaint cost. The comparison
 keeps incremental redraws as its default. In a separate 1× comparison
 of Tier2 Text at 190, 270 and 330 pt, the C23 pixels on the disputed

@@ -230,6 +230,10 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                 if interact == "surface-terminal":
                     sleep(2.25)
                 save("resized", size)
+                if interact == "stocktake":
+                    width = size[0] // scale
+                    exercise([("sample", width // 2, 666), ("list", width - 73, 89),
+                              ("done", width - 60, 89)], "resized", opening[0])
                 if interact == "fieldbook":
                     minimum = (820 * scale, 540 * scale)
                     resize(minimum)
@@ -274,7 +278,7 @@ def main():
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
                                                "apple-vectors", "apple-appearance", "apple-tabs",
                                                "apple-navigation", "notebook", "notes", "apple-gestures",
-                                               "surface-meter", "surface-terminal", "fieldbook"),
+                                               "surface-meter", "surface-terminal", "fieldbook", "stocktake"),
                         help="exercise the original example's controls and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",
