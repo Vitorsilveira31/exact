@@ -20,7 +20,12 @@ static int axis_count, token_count, override_count;
 typedef struct { const char *result, *yes, *no; } ModeChoice;
 static ModeChoice mode_choices[MAX_LINES];
 static int mode_count;
-static bool reading_mode;
+static bool reading_mode, checking_choices;
+static void check_match_choices(const char *result,const char *yes,const char *no) {
+    if (!checking_choices) return;
+    if (mode_count==MAX_LINES) fail("too many image choices");
+    mode_choices[mode_count++]=(ModeChoice){result,yes,no};
+}
 static void check_mode(const char *code) {
     for (int j=mode_count-1; j>=0; --j) {
         ModeChoice *choice=&mode_choices[j];

@@ -276,6 +276,7 @@ static Expr record_member(Expr obj) {
         }
     fail("unknown member %s.%s", s->name, key);
 }
+static void check_match_choices(const char *, const char *, const char *);
 #include "compile-variant.h"
 // string() emits an octal escape for each byte. Read that value rather
 // than looking for braces in source text, which may use Unicode escapes.

@@ -1,5 +1,8 @@
 // Ahead-of-time compiler for the C23 subset of Contract.
 // See contract/syntax and docs/contract-grammar.md for the full language.
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "exact.h"
 #include <ctype.h>
 #include <errno.h>

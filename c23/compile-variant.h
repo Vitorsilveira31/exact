@@ -306,7 +306,9 @@ static Expr match_expression(void) {
     char *result = branches[--count];
     while (count > 0) {
         --count;
+        const char *prior=result;
         result = format("(%s?%s:%s)", conditions[count], branches[count], result);
+        if (check_only && type==STRING) check_match_choices(result,branches[count],prior);
     }
     return (Expr){type, result};
 }

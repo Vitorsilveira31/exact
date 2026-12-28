@@ -24,7 +24,101 @@ static void check_target_service(const char *operation) {
         fail("[contract-module-target-unsupported] @exact/location (geolocationPermission) on Linux");
 }
 
+#include "compile-package-target.h"
+#include "compile-check-android.h"
+// The Web publisher can switch between text and password without
+// replacing the form control. Check result arms, never the condition.
+static void check_input_choices(const char *code) {
+    char type[CAP];
+    if (decoded_bytes(code,type)) {
+        if (!eq(type,"text") && !eq(type,"password"))
+            fail("web.input-invalid: a changing input type needs text or password in every arm");
+        return;
+    }
+    for (int i=mode_count-1;i>=0;--i) if (mode_choices[i].result==code) {
+        check_input_choices(mode_choices[i].yes);
+        check_input_choices(mode_choices[i].no);
+        break;
+    }
+}
+
+static char *input_type_expression(void) {
+    if (!web_target || !check_only) return as(expression(0),STRING);
+    mode_count=0;
+    checking_choices=reading_mode=true;
+    char *value=as(expression(0),STRING);
+    checking_choices=reading_mode=false;
+    if (mode_count) check_input_choices(value);
+    return value;
+}
+
+#include <sys/stat.h>
+static bool project_input(const char *file) {
+    char *sibling=format("%.*s%s",(int)directory_length(entry_path),entry_path,file);
+#ifdef _WIN32
+    struct _stat st;
+    return !_stat(sibling,&st) && (st.st_mode&_S_IFMT)==_S_IFREG;
+#else
+    struct stat st;
+    return !lstat(sibling,&st) && S_ISREG(st.st_mode);
+#endif
+}
+
+// An ordinary document with no router only owns "/". Preserve sibling
+// links declared in web_routes, matching a whole path or segment prefix.
+static bool web_sibling(const char *url) {
+    const Json *options=json_member(manifest,"web_routes");
+    size_t n=strcspn(url,"?#");
+    if (n<=1) return true;
+    const Json *exact=json_member(options,"external_exact");
+    for (const Json *it=exact?exact->first:NULL;it;it=it->next)
+        if (strlen(json_text(it))==n && !strncmp(url,json_text(it),n)) return true;
+    const Json *prefixes=json_member(options,"external_paths");
+    if (!prefixes) return false;
+    for (size_t i=0;i<n;++i) {
+        unsigned char c=url[i];
+        if (c<=32 || c==127 || c=='%' || c=='\\') return false;
+        if (c=='/' && url[i+1]=='.') {
+            size_t end=i+2;
+            if (end<n && url[end]=='.') ++end;
+            if (end==n || url[end]=='/') return false;
+        }
+    }
+    for (const Json *it=prefixes->first;it;it=it->next) {
+        size_t length=strlen(json_text(it));
+        if (length && length<=n && !strncmp(url,json_text(it),length) &&
+            (n==length || url[length]=='/')) return true;
+    }
+    return false;
+}
+
 static void check_target_modules(void) {
+    if (web_target && route_count==1 && !routes[0].build && !client_routes &&
+        !query_count && !location_count && !stack_read && !guard_route && !navigate_call &&
+        !action_count && !resource_count && !provider_count && !states && !viewport_used)
+        fail("web.static-required: Route %s needs request-time route enumeration",routes[0].pattern_text);
+    if (!eq(target,"windows") && json_member(manifest,"ndjson_posts"))
+        fail("[ndjson-post-target] ndjson_posts requires the Windows local-stream host");
+    if (web_target && (capture_screens || player) && !project_input("app.ts"))
+        fail("web.static-required: %s needs a data provider",capture_screens?"captureScreens":"playlist");
+    if (eq(target,"linux")) {
+        bool worker=(clipboard_write || capture_screens) && (project_input("app.ts") || project_input("app.ibc"));
+        if (clipboard_write && worker)
+            fail("Linux module packages cannot yet be combined with an app worker");
+        if (capture_screens && !worker && !json_member(manifest,"rust"))
+            fail("Linux needs a declared URL for every remote source");
+        const Json *activity=json_member(manifest,"live_activities");
+        const Json *host=json_member(json_member(manifest,"host"),"linux");
+        if (activities_used && activity && !json_member(host,"activityUpdates"))
+            for (const Json *entry=activity->first;entry;entry=entry->next) {
+                const Json *push=json_member(entry,"push");
+                if (push && push->kind==J_BOOL && push->number)
+                    fail("Activity %s requires push. Set host.linux.activityUpdates",
+                         json_text(json_member(entry,"kind")));
+            }
+    }
+    check_local_packages();
+    if (eq(target,"android")) check_android_manifest();
     // Also reject an unsupported package left in the manifest when
     // there are no service sites.
     if (eq(target,"linux") && location_package)
@@ -90,6 +184,7 @@ static void check_target_node(const Node *n, int node_line) {
     // the opening element. Report its line, not that of the first child.
     int next_line=line;
     line=node_line;
+    if (eq(target,"android")) check_android_node(n);
     char value[CAP];
     const char *presses=style_value(n,"-exact-return-presses");
     if (presses && !eq(target,"ios") && !eq(target,"macos")) {
@@ -98,11 +193,25 @@ static void check_target_node(const Node *n, int node_line) {
         if (!eq(target,"android")) fail("%s does not support -exact-return-presses",target);
     }
     if (eq(target,"linux")) {
+        if (n->tag && eq(n->tag,"video")) fail("The Linux host has no video player");
         if (style_value(n,"box-shadow")) fail("unsupported Linux style BoxShadow");
         // Like the Linux plan reader, only check direct literals.
         if (!n->svg && decoded_bytes(style_value(n,"href"),value) &&
             !(value[0]=='/' && value[1]!='/') && !linux_address(value,true))
             fail("Linux links must name an in-app path or an HTTPS address");
+    }
+    if (web_target) {
+        if (!route_count && n->tag && eq(n->tag,"link") &&
+            decoded_bytes(style_value(n,"href"),value) && value[0]=='/' && value[1]!='/' &&
+            !web_sibling(value)) fail("web.static-required: Unreachable link %s",value);
+        const char *fit=style_value(n,"viewport-fit");
+        if (fit && !decoded_bytes(fit,value) && !json_member(manifest,"web_viewport_fit"))
+            fail("web.static-required: viewport-fit needs constant document metadata");
+        if (n->tag && eq(n->tag,"image") && !n->icon && style_value(n,"-exact-tint-color"))
+            fail("web.static-required: tint_color on browser images needs a template image mask");
+        if (n->kind==EX_TEXT && style_value(n,"markup") && n->text && !decoded_bytes(n->text,value) &&
+            (chat_history || files_app || strstr(n->text,"model.")))
+            fail("web.static-required: markdown on static web cannot read mutable state");
     }
     line=next_line;
 }

@@ -1,5 +1,5 @@
 static int word_count;
-static bool effects_used, show_modal, named_close;
+static bool effects_used, show_modal, named_close, clipboard_write, saves_file;
 static bool window_commands,window_links;
 static char *word_buffer(void) {
     if (word_count >= 128) fail("too many split or concat expressions");
@@ -223,7 +223,7 @@ static char *platform_action(int action) {
     }
     if (take("scrollIntoView")) return scroll_command();
     if (take("saveFile")) {
-        effects_used=true;
+        effects_used=saves_file=true;
         need("(");
         char *key=field_init("key",STRING);
         need(","); need("text"); need("=");
@@ -275,9 +275,10 @@ static char *platform_action(int action) {
     }
     if (take("haptic"))
         kind = "haptic";
-    else if (take("copyText"))
+    else if (take("copyText")) {
+        clipboard_write=true;
         kind = "copyText";
-    else if (take("openURL"))
+    } else if (take("openURL"))
         kind = "openURL";
     else if (take("share"))
         kind = "share";

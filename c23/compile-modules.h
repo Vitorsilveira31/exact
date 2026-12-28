@@ -18,6 +18,7 @@ static Type imported_shape(Shape s) {
 static void import_local(char **names, char **aliases, int n, bool content);
 static Type input_shape, size_shape;
 static char *item_normalizer;
+static void check_package_reference(const char *, char **, int);
 static void module_import(void) {
     bool grouped = take("{");
     if (grouped && end()) next();
@@ -41,6 +42,7 @@ static void module_import(void) {
     }
     need("from");
     space();
+    if (check_only) check_package_reference(p,aliases,n);
     if (!strncmp(p, "\"./", 3) || !strncmp(p, "\"../", 4)) {
         ++p;
         import_local(names, aliases, n, false);

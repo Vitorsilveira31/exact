@@ -1,5 +1,6 @@
 // Parse styles, control bindings, module props and event handlers.
 #include "decimal.h"
+static char *input_type_expression(void);
 
 // Numeric literals may be exact hexadecimal C constants. Only decimal
 // notation belongs in a style or SVG attribute. Fold literals here so
@@ -1081,7 +1082,7 @@ static void attrs(Node *n) {
                 if (n->style_count==64) fail("too many styles");
                 int j=n->style_count++;
                 n->styles[j].key=k;
-                n->styles[j].value=as(expression(0),STRING);
+                n->styles[j].value=input_type_expression();
                 need(")");
                 continue;
             }

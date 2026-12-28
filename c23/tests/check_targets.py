@@ -111,6 +111,13 @@ def test(compiler, rust, work):
         check(host, http('POST', query=True))
     check('linux', view('text "Declared"'), '@exact/location', meta=location)
     check('linux', view('text "Literal #jump, box-shadow, geolocationPermission"'))
+    check('web', link('/returns'), 'Unreachable link')
+    sibling = {**manifest, 'web_routes': {'external_exact': ['/returns'], 'external_paths': ['/help']}}
+    check('web', link('/returns?id=1#step'), meta=sibling)
+    check('web', link('/help/start'), meta=sibling)
+    check('web', link('/helper'), 'Unreachable link', meta=sibling)
+    check('web', 'routes nav:\n  home "/" render=build\n' + view('text "Hello"'))
+    check('web', 'routes nav:\n  home "/"\n' + view('text "Hello"'), 'route enumeration')
     check('linux', view('column box-shadow="none":\n      text "Card"'), 'BoxShadow')
     for url in ['/', '/books?id=1', 'https://example.org', 'https://[::1]:443/path#fragment',
                 'https://example.org:65535/?id=1', 'https://example.org/a b',

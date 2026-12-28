@@ -22,6 +22,7 @@ build/contract: compile-unicode.h compile-elapsed.h
 build/contract: compile-ids.h compile-inference.h compile-list-state.h
 build/contract: compile-control-input.h compile-fragments.h
 build/contract: compile-origin.h compile-account.h compile-identity.h compile-check.h
+build/contract: compile-package-target.h compile-check-android.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
@@ -36,15 +37,15 @@ RUNTIME += event-streams.h text-list.h
 build/contract: Makefile contract.c compile-cldr.h compile-languages.h language-fields.h compile-oracle.h compile-observe.h compile-properties.h compile-static.h compile-delete.h exact.h decimal.h compile-symbols.h compile-persist.h compile-routes.h compile-sources.h compile-view.h compile-forma.h compile-providers.h compile-animation.h compile-media.h compile-svg.h compile-mutations.h compile-releases.h compile-arguments.h compile-device.h compile-video.h compile-modules.h compile-imports.h compile-activities.h compile-services.h compile-manifest.h compile-map.h compile-component-events.h compile-platform.h compile-indices.h compile-history.h compile-live-list.h compile-calls.h compile-duo.h compile-shop.h compile-output.h compile-functions.h compile-variant.h compile-context.h compile-attributes.h compile-disabled-look.h compile-pages.h compile-actions.h compile-reflow.h json.h | build
 	$(HOSTCC) $(CFLAGS) contract.c -o $@
 
-# APP may change to an older file. Keep the generated header's timestamp
-# stable when the program is unchanged.
-# Web expands unkeyed stacks into multiple frames. Keep its header
-# separate so building a native app cannot overwrite the Wasm input.
 .PHONY: check
 HOST ?= linux
 check: build/contract
 	build/contract --check "$(HOST)" "$(APP)"
 
+# APP may change to an older file. Keep the generated header's timestamp
+# stable when the program is unchanged.
+# Web expands unkeyed stacks into multiple frames. Keep its header
+# separate so building a native app cannot overwrite the Wasm input.
 generate: header_dir = build
 linux: host = linux
 android: host = android
@@ -213,6 +214,9 @@ test-account-model: build/contract
 
 test-compiler: build/contract test-android-images test-account-model
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/package_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_origin.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_books.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

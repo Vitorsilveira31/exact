@@ -14,9 +14,13 @@ def accepts(command, app, rust=False):
     if not result.returncode:
         return True
     log = (result.stdout or '') + result.stderr
-    if rust and 'contract-ts-tools-missing' in log:
-        raise RuntimeError(f'Cannot compare {app} without the Rust CLI TypeScript tools. '
-                           f'Set EXACT_TS_TOOLS_DIR to the installed tool cache.\n{log[:480]}')
+    if rust:
+        setup = ['contract-ts-tools-missing', 'web.rust-bake-tool', 'web.rust-bake-build',
+                 'web.rust-bake-protocol', 'web.environment', 'Could not resolve']
+        for issue in setup:
+            if issue in log:
+                start = log.index(issue)
+                raise RuntimeError(f'Cannot compare {app}. Check Rust CLI prerequisites.\n{log[start:start+480]}')
     diagnostic = 'error[' in log if rust else '.contract:' in log
     if result.returncode == 1 and diagnostic:
         return False
@@ -27,11 +31,18 @@ def compare(args, app):
     # Keep sibling assets and imports. Supply the same missing identity
     # as nested-frames.mjs, without editing an original app.
     with tempfile.TemporaryDirectory() as temp:
-        if not app.with_suffix('.json').exists():
+        sdk = app.parent / 'modules/reporter/web/sdk.generated.mjs'
+        needs_sdk = args.examples and sdk.parent.is_dir() and not sdk.is_file()
+        if not app.with_suffix('.json').exists() or needs_sdk:
             shutil.copytree(app.parent, temp, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns('.exact', 'build'))
+                            ignore=shutil.ignore_patterns('.exact', 'build', 'node_modules'))
             app = Path(temp) / app.name
-            app.with_suffix('.json').write_text('{"app":{"id":"dev.exact.fixture","name":"Fixture"}}')
+            if not app.with_suffix('.json').exists():
+                app.with_suffix('.json').write_text('{"app":{"id":"dev.exact.fixture","name":"Fixture"}}')
+            if needs_sdk:
+                if not args.sentry_sdk:
+                    raise RuntimeError('Supply --sentry-sdk with the prepared sdk.generated.mjs')
+                shutil.copyfile(args.sentry_sdk, app.parent / 'modules/reporter/web/sdk.generated.mjs')
         for host in ('web', 'linux', 'android'):
             rust = accepts([args.rust, 'check', host], app, rust=True)
             checked = accepts([args.compiler, '--check', host], app)
@@ -47,12 +58,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('compiler', type=Path)
     parser.add_argument('--rust', type=Path, required=True)
+    parser.add_argument('--examples', action='store_true', help='compare the non-game top-level apps in APPS')
+    parser.add_argument('--sentry-sdk', type=Path, help='generated reporter SDK for the Rust Web check')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2] / 'apps'
     counts = Counter()
-    for app in sorted(root.rglob('app.contract')):
-        if app.parent.parent == root or '.exact' in app.parts:
-            continue
+    if args.examples:
+        makefile = (Path(__file__).resolve().parents[1] / 'Makefile').read_text().replace('\\\n', ' ')
+        names = next(line for line in makefile.splitlines() if line.startswith('APPS = ')).split()[2:]
+        files = [root / name / 'app.contract' for name in names]
+    else:
+        files = [app for app in sorted(root.rglob('app.contract'))
+                 if app.parent.parent != root and '.exact' not in app.parts]
+    for app in files:
         for mode, host, outcome in compare(args, app):
             counts[mode, host, outcome] += 1
             if outcome != 'both':
@@ -62,7 +80,7 @@ def main():
             print(mode, host, *(f'{key} {counts[mode, host, key]}'
                                 for key in ('both', 'Rust only', 'C23 only', 'neither')))
     if any(n for (mode, host, key), n in counts.items()
-           if key == 'Rust only' or (mode == 'check' and key == 'C23 only')):
+           if key == 'Rust only' or (not args.examples and mode == 'check' and key == 'C23 only')):
         raise SystemExit('An Exact check disagrees or a Rust-accepted app cannot generate a C23 header')
 
 
