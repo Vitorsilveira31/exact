@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 128 states from fifteen apps matched in Robolectric.
+On Android, 129 states from sixteen apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -36,7 +36,7 @@ listed below. See the [Linux limits](desktop/README.md#remaining-linux-compariso
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 26 | 13 |
-| Android (Robolectric) | 39 | 15 | 24 |
+| Android (Robolectric) | 39 | 16 | 23 |
 
 | App | Checks |
 | --- | --- |
@@ -1427,13 +1427,14 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-gestures | 24/24 | Swipe, drawer, reorder, cross-list drag, reset, photo pan, double tap, hold, height changes, sheet and remount |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
 | apple-images | 4/4 | Loaded gallery with one pending request, tint change, replacement with cancellation and removal |
+| sdui-demo | 1/1 | Artifact preview with the sandbox closed. The remote feed and interactive widgets are outside this count. |
 | forma-starter | 5/5 | Initial, all three text actions and the add symbol |
 | apple-text | 1/1 | Headings, clamping, line heights, literal spaces, decoration, opacity and a horizontal strip |
 | apple-vectors | 6/6 | Initial, stroke change, disable, enable, toggle back and update a separate counter |
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 47,339,520 pixels, label counts and test ID counts matched.
+All 47,709,360 pixels, label counts and test ID counts matched.
 Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
 Apple List checks offscreen rows at fixed scroll offsets using the four original JSON replies with 160 records.
 The [Reorder tab](android/compare/README.md) keeps offscreen rows mounted and accepts a drop into the empty Done list.

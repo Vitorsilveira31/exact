@@ -1065,6 +1065,7 @@ public final class Main extends Activity {
                         // Material sizes and line heights in engine/core/build.rs.
                         if (forma.simpleColors) {
                             text.setTextSize(level == 1 ? 28 : level == 2 ? 24 : level == 3 ? 22 : 16);
+                            if (level == 3) text.setTypeface(Typeface.create(Typeface.SANS_SERIF, 600, false));
                             if (text instanceof Material.CanvasLabel && Native.fontSize(i) == 0
                                     && !forma.has(i, "font-size") && !forma.has(i, "line-height")) {
                                 int pitch = level == 1 ? 36 : level == 2 ? 32 : level == 3 ? 28 : 24;
@@ -1264,11 +1265,13 @@ public final class Main extends Activity {
                     && !(view instanceof Surfaces.Popover)
                     && !(views[parent] instanceof Charts.Rows)) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
-                // A main element flows as a block unless the author selects
+                // Main and scroll flow as blocks unless the author selects
                 // a layout that distributes gaps between its children.
-                if (gap > 0 && forma.simpleColors && "main".equals(decode(Native.tag(parent)))
-                        && !forma.has(parent, "flex-direction")
-                        && !forma.has(parent, "display")) gap = 0;
+                if (gap > 0 && forma.simpleColors && !forma.has(parent, "flex-direction")
+                        && !forma.has(parent, "display")) {
+                    String tag = decode(Native.tag(parent));
+                    if ("main".equals(tag) || "scroll".equals(tag)) gap = 0;
+                }
                 if (!forma.simpleColors && hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
                 if (duo == null && hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
                     gap = dp(8);

@@ -1,8 +1,8 @@
 # Compare Android rendering with the Rust host
 
-The test compares 128 states from Hello, Apple Tabs, Apple Alerts, Notes,
+The test compares 129 states from Hello, Apple Tabs, Apple Alerts, Notes,
 Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors,
-Forma Starter, Product Tabs, Apple Navigation, Apple Images and Apple Appearance.
+Forma Starter, Product Tabs, Apple Navigation, Apple Images, SDUI Demo and Apple Appearance.
 Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
@@ -32,7 +32,7 @@ EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compa
 The comparison uses one JNI library for the listed apps. The script asks
 `exact-core-link` which Kotlin palette, progress and link implementations
 each plan needs. It compiles each combination once. Product Tabs, Apple
-Navigation, Apple Images and Apple Appearance need dynamic colors. The other eleven
+Navigation, Apple Images, SDUI Demo and Apple Appearance need dynamic colors. The other eleven
 use the fixed palette.
 The script also reads each plan's Material font sizes and generates
 `WindowFont.kt` as in the upstream build. Rebuild the native library
@@ -43,6 +43,14 @@ creates the same catalogue as the upstream APK builder. Set
 `EXACT_ANDROID_TOOL` if the binary is outside the Contract compiler folder.
 Use `EXACT_CORE_LINK` to override the path to `exact-core-link`.
 Only the reference needs Rust and these tools.
+
+SDUI Demo opens Artifact preview from the original Contract. On the Rust
+side the test verifies the initial feed request and leaves it pending.
+The comparison starts once the preview replaces the feed. It covers the
+wrapped links, the section below them, the level-three heading and the
+closed sandbox with no WebView. The [dedicated Android host](../../../apps/sdui-demo/android/run-android.sh)
+for remote screens and widgets still needs a separate comparison using
+the same server replies.
 
 Apple Images uses the original `assets/sample.png` and
 [shared response data](../tests/PhotoData.java) for twelve rows.
@@ -192,7 +200,6 @@ lists the inputs or host features required for a meaningful comparison.
 | Frame | Run the camera preview module with a reproducible feed, permission result and shutter state. |
 | Koma | Enable document headings in the Rust plan and shortcut handling in Kotlin. The opening view precedes any request to capture displays. |
 | Process Identity | Load the app worker and diagnostics module. The UUID is process-specific. Check its format and stability across refreshes. Comparing pixels requires the same identifier on both hosts. |
-| SDUI Demo | Use the [original Android host](../../../apps/sdui-demo/android/run-android.sh) for remote screens and widgets, with the same server responses. |
 | Sentry | Load the original worker and reporter module. Compare the ready state separately from event delivery, where IDs and timestamps vary. |
 | Shop | Use the item entry and code modules, the same catalogue replies, images and text shaping. The Android plan requests Tier 2 text. |
 | Stocktake | Mount the original label view and entry field. Compare the QR code with empty storage before testing counts, camera access or persistence. |

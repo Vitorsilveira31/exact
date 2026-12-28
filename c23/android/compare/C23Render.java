@@ -102,6 +102,11 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("sdui-demo".equals(APP)) {
+                layout(page);
+                ModernFixture.displayed(root, "Exact SDUI Showcase");
+                tap(root, "nav-artifacts");
+                capture("preview", "Sandbox closed (0 live WebViews).");
             } else if (photos != null) {
                 photos.exercise(root, requests, phase -> capture(phase, "Remote image: error"));
             } else if ("apple-navigation".equals(APP)) {

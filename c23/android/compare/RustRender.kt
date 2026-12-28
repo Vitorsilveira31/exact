@@ -158,6 +158,14 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "sdui-demo") {
+                // Leave the feed pending. This route uses only the original
+                // Contract's preview and the fallback for a closed sandbox.
+                syncScene("startup")
+                val feed = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle))).single()
+                check(feed.method == "GET" && feed.url == "https://sdui-demo.example/api/screen?section=overview")
+                press("nav-artifacts")
+                capture("preview", "Sandbox closed (0 live WebViews).")
             } else if (photos != null) {
                 photos.exercise(handle, scene, canvas, images, ::syncScene, ::press) {
                     capture(it, "Remote image: error", false)

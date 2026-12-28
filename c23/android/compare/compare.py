@@ -15,6 +15,7 @@ PHASES = {
         "initial", "board", "refused", "updated", "deselected", "edited", "locked", "accepted",
     ),
     "hello": ("initial",),
+    "sdui-demo": ("preview",),
     "forma-starter": ("initial", "primary", "secondary", "tertiary", "icon"),
     "notes": (
         "failed", "loaded", "pending-detail", "failed-detail", "retrying-detail", "detail", "back",

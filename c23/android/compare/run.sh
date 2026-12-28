@@ -19,7 +19,7 @@ out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
 java="$out/java"
 mkdir "$java"
-apps=(apple-images apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+apps=(sdui-demo apple-images apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
