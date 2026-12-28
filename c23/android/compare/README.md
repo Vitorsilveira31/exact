@@ -1,6 +1,6 @@
 # Compare Android rendering with the Rust host
 
-The test compares 59 states from the repository's Hello, Apple Tabs,
+The test compares 64 states from the repository's Hello, Apple Tabs,
 Apple Alerts, Notes, Apple Fields, Apple List, Studio and Apple Gestures
 contracts. Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
@@ -69,9 +69,14 @@ Apple Gestures compares the initial screen, the three successive deletions
 of rows A, B and C, and the drawer expanded to 124 px and collapsed to 64 px.
 Both hosts receive the same sequence of Android touch events across the
 first remaining row. The test advances the animation clock in 16 ms steps
-before each capture. It covers the Gestures tab only. The Reorder tab
-still differs in how many offscreen rows the two hosts mount. The standalone
-swipe card also settles differently and is outside these six states.
+before each capture.
+
+Five more captures check the standalone swipe card. The test drags right
+to commit at +110 px, reverses directly to −110 px, then drags back to
+rest without incrementing the swipe count. It commits to the right again
+and checks that changing tabs and returning clears the translation while
+retaining the counter. The Reorder tab itself stays outside the pixel
+comparison. The two hosts mount different numbers of offscreen rows there.
 
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic

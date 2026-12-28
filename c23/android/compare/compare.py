@@ -18,7 +18,10 @@ PHASES = {
     ),
     "apple-alerts": ("initial",),
     "apple-fields": ("initial", "full-name", "empty"),
-    "apple-gestures": ("initial", "deleted", "single", "empty", "open", "closed"),
+    "apple-gestures": (
+        "initial", "deleted", "single", "empty", "open", "closed",
+        "right", "left", "rest", "reversed", "remounted",
+    ),
     "apple-list": (
         "initial", "search", "changed", "closed", "loaded", "loading-2", "loaded-2", "loading-3", "loaded-3",
         "loading-4", "loaded-4", "last", "returned",

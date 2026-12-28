@@ -7,6 +7,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.widget.ScrollView;
 
 import java.util.ArrayList;
@@ -106,6 +107,8 @@ final class Gestures {
         boolean tracking, moved, held, ready;
         float startX, startY, x, y, scale, prevX, prevY, span, vx, vy, vs, downX, downY;
         float height, tapX, tapY;
+        float swipeTarget;
+        byte[] swipeRow;
         long previousTime, tapped;
         ValueAnimator animator;
         ScrollView child;
@@ -116,7 +119,7 @@ final class Gestures {
             this.view = view;
             handoff = spec.contains("scroll=handoff");
             knee = parameter(spec, "knee", 64);
-            commit = parameter(spec, "commit", 110);
+            commit = parameter(spec, "commit", Float.NaN);
             resistance = parameter(spec, "resistance", 0.2f);
             holdDelay = Math.round(parameter(spec, "duration", .5f) * 1000);
             stops = stops(spec);
@@ -147,9 +150,20 @@ final class Gestures {
             mask = Native.gestureMask(node);
             boolean shown = Native.visible(node) != 0;
             if (!shown) stop();
+            if (shown && (handles(LEFT) || handles(RIGHT)) && style.simpleColors
+                    && view.getParent() instanceof ViewGroup) {
+                // The canvas clips translated content at the box edge, including padding.
+                ((ViewGroup) view.getParent()).setClipToPadding(false);
+            }
+            // A committed swipe belongs to this mount and keyed item. A recycled
+            // slot must never move the next item into the deleted one's position.
+            if (swipeRow != null && (!shown || !Arrays.equals(swipeRow, Native.rowKey(node)))) {
+                swipeRow = null;
+                animate = false;
+            }
             if (tracking) return;
             String[] xy = style.prop(node, "translate").split("\\s+");
-            float tx = Forma.number(xy[0]);
+            float tx = swipeRow == null ? Forma.number(xy[0]) : swipeTarget;
             float ty = xy.length > 1 ? Forma.number(xy[1]) : 0;
             float zoom = style.has(node, "scale") ? Forma.number(style.prop(node, "scale")) : 1;
             float h = Forma.number(style.prop(node, "height"));
@@ -248,7 +262,10 @@ final class Gestures {
                 float bounded = limit(y, minimum, maximum);
                 view.setTranslationY((bounded + (y - bounded) * resistance) * density);
             } else if (handles(LEFT) || handles(RIGHT)) {
-                float edge = limit(x, handles(LEFT) ? -knee : 0, handles(RIGHT) ? knee : 0);
+                // Exact Motion expands the drag bounds to include the caught
+                // committed position. Dragging back should track the finger 1:1.
+                float edge = limit(x, Math.min(startX, handles(LEFT) ? -knee : 0),
+                        Math.max(startX, handles(RIGHT) ? knee : 0));
                 view.setTranslationX((edge + (x - edge) * resistance) * density);
             } else paint(x, y, scale, 0);
         }
@@ -308,9 +325,16 @@ final class Gestures {
             } else if (handles(SHEET)) {
                 y = nearest(limit(y, minimum, maximum), vy);
                 send(SHEET);
-            } else if (Math.abs(x - startX) >= commit && Math.abs(x - startX) > Math.abs(y - startY)
-                    && handles(x < startX ? LEFT : RIGHT)) send(x < startX ? LEFT : RIGHT);
-            else settle(true);
+            } else if ((handles(LEFT) || handles(RIGHT)) && Math.abs(x - startX) > Math.abs(y - startY)) {
+                // The knee is the release threshold. The optional commit value
+                // is a signed resting position once that threshold is reached.
+                int side = x < 0 ? LEFT : RIGHT;
+                boolean crossed = Math.abs(x) >= knee && handles(side);
+                swipeRow = crossed && !Float.isNaN(commit) ? Native.rowKey(node) : null;
+                swipeTarget = side == LEFT ? -Math.abs(commit) : handles(LEFT) ? Math.abs(commit) : commit;
+                if (crossed) send(side);
+                else settle(true);
+            } else settle(true);
             return true;
         }
     }

@@ -157,7 +157,7 @@ provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
 Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple Gestures, Apple List,
 Notes and Studio against the original Kotlin renderer and Rust JNI.
-All eight matched in 59 states on Robolectric.
+All eight matched in 64 states on Robolectric.
 
 The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only

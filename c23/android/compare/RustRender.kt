@@ -73,7 +73,7 @@ class RustRender {
             canvas.requestFocus()
             layout(surface)
 
-            fun capture(phase: String, label: String) {
+            fun syncScene(phase: String, changed: Boolean = true) {
                 var count = 0
                 var measureList = APP == "apple-list" && phase == "loaded"
                 while (true) {
@@ -96,7 +96,11 @@ class RustRender {
                 }
                 val error = Native.lastError(handle)
                 check(error.isEmpty()) { error }
-                check(count > 0) { "No scene delta for $phase" }
+                check((count > 0) == changed) { "Unexpected scene delta count $count for $phase" }
+            }
+
+            fun capture(phase: String, label: String, changed: Boolean = true) {
+                syncScene(phase, changed)
                 // Ground content excludes covered routes and separate dialog windows.
                 val nodes = scene.nodes.values.filter { node ->
                     generateSequence(node) { scene.nodes[it.parentId] }
@@ -139,6 +143,19 @@ class RustRender {
                 capture("empty", "Swipes: 0 (none) · Rows: 0 · Holds: 0 · Drops: 0")
                 press("toggle-drawer"); capture("open", "Drawer: 124px")
                 press("toggle-drawer"); capture("closed", "Drawer: 64px")
+                swipe(canvas, 80, 138, 175)
+                capture("right", "Swipes: 1 (right)")
+                swipe(canvas, 365, 138, -285)
+                capture("left", "Swipes: 2 (left)")
+                swipe(canvas, 90, 138, 110)
+                capture("rest", "Swipes: 2 (left)", changed = false)
+                swipe(canvas, 80, 138, 175)
+                capture("reversed", "Swipes: 3 (right)")
+                // Unmount the committed swipe, then return to verify a fresh mount.
+                press("tab-reorder"); syncScene("reorder")
+                check(scene.nodes.values.none { it.testId == "swipe-card" })
+                settleGestures()
+                press("tab-gestures"); capture("remounted", "Swipes: 3 (right)")
             } else if (APP == "apple-fields") {
                 capture("initial", "Next")
                 press("advance"); capture("full-name", "Next")

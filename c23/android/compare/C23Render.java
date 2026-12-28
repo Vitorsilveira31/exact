@@ -75,6 +75,18 @@ public final class C23Render {
                 capture("empty", "Swipes: 0 (none) · Rows: 0 · Holds: 0 · Drops: 0");
                 tap(root, "toggle-drawer"); capture("open", "Drawer: 124px");
                 tap(root, "toggle-drawer"); capture("closed", "Drawer: 64px");
+                swipe(root, 80, 138, 175);
+                capture("right", "Swipes: 1 (right)");
+                swipe(root, 365, 138, -285);
+                capture("left", "Swipes: 2 (left)");
+                swipe(root, 90, 138, 110);
+                capture("rest", "Swipes: 2 (left)");
+                swipe(root, 80, 138, 175);
+                capture("reversed", "Swipes: 3 (right)");
+                tap(root, "tab-reorder");
+                settleGestures();
+                assertNull(root.findViewWithTag("swipe-card"));
+                tap(root, "tab-gestures"); capture("remounted", "Swipes: 3 (right)");
             } else if ("apple-fields".equals(APP)) {
                 capture("initial","Next");
                 tap(root,"advance"); capture("full-name","Next");

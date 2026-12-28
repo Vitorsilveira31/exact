@@ -54,11 +54,15 @@ public final class SurfaceCapture {
     public static void swipeFirstRow(View target) {
         // Drag horizontally across the first row, from (270, 194) to (95, 194).
         // The next row moves into the same position once the deletion settles.
+        swipe(target, 270, 194, -175);
+    }
+
+    public static void swipe(View target, int x, int y, int dx) {
         long time = SystemClock.uptimeMillis();
         for (int n = 0; n <= 6; ++n) {
             int action = n == 0 ? MotionEvent.ACTION_DOWN : n == 6 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
             MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
-                    270 - 35 * Math.min(n, 5), 194, 0);
+                    x + dx * Math.min(n, 5) / 5f, y, 0);
             try {
                 if (!target.dispatchTouchEvent(event)) throw new AssertionError("Missed gesture at step " + n);
             } finally {

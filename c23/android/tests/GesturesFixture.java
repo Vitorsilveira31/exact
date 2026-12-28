@@ -23,7 +23,7 @@ final class GesturesFixture {
         settle(root);
         View swipe = root.findViewWithTag("swipe-card");
         assertEquals("Swipes: 0 (none)", label(root, "swipe-subtitle"));
-        drag(swipe, 72, 0);
+        drag(swipe, 52, 0);
         assertEquals("Swipes: 0 (none)", label(root, "swipe-subtitle"));
         settle(root);
         touch(swipe, ACTION_DOWN, 24, 10);
@@ -32,9 +32,16 @@ final class GesturesFixture {
         touch(swipe, ACTION_UP, 188, 10);
         assertEquals("Swipes: 1 (right)", label(root, "swipe-subtitle"));
         settle(root);
+        assertEquals(dp(root, 110), swipe.getTranslationX(), 1);
+        drag(swipe, -110, 0);
+        settle(root);
         assertEquals(0, swipe.getTranslationX(), 1);
-        drag(swipe, -140, 0);
+        assertEquals("Swipes: 1 (right)", label(root, "swipe-subtitle"));
+        // Past the knee (64) but short of the committed position (110).
+        drag(swipe, -90, 0);
         assertEquals("Swipes: 2 (left)", label(root, "swipe-subtitle"));
+        settle(root);
+        assertEquals(dp(root, -110), swipe.getTranslationX(), 1);
 
         View row = root.findViewWithTag("swipe-row-Row A");
         drag(row, 130, 0);
@@ -148,6 +155,8 @@ final class GesturesFixture {
         assertEquals("Drops: 0 · none", label(root, "reorder-status"));
         assertEquals("Done (0)", label(root, "col-done-head"));
         tap(root, "tab-gestures");
+        settle(root);
+        assertEquals(0, root.findViewWithTag("swipe-card").getTranslationX(), 1);
         assertEquals("Swipes: 2 (left) · Rows: 2 · Holds: 1 · Drops: 1", label(root, "gesture-status"));
     }
 }
