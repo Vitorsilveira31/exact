@@ -5,6 +5,7 @@ also run the shared cases with an existing Exact 3 CLI.
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -20,7 +21,7 @@ CORPUS = C23.parent / "semantics/corpus"
 # Every case and assertion from each file runs. Keep the selection explicit
 # so losing a fixture or its tests fails the check.
 SHARED = {
-    "actions": "else-if if-else input-change last-write-wins let params record-param swap",
+    "actions": "else-if if-else input-change last-write-wins let params record-param set-mode/app swap",
     "actions/calls": "chain child-same inject record record-locals sequence shadow",
     "components": ("action-prop-curried child-derive-nonfinite curried-capture "
                    "deep-derive derive-fn derive-view-shadow fill-state-when fn-binders init-order nested nonfinite-prop-action "
@@ -46,7 +47,7 @@ SHARED = {
     "timers": ("after after-and-every change derive-now derive-now-idle every frame-and-after "
                "gated-after gated-every gated-frame now timer-reads-derive two-timers view-now"),
     "typescript": "lowercase methods operators uppercase",
-    "views": "delete-row-components delete-rows labelled-controls nested-regions testid-dynamic when-else",
+    "views": "delete-row-components delete-rows each-empty labelled-controls nested-regions testid-dynamic when-else",
     "text": ("calendar-add calendar-diff combining compare concat controls controls-raw encode length parse-number replace-all search "
              "slice template-escapes templates tostring trim"),
 }
@@ -54,10 +55,10 @@ SHARED = {
 # The differential corpus can inspect the result of a refused boot or
 # event. The sidecar command stops there. Its text query also omits SVG
 # tspan content, and several timing cases need browser scheduling.
-# Keep these assertions in the C suite and report their count separately.
+# Run every script in C and select complete scripts for Rust below.
 INLINE = {
     "": "counter",
-    "actions": "commands play-sound refused-taps send-midi set-mode/app",
+    "actions": "commands play-sound refused-taps send-midi",
     "actions/calls": "trap",
     "components": "hidden-resets-state",
     "derives": "root-derive-nonfinite",
@@ -100,7 +101,33 @@ ORACLE = {
     "text": "join-single",
     "timers": "timer-rows",
     "trace": "queue",
-    "views": "each-empty",
+}
+
+# A refused step ends that Rust test. Other tests in the same file still
+# run in fresh sessions. Select them by name so reordering or inserting a
+# refusal cannot change which assertions run. The two mutation cases make
+# no requests, even though other scripts in those files need test sources.
+ALSO_SHARED = {
+    "actions/commands": {"commands in order"},
+    "actions/send-midi": {"MIDI commands are commands, in order"},
+    "edge/date-invalid": {"valid date"},
+    "edge/input-attrs": {"plain"},
+    "edge/radio-own-value": {"its own value", "on without a value"},
+    "edge/row-refusal-keeps-siblings": {"a retiring list does not validate the keys it would have had"},
+    "edge/select-option-whitespace": {"a padded label", "tabs and newlines", "an inner run", "a nonbreaking space stays"},
+    "edge/tap-child-of-button": {"tap the button"},
+    "edge/timer-fire-limit": {"exactly the limit"},
+    "lists/range": {"counts from zero"},
+    "mutations/send": {"idle"},
+    "numbers/floor-max-min": {"values", "negative and integer"},
+    "numbers/print": {"boot prints", "shrink by ten"},
+    "persist/settings": {"the store follows the state"},
+    "properties/land": {"data with nothing armed"},
+    "routes/params": {"a leading BOM is path parameter data"},
+    "timers/frame": {"sixty a second"},
+    "timers/reconnect": {"a fraction rounds up and never fires early",
+                         "a delay that has passed runs at the soonest",
+                         "reopening the gate resets the deadline"},
 }
 
 
@@ -124,6 +151,24 @@ SCRIPTS = {
 }
 
 
+def check_selection():
+    # The row deletion check below verifies a known failure separately.
+    seen = {"views/delete-row-contexts"}
+    for group in (SHARED, INLINE, ORACLE, SCRIPTS):
+        for folder, names in group.items():
+            for stem in names.split():
+                key = (Path(folder) / stem).as_posix()
+                if key in seen:
+                    raise SystemExit(f"{key} is listed twice")
+                seen.add(key)
+    for path in CORPUS.rglob("*.contract"):
+        if path.name.endswith(".test.contract"):
+            continue
+        key = path.relative_to(CORPUS).with_suffix("").as_posix()
+        if key not in seen and re.search(rb"^test ", path.read_bytes(), re.MULTILINE):
+            raise SystemExit(f"Missing inline fixture {key}")
+
+
 def run(command, directory, fixture):
     result = subprocess.run(command, cwd=directory, capture_output=True, text=True)
     if result.returncode:
@@ -131,8 +176,47 @@ def run(command, directory, fixture):
     return result.stdout
 
 
+def check_rust(rust, directory, fixture, body, script, count):
+    # Keep catalogs, mode declarations and grants local to one application.
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        sidecar = Path(tmp)
+        for adjacent in (fixture.with_name("app.json"), fixture.with_suffix(".forma")):
+            if adjacent.is_file():
+                shutil.copyfile(adjacent, sidecar / adjacent.name)
+        strings = fixture.with_name("strings")
+        if strings.is_dir():
+            shutil.copytree(strings, sidecar / "strings")
+        manifest = sidecar / "app.json"
+        if "copyText(" in body and not manifest.is_file():
+            # Hostless dispatch records this command without a system clipboard.
+            config = {"app": {"id": "dev.exact.fixture", "name": "Fixture"}, "grants": ["clipboard.write"]}
+            manifest.write_text(json.dumps(config), encoding="utf-8")
+        (sidecar / "app.contract").write_text(body, encoding="utf-8")
+        (sidecar / "app.test.contract").write_text(script, encoding="utf-8")
+        report = json.loads(run([rust, "test", "app.test.contract", "--json"], sidecar, fixture))
+    cases = report["result"]["tests"]
+    if report["verdict"] != "pass" or len(cases) != count:
+        raise SystemExit(f"{fixture} expected {count} passing Rust tests\n{report}")
+    for case in cases:
+        # Tests can pass on a provider's Unavailable response, even when the
+        # seeded C runner answered that request with data.
+        if case["failures"] or case.get("unknown") or case["carrier_asks"]:
+            raise SystemExit(f"{fixture} expected a passing test without source requests\n{case}")
+
+
+def selected_scripts(fixture, script, selected):
+    headers = {f'test "{name}":' for name in selected}
+    parts = re.split(r"(?m)(?=^test )", script)
+    taken = [part for part in parts if part.partition("\n")[0] in headers]
+    names = [part.partition("\n")[0] for part in taken]
+    if sorted(names) != sorted(headers) or any("\n  expect " not in part for part in taken):
+        raise SystemExit(f"Check the names and assertions of the shared tests in {fixture}")
+    return "".join(taken)
+
+
 def check_group(group, directory, compiler, cc, rust=None):
     files = tests = assertions = 0
+    shared_files = shared_tests = shared_assertions = 0
     for folder, names in group.items():
         for stem in names.split():
             fixture = CORPUS / folder / f"{stem}.contract"
@@ -150,30 +234,27 @@ def check_group(group, directory, compiler, cc, rust=None):
             result = run([app], directory, fixture)
             if result.strip() != f"{len(starts)} tests, 0 failures":
                 raise SystemExit(f"{fixture} reported an unexpected test count\n{result}")
-            if rust:
+            selected = ALSO_SHARED.get(fixture.relative_to(CORPUS).with_suffix("").as_posix())
+            if group is SHARED or selected:
                 split = starts[0].start()
-                # Each Rust entry needs its own neighboring catalogs and base
-                # language. Never leave these files beside the next fixture.
-                with tempfile.TemporaryDirectory(dir=directory) as tmp:
-                    sidecar = Path(tmp)
-                    strings = fixture.with_name("strings")
-                    if strings.is_dir():
-                        shutil.copytree(strings, sidecar / "strings")
-                        manifest = fixture.with_name("app.json")
-                        if manifest.is_file():
-                            shutil.copyfile(manifest, sidecar / "app.json")
-                    (sidecar / "app.contract").write_text(source[:split], encoding="utf-8")
-                    (sidecar / "app.test.contract").write_text(source[split:], encoding="utf-8")
-                    report = run([rust, "test", "app.test.contract"], sidecar, fixture)
-                if f"{len(starts)} tests, 0 failed" not in report.splitlines():
-                    raise SystemExit(f"{fixture} reported an unexpected Rust test count\n{report}")
+                script = source[split:]
+                count = len(starts)
+                if selected:
+                    script = selected_scripts(fixture, script, selected)
+                    count = len(selected)
+                if rust:
+                    check_rust(rust, directory, fixture, source[:split], script, count)
+                shared_files += 1
+                shared_tests += count
+                shared_assertions += len(re.findall(r"^  expect ", script, re.MULTILINE))
             files += 1
             tests += len(starts)
             assertions += expects
-    label = "C23 + Rust" if rust else "C23"
+    label = "C23 + Rust" if rust and group is SHARED else "C23"
     scope = ("shared" if group is SHARED else "seeded test sources" if group is ORACLE
-             else "execution only" if group is SCRIPTS else "inline only")
+             else "execution only" if group is SCRIPTS else "other inline")
     print(f"{label} ({scope}) {files} programs, {tests} tests, {assertions} assertions", flush=True)
+    return shared_files, shared_tests, shared_assertions
 
 
 def check_source_values(directory, compiler, cc):
@@ -280,14 +361,19 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--rust", type=Path, help="existing Exact 3 CLI")
     args = parser.parse_args()
+    check_selection()
     cc = shlex.split(os.environ.get("HOSTCC", "cc"))
     cc.extend(shlex.split(os.environ.get("CFLAGS", "-std=c23 -Wall -Wextra -O0")))
     with tempfile.TemporaryDirectory() as tmp:
         compiler = args.compiler.resolve()
         rust = args.rust.resolve() if args.rust else None
-        check_group(SHARED, Path(tmp), compiler, cc, rust)
-        check_group(INLINE, Path(tmp), compiler, cc)
-        check_group(ORACLE, Path(tmp), compiler, cc)
+        totals = [check_group(group, Path(tmp), compiler, cc, rust) for group in (SHARED, INLINE, ORACLE)]
+        files, tests, assertions = map(sum, zip(*totals))
+        if files - totals[0][0] != len(ALSO_SHARED):
+            raise SystemExit("A partially shared fixture is missing from the corpus selection")
+        if rust:
+            print(f"C23 + Rust (all shared tests above) {files} programs, {tests} tests, "
+                  f"{assertions} assertions", flush=True)
         check_group(SCRIPTS, Path(tmp), compiler, cc)
         check_source_values(Path(tmp), compiler, cc)
         check_input_delivery(Path(tmp), compiler, cc, rust)
