@@ -254,7 +254,10 @@ static bool style_attr(Node *n, char *key) {
     bool span=web_target && n->tag && (eq(n->tag,"td") || eq(n->tag,"th")) &&
               (eq(key,"colspan") || eq(key,"rowspan"));
     bool disclosure=web_target && n->tag && eq(n->tag,"details") && eq(key,"open");
-    if (!disclosure && !span && !length_value && !geometry && !names[k] && !dialog_policy && !(web_target && eq(key,"rotate"))) return false;
+    bool link_option=web_target && n->tag && eq(n->tag,"link") &&
+                     (eq(key,"rel") || eq(key,"target") || eq(key,"window"));
+    if (!disclosure && !span && !length_value && !geometry && !names[k] && !dialog_policy &&
+        !link_option && !(web_target && eq(key,"rotate"))) return false;
     if (eq(key,"-exact-return-presses")) default_button=true;
     if(duo && eq(key,"navigationPresentation"))n->layer="1";
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
@@ -270,7 +273,17 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (disclosure) n->styles[j].value=format("(%s?\"true\":\"false\")",as(atom(),BOOL));
+    if (link_option) {
+        char *code=as(atom(),STRING);
+        char mode[CAP];
+        if (!decoded_bytes(code,mode)) fail("link %s expects a literal",key);
+        if (eq(key,"window")) {
+            if (!eq(mode,"reuse") && !eq(mode,"new") && !eq(mode,"auto"))
+                fail("invalid link window policy");
+            window_links=window_commands=effects_used=true;
+        }
+        n->styles[j].value=code;
+    } else if (disclosure) n->styles[j].value=format("(%s?\"true\":\"false\")",as(atom(),BOOL));
     else if (eq(key,"lang")) n->styles[j].value=as(atom(),STRING);
     else if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
     else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {

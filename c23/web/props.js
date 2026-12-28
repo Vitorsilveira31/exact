@@ -203,6 +203,8 @@ export function describe(ex, read, i, roles) {
     else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'list','rowspan','colspan','enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','closedby','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
+    else if (name==='a' && (key==='target' || key==='rel')) attrs[key]=value;
+    else if (name==='a' && key==='window') attrs['data-route-window']=value;
     else if (key==='open' && name==='details') {
       attrs['data-exact-open']=value;
       if (value==='true') attrs.open='';
@@ -280,6 +282,11 @@ export function describe(ex, read, i, roles) {
       if (['left','top','bottom','right'].includes(key)) delete style.inset;
       style[key] = value;
     }
+  }
+  if (name==='a') {
+    if (attrs['data-route-window']) attrs.target='_blank';
+    if (attrs.target?.toLowerCase()==='_blank' && !/(?:^|\s)noopener(?:$|\s)/i.test(attrs.rel||''))
+      attrs.rel=attrs.rel ? attrs.rel+' noopener' : 'noopener';
   }
   // The default range track spans its container. The browser places
   // its native tick marks relative to that width, including end points.

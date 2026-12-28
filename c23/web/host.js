@@ -207,6 +207,16 @@ function mount(i, previous) {
   if (tag === 'image' && attrs['aria-label']) el.removeAttribute('aria-hidden');
   if (STACK_FRAMES) routes.attach(i,el);
   if (sheet) setupSheet(el, i, stops, routes.back);
+  if (WINDOW_LINKS && name==='a' && attrs['data-route-window']) el.addEventListener('click',e=>{
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+    const url=new URL(el.href,document.baseURI);
+    if (!el.hasAttribute('href') || url.origin!==location.origin) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const mode=el.dataset.routeWindow;
+    const ptr=write(url.pathname+url.search+url.hash);
+    if (ptr && ex.ex_window_link(ptr,mode==='reuse'?1:mode==='new'?0:-1)) refresh();
+  });
   if (kind === 3 || (name !== 'canvas' && ex.ex_pressable(i))) el.addEventListener('click', e => {
     if (name === 'a') {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;

@@ -475,6 +475,7 @@ if (ex.ex_build_page || snapshots) {
     RESPONSE_LIMIT: Number(flags.match(/^#define EX_PROJECTED_RESPONSE (\d+)$/m)?.[1] || 65535),
     CONTROL_COMMANDS: flags.includes('#define EX_CONTROL_COMMANDS 1'),
     WINDOW_COMMANDS: flags.includes('#define EX_WINDOW_COMMANDS 1'),
+    WINDOW_LINKS: flags.includes('#define EX_WINDOW_LINKS 1'),
     WINDOW_FOCUS: flags.includes('#define EX_FOCUS 1'),
     FOCUS_TARGET: flags.includes('#define EX_TARGETS 1'),
     PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,

@@ -328,6 +328,7 @@ compare-nested-web:
 .PHONY: compare-host-web compare-engine-web
 compare-host-web:
 	$(BUN) tests/host-contracts.mjs
+	$(BUN) tests/multi-window.mjs
 
 compare-engine-web:
 	$(BUN) tests/engine-frames.mjs

@@ -348,8 +348,19 @@ static void route_window(EffectQueue *q,RouteTable table,const int *modes,const 
         {.key="name",.kind=J_STRING,.text=table.routes[i].name},
         {.key="reuse",.kind=J_BOOL,.number=reuse},
         {.key="single",.kind=J_BOOL,.number=policy==2},
+#ifdef EX_WINDOW_KEYS
+        {.key="identity",.kind=J_OBJECT},
+#endif
     };
-    Json record=provider_object(fields,4);
+#ifdef EX_WINDOW_KEYS
+    Json defaults[EX_WINDOW_KEYS];
+    int count=0;
+    for (const char *const *key=table.routes[i].identity;key && *key;key+=2)
+        defaults[count++]=(Json){.key=key[0],.kind=J_STRING,.text=key[1]};
+    fields[4]=provider_object(count ? defaults : NULL,count);
+    fields[4].key="identity";
+#endif
+    Json record=provider_object(fields,sizeof fields/sizeof fields[0]);
     emit_effect(q,"openWindow",&record);
 }
 #endif

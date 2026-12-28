@@ -277,6 +277,14 @@ static void generate(void) {
     if (window_commands) {
         if (!router) fail("openWindow needs a router");
         puts("#define EX_WINDOW_COMMANDS 1");
+        if (window_links) puts("#define EX_WINDOW_LINKS 1");
+        int width=0;
+        for (int i=0;i<route_count;++i) {
+            int identities=0;
+            for (int j=0;j<routes[i].queries;++j) identities+=routes[i].query[j].identity;
+            if (width<identities) width=identities;
+        }
+        if (width) printf("#define EX_WINDOW_KEYS %d\n",width);
     }
     if (saved_navigation || guard_pending || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");

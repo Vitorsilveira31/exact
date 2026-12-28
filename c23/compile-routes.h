@@ -20,7 +20,7 @@ static char *location_span(char *text) {
 // URL literals use the same escaping as other Contract strings.
 typedef struct {
     char *name, *fallback;
-    bool identity;
+    bool identity, boolean;
 } QueryDecl;
 static QueryDecl queries[MAX_LINES];
 static int query_count;
@@ -69,9 +69,17 @@ static void route_queries(RouteDecl *route) {
         query->name=name();
         if (route_query(route,query->name)) fail("duplicate query parameter '%s'",query->name);
         space();
-        if (*p==':' && !end()) { need(":"); need("string"); }
+        if (*p==':' && !end()) {
+            need(":");
+            query->boolean=web_target && take("bool");
+            if (!query->boolean) need("string");
+        }
         query->identity=take("identity");
-        query->fallback=take("=") ? string() : "\"\"";
+        if (query->boolean) {
+            need("=");
+            if (take("true")) query->fallback="\"true\"";
+            else {need("false");query->fallback="\"false\"";}
+        } else query->fallback=take("=") ? string() : "\"\"";
         if (!query->identity) query->identity=take("identity");
         ++route->queries;
     } while (take("&"));
@@ -86,6 +94,7 @@ static Expr outlet_argument(const RouteDecl *route,char *key,Expr fallback) {
     if (query) {
         char *span=format("nav_query(%s,%s,\"%s\")",buffer(),visit,key);
         if (!eq(query->fallback,"\"\"")) span=format("nav_default(%s,%s)",span,query->fallback);
+        if (query->boolean) return (Expr){BOOL,format("equal(nav_string(%s),\"true\")",span)};
         return (Expr){STRING,location_string(span)};
     }
     const char *path=route->pattern_text;
@@ -126,12 +135,15 @@ static Expr route_path(void) {
         char *start=p,*key=alpha(*p) ? name() : NULL;
         if (key && take("=") && *p!='=' && *p!='>') {
             if (!decl) decl=named_route(route);
-            if (!route_query(decl,key)) fail("unknown query parameter '%s'",key);
+            const QueryDecl *param=route_query(decl,key);
+            if (!param) fail("unknown query parameter '%s'",key);
             if (count==MAX_ARGS) fail("too many named query arguments");
             for (int i=0;i<count;++i)
                 if (eq(keys[i],key)) fail("duplicate query argument '%s'",key);
             keys[count++]=key;
-            query=format("%s\"%s\",%s,",query,key,as(expression(0),STRING));
+            Expr value=expression(0);
+            char *text=param->boolean ? format("(%s?\"true\":\"false\")",as(value,BOOL)) : as(value,STRING);
+            query=format("%s\"%s\",%s,",query,key,text);
         } else {
             if (count) fail("path parameters must precede query arguments");
             p=start;

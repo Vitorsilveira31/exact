@@ -1,6 +1,6 @@
 static int word_count;
 static bool effects_used, show_modal, named_close;
-static bool window_commands;
+static bool window_commands,window_links;
 static char *word_buffer(void) {
     if (word_count >= 128) fail("too many split or concat expressions");
     return format("&words[%d]", word_count++);
@@ -207,8 +207,10 @@ static char *platform_action(int action) {
             reuse=as(expression(0),BOOL);
         }
         need(")");
-        if (fieldbook || !web_target)
+        if (fieldbook || !web_target) {
+            if (!eq(reuse,"0")) fail("this host only supports reuse=false");
             return "emit_effect(&pending.effects,\"openWindow\",&(Json){.kind=J_OBJECT});";
+        }
         window_commands=true;
         return format("request_window(%s,%s);",address,reuse);
     }

@@ -10,6 +10,14 @@ EX_API(ex_split_view) int ex_split_view(int room,int folded) {
     return commit();
 }
 #endif
+#ifdef EX_WINDOW_LINKS
+EX_API(ex_window_link) int ex_window_link(const char *address,int mode) {
+    if (overflow || !address || mode < -1 || mode > 1) return 0;
+    pending=model;
+    request_window(address,mode);
+    return commit();
+}
+#endif
 #ifdef EX_PAGE_FOCUS
 EX_API(ex_page_focus) int ex_page_focus(int focused) {
     if (overflow || model.page_focus==!!focused) return 0;
