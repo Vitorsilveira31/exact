@@ -468,7 +468,7 @@ function updateImage(i, item, attrs) {
 
 function refresh(link=false) {
   if (ROUTED && QUERY_ROUTES && routes.before) routes.before();
-  if (GUARD_PANES && !routes.prepare()) return;
+  if ((GUARD_PANES || ROUTE_RESET) && !routes.prepare()) return;
   if (QUERY_ROUTES && !STACK_FRAMES) remountVisits();
   if (EXIT_ROWS) exactExits.begin(items,ex);
   let scrolls;

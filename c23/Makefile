@@ -63,6 +63,7 @@ build/exact: $(RUNTIME) headless.c build/app.h
 	$(CC) $(CFLAGS) -Ibuild exact.c headless.c -o $@ -lm
 
 RUNTIME += wall-time.h zone-names.h
+build/app.wasm: web-navigation.h
 web: build/web/index.html
 build/web/index.html: $(wildcard $(dir $(APP))*.json)
 build/web/index.html: $(wildcard $(dir $(APP))modules/*/web/*.mjs)
@@ -329,6 +330,7 @@ compare-nested-web:
 compare-host-web:
 	$(BUN) tests/host-contracts.mjs
 	$(BUN) tests/multi-window.mjs
+	$(BUN) tests/window-session.mjs
 
 compare-engine-web:
 	$(BUN) tests/engine-frames.mjs

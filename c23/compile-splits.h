@@ -14,23 +14,27 @@ static char *outlet_visibility(int index,char *current) {
                   current,split_condition(r),below,active_stack,r->name,r->name);
 }
 
+static void collect_guard_sources(Binding *b) {
+    // The predicate may itself be a Boolean read, or derive its
+    // decision from static reads. Other page requests are independent.
+    int slot=(int)(b-bindings);
+    int through=look_bindings[slot].name==b->name ? look_bindings[slot].through : 0;
+    for (int i=0;i<resource_count;++i) {
+        const ResourceDecl *r=&resources[i];
+        if (r->name!=b->name && !reads_name(through,r->name)) continue;
+        if (r->source->count || r->source->post || r->conditional || r->family || !r->source->url_literal)
+            fail("expected a static guard source");
+        guard_sources|=1u<<i;
+    }
+}
+
 static void render_outlet(int parent,int level,char *visible) {
     Position start=position();
     if (guard_pending) {
         if (guard_test || parent<0) fail("expected a single guarded outlet");
         Binding *b=resolve(guard_id);
         if (!b || b->value.type!=BOOL) fail("expected a boolean guard");
-        // The predicate may itself be a Boolean read, or derive its
-        // decision from static reads. Other page requests are independent.
-        int slot=(int)(b-bindings);
-        int through=look_bindings[slot].name==b->name ? look_bindings[slot].through : 0;
-        for (int i=0;i<resource_count;++i) {
-            const ResourceDecl *r=&resources[i];
-            if (r->name!=b->name && !reads_name(through,r->name)) continue;
-            if (r->source->count || r->source->post || r->conditional || r->family || !r->source->url_literal)
-                fail("expected a static guard source");
-            guard_sources|=1u<<i;
-        }
+        collect_guard_sources(b);
         if (!guard_sources) fail("guard must depend on a source");
         guard_test=b->value.code;
         if (count==MAX_NODES) fail("too many nodes");

@@ -469,10 +469,10 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     page.tab = s->name;
 #if defined(EX_ROUTE_GUARD) || defined(EX_ROUTE_RESET)
     if (op == NAV_RESET) {
-        // Guarded routers here have one stack. Validate the destination
-        // before clearing it and mint all visit ids above the old cursor.
-        if (table.tabs!=1) return 0;
-        s->count=0;
+        // The previous session owns even the inactive visits. Rebuild
+        // each tab without rewinding the id counter after a reset.
+        if (table.tabbed) nav_initial(table,nav,tabs);
+        else s->count=0;
         return nav_open(table,nav,tabs,index,&page);
     }
 #endif

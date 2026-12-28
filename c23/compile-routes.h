@@ -290,7 +290,7 @@ static void parse_routes(void) {
     if (guard_route && !guard_pending) {
         for (int i=0;i<route_count;++i)
             if (eq(routes[i].name,guard_target)) guard_redirect=&routes[i];
-        if (tabbed || !guard_redirect || guard_redirect==guard_route || !guard_redirect->pattern_text ||
+        if (!guard_redirect || guard_redirect==guard_route || !guard_redirect->pattern_text ||
             strchr(guard_redirect->pattern_text,':')) fail("expected a static guard redirect");
     }
     if (guard_pending) {
@@ -440,7 +440,6 @@ static char *nav_operation(void) {
     need(")");
     if (eq(op,"reset")) {
         if (*load) fail("reset needs the active router");
-        if (tabbed) fail("reset expects a single stack");
         resetting=true;
         if (!guard_pending)
             return format("if(nav_apply(route_table,&pending.nav,pending.tabs,NAV_RESET,%s))pending.reset_id=pending.nav.next;",arg);

@@ -44,6 +44,24 @@ const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.e
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
 const flags = readFileSync('build/wasm/app.h','utf8');
+// Match the publisher's stable channel per application, including
+// anonymous Contracts with just a table of routes.
+function sessionKey() {
+  if (!ex.ex_session_receive) return null;
+  const id=app.app?.id || app.id;
+  const hash=createHash('sha256');
+  if (id) hash.update('app:'+id);
+  else {
+    hash.update('routes:');
+    const keys=JSON.parse(flags.match(/^#define EX_SESSION_KEYS (.+)$/m)[1]);
+    for (const [i,[name,parent]] of keys.entries()) {
+      const bytes=Buffer.alloc(4);
+      bytes.writeInt32LE(parent);
+      hash.update(name+'\0'+read(ex.ex_history_pattern(i))+'\0').update(bytes);
+    }
+  }
+  return 'exact:af:'+hash.digest('hex').slice(0,16);
+}
 const localReads=JSON.parse(flags.match(/^#define EX_LOCAL_READS (.+)$/m)?.[1] || 'null');
 const streams=JSON.parse(flags.match(/^#define EX_EVENT_STREAMS (.+)$/m)?.[1] || 'null');
 const frameTasks = ex.ex_timer_frame
@@ -468,6 +486,9 @@ if (ex.ex_build_page || snapshots) {
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),
     STOP_EVENTS: flags.includes('#define EX_STOP_EVENTS 1'),
     GUARD_PANES: JSON.parse(flags.match(/^#define EX_GUARD_PANES (.+)$/m)?.[1] || 'null'),
+    ROUTE_RESET: !!ex.ex_reset_id,
+    SESSION_KEY: sessionKey(),
+    SESSION_READS: !!ex.ex_session_check,
     ROUTE_SPLIT: split, SPLIT_WIDTH: Number(flags.match(/#define EX_SPLIT_WIDTH (\d+)/)?.[1] || 0), SPLIT_PANES: splitPanes, SAVED_ROUTES: !!ex.ex_history_id,
     QUERY_ROUTES: flags.includes('#define EX_QUERY_ROUTES 1'),
     ROUTE_FRAGMENT: flags.includes('#define EX_ROUTE_FRAGMENT 1'),

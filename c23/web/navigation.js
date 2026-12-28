@@ -1,4 +1,5 @@
 import {splitLayout} from './splits.js';
+import {routeSession} from './route-session.js';
 
 // The browser owns Back. The C stack stays authoritative for the selected
 // route, tab visits and explicit back() actions in the contract.
@@ -9,6 +10,20 @@ export function navigation(ex, items, read, write, refresh) {
   const guardRoot=GUARD_PANES ? ex.ex_parent(GUARD_PANES[0][0]) : 0;
   const guardFocus=guardRoot && new Map();
   let sheet, current, visit, fragment, level;
+  let resetId=ROUTE_RESET && ex.ex_reset_id(),received=false;
+  let publishedTab;
+  let deferredPath;
+  const session=SESSION_KEY && online && routeSession(SESSION_KEY,(path,cleared,wait)=>{
+    const ptr=write(path) || write('/');
+    if (ptr && ex.ex_session_receive(ptr,+cleared)) {
+      deferredPath=null;
+      received=true;
+      if (SESSION_READS && !wait) ex.ex_session_check();
+      refresh();
+    }
+  },()=>{
+    if (SESSION_READS && ex.ex_session_check()) refresh();
+  });
   function publishRouter() {
     if (!window.navigation?.updateCurrentEntry) return;
     const keys=new Set();
@@ -36,12 +51,15 @@ export function navigation(ex, items, read, write, refresh) {
     const selected=tabs[ex.ex_history_selected()];
     const router={next:ex.ex_history_next(),stack:selected ? selected[1] : entries(0)};
     if (selected) Object.assign(router,{tabs,tab:selected[0]});
-    window.navigation.updateCurrentEntry({state:{router}});
+    const state={router};
+    if (session) state.authGen=session.generation();
+    window.navigation.updateCurrentEntry({state});
   }
   // Save visit identity with the address. On Forward the departed child
   // no longer belongs to the C stack. Reuse it only in this document and
   // only if its live ancestors are still the ones recorded on arrival.
   function entry(state) {
+    if (ROUTE_RESET) state={...state,resetId:ex.ex_reset_id()};
     if (!QUERY_ROUTES && !guardRoot) return state;
     const tab=ex.ex_history_selected(),stack=[];
     for (let i=0;;++i) {
@@ -124,13 +142,15 @@ export function navigation(ex, items, read, write, refresh) {
     if (!OPENING && path !== '/') {
       const ptr = write(path);
       if (ptr) {
-        if (QUERY_ROUTES) ex.ex_query_arrive(ptr,0,0,0);
+        if (SESSION_READS && ex.ex_session_pending(ptr)) deferredPath=path;
+        else if (QUERY_ROUTES || ROUTE_RESET) ex.ex_query_arrive(ptr,0,0,0);
         else ex.ex_go(ptr);
       }
     }
     if (readings) history.scrollRestoration='manual';
     current = entry({ path:route() });
-    history.replaceState(current,'');
+    if (ROUTE_RESET && !deferredPath && current.path!==path) history.replaceState(current,'',current.path);
+    else history.replaceState(current,'');
     if (SAVED_ROUTES) publishRouter();
     // Keep navigations between published pages in this instance. A pushState
     // from update() is already same-document and must not dispatch twice.
@@ -150,7 +170,7 @@ export function navigation(ex, items, read, write, refresh) {
     addEventListener('popstate', ({ state }) => {
       if (LIVE_PAGES && !state) state=window.navigation?.currentEntry?.getState();
       if (typeof state?.path!=='string' || !state.path) return;
-      if ((QUERY_ROUTES || guardRoot) && restore(state)) {
+      if ((QUERY_ROUTES || guardRoot) && (!ROUTE_RESET || resetId===state.resetId) && restore(state)) {
         current=state;
         refresh();
         publishRouter();
@@ -203,7 +223,53 @@ export function navigation(ex, items, read, write, refresh) {
     addEventListener('resize',()=>splitView(visit));
   }
   let preparing=false,guardDepth,focusGuard,restoreFocus;
+  function checkSession() {
+    if (!session) return;
+    if (deferredPath) {
+      const ptr=write(deferredPath);
+      if (resetId!==ex.ex_reset_id() || route()!==current.path) deferredPath=null;
+      else if (ptr && !ex.ex_session_pending(ptr)) {
+        deferredPath=null;
+        ex.ex_query_arrive(ptr,0,0,0);
+        // Settling the initial address is still startup. It must not
+        // move keyboard focus as a later navigation would.
+        visit=null;
+        current=entry({path:route()});
+        history.replaceState(current,'',current.path);
+        publishRouter();
+      }
+    }
+    if (!ex.ex_session_writing() && session.finish()) ex.ex_session_check();
+  }
   function prepare() {
+    if (ROUTE_RESET) {
+      // The browser may reject a reset. Resolve history before showing
+      // the new view, starting a POST or informing the other windows.
+      if (SESSION_READS) checkSession();
+      if (online && (received || resetId!==ex.ex_reset_id())) {
+        const local=!received;
+        received=false;
+        const next=entry({path:route()});
+        try {
+          if (publishedTab!==ex.ex_history_selected()) history.pushState(next,'',next.path);
+          else history.replaceState(next,'',next.path);
+        }
+        catch {
+          ex.ex_guard_commit(0);
+          return false;
+        }
+        current=next;
+        resetId=ex.ex_reset_id();
+        if (local && session) {
+          const busy=SESSION_READS && ex.ex_session_writing();
+          session.publish(current.path,busy);
+          if (SESSION_READS && !busy) ex.ex_session_check();
+        }
+        publishRouter();
+      }
+      ex.ex_guard_commit(1);
+      return true;
+    }
     // Blur is synchronous. A nested blur action must amend the same
     // history transaction, before a new pane or request is published.
     if (preparing) return false;
@@ -246,6 +312,8 @@ export function navigation(ex, items, read, write, refresh) {
     }
   }
   function update(link) {
+    const tabChanged=ROUTE_RESET && publishedTab!==ex.ex_history_selected();
+    if (ROUTE_RESET) publishedTab=ex.ex_history_selected();
     if (GUARD_PANES) {
       const active=read(ex.ex_history_field(0,guardDepth-1,0));
       for (const [index,name] of GUARD_PANES) {
@@ -273,7 +341,7 @@ export function navigation(ex, items, read, write, refresh) {
         }
       } else if (LIVE_PAGES && ex.ex_route_level()<level) {
         if (document.activeElement===items[0].el) document.activeElement.blur();
-      } else if (LIVE_PAGES) requestAnimationFrame(()=>{
+      } else if (LIVE_PAGES || (ROUTE_RESET && !tabChanged)) requestAnimationFrame(()=>{
         const active=document.activeElement;
         if (key!==visit || (active && !active.matches('body,[inert],[inert] *'))) return;
         const pane=items[0].el;
@@ -333,7 +401,8 @@ export function navigation(ex, items, read, write, refresh) {
     }
     if (SAVED_ROUTES) publishRouter();
   }
-  return { update, back, before:readings && before, prepare:GUARD_PANES && prepare, attach:STACK_FRAMES && attach };
+  return { update, back, before:readings && before, prepare:(GUARD_PANES || ROUTE_RESET) && prepare,
+    attach:STACK_FRAMES && attach };
 }
 
 export function setupSheet(node, i, detents, back) {

@@ -196,6 +196,33 @@ static void publish_sources(void) {
                " resources[%d].token=model.observing[%d]?0:-1;\n",j,i,i,j);
     }
 }
+// A state guard runs before projection. A derive needs the first pass,
+// then a redirect must recompute any reads of top(nav) for its new visit.
+static void emit_guard(bool derived) {
+    const char *test=guard_test;
+    if (guard_sources) {
+        // Keep the last label during sign-out. Discard any older read
+        // before publishing the turn so it cannot admit a visit.
+        puts("bool authorized=model.checked_id==model.reset_id;"
+             "for (int i=0;i<EX_SOURCES;++i) if (EX_SESSION_READS & (1u<<i)) {"
+             "Resource *r=&resources[i];"
+             "if (model.checked_id!=model.reset_id) {r->token=0;r->changed=false;}"
+             "if (!source_current(r)) authorized=false;}");
+        test=format("authorized&&(%s)",guard_test);
+    }
+    printf("if(%s!(%s)&&equal(nav_top(%s)->name,\"%s\")) {",
+           derived?"!redirected&&":"",test,active_stack,guard_route->name);
+    const char *target=guard_redirect->pattern;
+    if (route_query(guard_redirect,"next")) {
+        printf("char target[CAP]; nav_path(target,route_table,\"%s\",(const char*[]){NULL},"
+               "(const char*[]){\"next\",nav_top(%s)->location,NULL});",guard_target,active_stack);
+        target="target";
+    }
+    const char *op=tabbed || guard_route->parent<0 ? "NAV_OPEN" : "NAV_REPLACE";
+    printf("%snav_apply(route_table,&model.nav,model.tabs,%s,%s)%s}\n",
+           derived?"if(":"",op,target,derived?") { redirected=true;goto project; }":";");
+}
+
 static void generate(void) {
     if (web_target && passive_tabs()) {
         if (states) fail("web.static-required: Routed state needs visit-owned history and retirement lowering");
@@ -274,6 +301,27 @@ static void generate(void) {
     }
     if (page_focus_slot>=0 && !fieldbook) puts("#define EX_PAGE_FOCUS 1");
     if (resetting && !guard_pending) puts("#define EX_ROUTE_RESET 1");
+    if (guard_route && !guard_pending) {
+        Binding *b=lookup(guard_id);
+        if (!b || b->value.type!=BOOL) fail("expected a boolean guard");
+        guard_test=b->value.code;
+        collect_guard_sources(b);
+        if (guard_sources) {
+            if (guard_route->component) fail("expected a pending component for a guarded outlet");
+            if (!resetting || http_parallel || http_sends || service_count || post_reads)
+                fail("expected static session reads and a reset action");
+            printf("#define EX_SESSION_READS %uu\n",guard_sources);
+            http_members=true;
+        }
+        if (resetting) {
+            printf("#define EX_SESSION_ROUTE \"%s\"\n#define EX_SESSION_ALLOWED (%s)\n",
+                   guard_route->name,guard_test);
+            printf("#define EX_SESSION_KEYS [");
+            for (int j=0;j<route_count;++j)
+                printf("%s[\"%s\",%d]",j?",":"",routes[j].name,routes[j].parent);
+            puts("]");
+        }
+    }
     if (window_commands) {
         if (!router) fail("openWindow needs a router");
         puts("#define EX_WINDOW_COMMANDS 1");
@@ -286,7 +334,7 @@ static void generate(void) {
         }
         if (width) printf("#define EX_WINDOW_KEYS %d\n",width);
     }
-    if (saved_navigation || guard_pending || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
+    if (saved_navigation || guard_pending || resetting || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (web_target && json_member(json_member(manifest,"web"),"snapshots")) {
         for (int i=0;i<route_count;++i)
@@ -524,6 +572,7 @@ static void generate(void) {
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     if (guard_pending) puts("int guard_reset; bool recheck,guard_wait;");
     else if (resetting) puts("int reset_id;");
+    if (!guard_pending && guard_sources) puts("int checked_id;");
     for (int i = 0; i < states; ++i) {
         if (mounts[i].end && !editing_state[i]) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
         // Keep only self-contained scalar values. In particular a JSON
@@ -696,18 +745,9 @@ static void generate(void) {
         }
     }
     puts("static void render(void) {");
-    if (guard_route && !guard_pending) {
-        Binding *b=lookup(guard_id);
-        if (!b || b->value.type!=BOOL || strncmp(b->value.code,"model.s",7))
-            fail("expected a boolean state for a synchronous guard or a pending component for a source");
-        printf("if(!(%s)&&equal(nav_top(%s)->name,\"%s\")) {",b->value.code,active_stack,guard_route->name);
-        if (route_query(guard_redirect,"next")) {
-            printf("char target[CAP]; nav_path(target,route_table,\"%s\",(const char*[]){NULL},"
-                   "(const char*[]){\"next\",nav_top(%s)->location,NULL});",guard_target,active_stack);
-        }
-        printf("nav_apply(route_table,&model.nav,model.tabs,NAV_REPLACE,%s);}\n",
-            route_query(guard_redirect,"next") ? "target" : guard_redirect->pattern);
-    }
+    bool local_guard=guard_route && !guard_pending;
+    bool derived_guard=local_guard && (guard_sources || strncmp(guard_test,"model.s",7));
+    if (local_guard && !derived_guard) emit_guard(false);
     check_persisted_bounds();
     if (number_capacity>EX_ROWS) {
         for (int i=0;i<states;++i) if (state_number_limit[i])
@@ -722,6 +762,9 @@ static void generate(void) {
     if(caltrain)printf("train_render(%s,%s,%s);\n",lookup("selectedId")->value.code,lookup("query")->value.code,lookup("nowMs")->value.code);
     if(shop_app)printf("shop_render(nav_top(&model.tabs[model.nav.selected]),%s,%s);\n",
         lookup("submitted")->value.code,lookup("sort")->value.code);
+    if (derived_guard) puts("bool redirected=false; project:;");
+    if (derived_guard && guard_sources)
+        puts("for(int j=0;j<EX_SOURCES;++j) if (EX_SESSION_READS & (1u<<j)) resources[j].member=true;");
     int next_provider=0;
     for (int i=0;i<=derives;++i) {
         for (int j=0; j<resource_count; ++j)
@@ -733,6 +776,7 @@ static void generate(void) {
         }
         if(i<derives) puts(derive[i]);
     }
+    if (derived_guard) emit_guard(true);
     if (guard_pending) {
         // Reset invalidates an earlier authorization. Keep the last answer
         // for plain labels until the guarded route has a fresh response.
