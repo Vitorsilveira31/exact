@@ -184,6 +184,13 @@ EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char
 EX_API(ex_list_end) int ex_list_end(int i);
 // Native columns can have multiple variable-height text nodes per bound row.
 int ex_text_fragments(int i);
+// A local collection publishes the staged rows only after the host
+// acknowledges the atomic replacement of its private snapshot.
+enum { EX_ORIGIN_BYTES=262144 };
+int ex_origin_open(const char *json,int length,double epoch_ms);
+int ex_origin_pending(void);
+const char *ex_origin_stage(const char *fresh_id);
+int ex_origin_finish(int success);
 // Optional local storage. Persist the current snapshot atomically whenever
 // the version changes, keeping fixture and loopback installations separate.
 EX_API(ex_store_version) int ex_store_version(void);

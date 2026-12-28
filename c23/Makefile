@@ -21,6 +21,8 @@ build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
 build/contract: compile-unicode.h compile-elapsed.h
 build/contract: compile-ids.h compile-inference.h compile-list-state.h
 build/contract: compile-control-input.h compile-fragments.h
+build/contract: compile-origin.h
+RUNTIME += origin.h origin-events.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
 build/contract: compile-web-styles.h compile-template.h
@@ -99,6 +101,7 @@ build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/shee
 	@set -e; http=''; if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_PERSIST ' build/app.h; then http="$$http -DEX_PERSIST_HOST"; fi; \
+	if grep -q '^#define EX_ORIGIN ' build/app.h; then http="$$http -D_GNU_SOURCE"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h && ! grep -q '^#define EX_MODERN ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
@@ -185,6 +188,7 @@ test-android-images: build/contract
 	done
 
 test-compiler: build/contract test-android-images
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_origin.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_editor.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
 	mkdir -p build/input-events
@@ -429,7 +433,20 @@ test-linux-editor: build/contract
 		desktop/linux.c tests/editor-gtk.c exact.c -o build/gtk/editor/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	G_DEBUG=fatal-criticals build/gtk/editor/check
 
-test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor
+.PHONY: test-linux-origin
+test-linux-origin: build/contract
+	mkdir -p build/gtk/origin
+	build/contract --target linux ../apps/notes/fixtures/local/app.contract > build/gtk/origin/app.h
+	$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. tests/gtk-origin-store.c -o build/gtk/origin/store $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	G_DEBUG=fatal-criticals build/gtk/origin/store
+	$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. -Ibuild/gtk/origin -DEX_MODERN_HOST -DEX_LIST_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/origin-gtk.c exact.c -o build/gtk/origin/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	@set -e; data=$$(mktemp -d); trap 'rm -rf -- "$$data"' EXIT; \
+		for phase in add save reopen; do \
+			G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data" build/gtk/origin/check $$phase; \
+		done
+
+test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

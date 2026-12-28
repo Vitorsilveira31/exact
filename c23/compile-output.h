@@ -249,6 +249,32 @@ static void generate(void) {
              scroll_targets[i].nested?" inside a row":"");
     }
     if (target && eq(target, "linux")) {
+        if (origin.name) {
+            if (!modern) fail("device collections require a component view");
+            if (origin.list>=0) {
+                int root=origin.list+1;
+                if (nodes[root].kind!=EX_ROW && nodes[root].kind!=EX_COLUMN)
+                    fail("expected a row or column for collection items");
+                for (int j=root;j<templates[origin.list].end;++j) {
+                    Node *child=&nodes[j], *parent=&nodes[child->parent];
+                    if (child->tag || (child->kind!=EX_ROW && child->kind!=EX_COLUMN &&
+                        child->kind!=EX_BUTTON && child->kind!=EX_TEXT) ||
+                        (parent->kind!=EX_ROW && parent->kind!=EX_COLUMN &&
+                         !(parent->kind==EX_BUTTON && parent->rich)))
+                        fail("unsupported collection row control");
+                }
+            }
+            const char *id=json_text(json_member(json_member(manifest,"app"),"id"));
+            if (!*id || *id=='.' || strlen(id)>200 || strlen(origin.name)>128)
+                fail("device collection requires an app id and a local collection name");
+            for (const char *q=id;*q;++q)
+                if (!alpha(*q) && !digit(*q) && *q!='.' && *q!='-') fail("invalid collection app id");
+            printf("#define EX_ORIGIN 1\n#define EX_ORIGIN_APP \"%s\"\n",id);
+            printf("#define EX_ORIGIN_NAME \"%s\"\n#define EX_ORIGIN_KEY \"%s\"\n",origin.name,origin.key);
+            printf("#define EX_ORIGIN_LABEL \"%s\"\n#define EX_ORIGIN_ORDER \"%s\"\n",origin.label,origin.order);
+            printf("#define EX_ORIGIN_DESC %d\n#define EX_ORIGIN_LIST %d\n",origin.descending,origin.list);
+            printf("#define EX_ORIGIN_RECEIPTS %d\n",origin.writes ? origin.writes : 1);
+        }
         const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
         if (!*title) title = json_text(json_member(manifest, "name"));
         if (*title) printf("#define EX_APP_NAME %s\n", data_string(title, (int)strlen(title)));
@@ -539,6 +565,7 @@ static void generate(void) {
     if (property_callbacks())
         puts("#define EX_PROPERTY_CLOCK 1\ntypedef struct { double *prior; int *checked; int at; } TestProbe;");
     puts("static struct Model { unsigned char reserved;");
+    if (origin.name) puts("OriginWrite origin;");
     if (property_callbacks()) puts("TestProbe probe;");
     if (property_path) puts("int property_action;");
     if (editor_count) printf("EditorRows editors[%d];\n",editor_count);

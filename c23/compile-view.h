@@ -674,8 +674,9 @@ static void view(int parent, int level, char *visible) {
                 if (index) fail("filtered stack views require a key without an index");
                 visit_predicates(predicates,list);
             }
-            need("key");
-            need("=");
+            bool collection=origin.name && eq(list,"origin_rows");
+            bool implicit_key=collection && end();
+            if (!implicit_key) { need("key"); need("="); }
             if(duo && (sequence.type==RANGE || sequence.type==NUMBERS) && digit(*list)) {
                 need(item);
                 int child=block(level), before=bound,start=count,initial=buffers;
@@ -714,7 +715,7 @@ static void view(int parent, int level, char *visible) {
                 if (extent>projected_extent) projected_extent=extent;
                 continue;
             }
-            bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
+            bool records = (sequence.type & ARRAY) && !collection && !direct_record_key(item, index);
             bool ids=id_list(sequence.type);
             if (sequence.type == NUMBERS || sequence.type == BOOLS || records || ids) {
                 Type element = records ? (Type)(sequence.type & ~ARRAY) :
@@ -819,12 +820,12 @@ static void view(int parent, int level, char *visible) {
                 continue;
             }
             if (sequence.type & ARRAY) {
-                bool positional = index && take(index);
-                if (!positional) {
+                bool positional = !implicit_key && index && take(index);
+                if (!implicit_key && !positional) {
                     need(item);
                     need(".");
                 }
-                char *key = positional ? NULL : name();
+                char *key = implicit_key ? origin.key : positional ? NULL : name();
                 Type element = (Type)(sequence.type & ~ARRAY);
                 if (element < RECORD || (element & OPTIONAL)) fail("expected a list of records");
                 Shape *s = &shapes[element-RECORD];
@@ -841,6 +842,12 @@ static void view(int parent, int level, char *visible) {
                     view(parent,child,visible);bound=before;continue;
                 }
                 int period=s->period;
+                if (collection) {
+                    if (parent<0 || !nodes[parent].list_rows || origin.list>=0 || !key || !eq(key,origin.key))
+                        fail("expected one list with the collection key");
+                    origin.list=parent;
+                    period=-4;
+                }
                 bool projected=mapped_type[element] && !in_repeat && parent>=0 && parent+1==count &&
                                (nodes[parent].list_rows || (web_target && nodes[parent].kind==EX_COLUMN));
                 bool fragments=false;

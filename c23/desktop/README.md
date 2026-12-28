@@ -392,6 +392,38 @@ responses from the Notes fixtures and checks failed reads and saves,
 including Back during a delayed detail request. It never contacts the
 reserved host.
 
+### Local Notebook
+
+The [local example](../../apps/notes/fixtures/local/app.contract) uses
+one device collection. The Linux compiler currently supports a string
+key, a text value and a numeric sort field in ascending or descending
+order. The GTK host generates 32 lowercase hex digits for an add.
+An update by key keeps the same button when a row moves. The host
+accepts one write at a time and reports completion through the action's
+receipt. The limits are 512 records and 262,143 bytes of JSON, including
+escaping. A derived string such as a test ID must fit in 1,023 UTF-8 bytes.
+
+The C23 store lives under
+`$XDG_DATA_HOME/exact-c23/apps/<app.id>/Origin/<collection>/selector`.
+The default base is `~/.local/share`. The JSON format is independent of
+the Rust store. The host takes an exclusive directory lock, checks the
+previous contents, syncs a private temporary file, replaces the selector
+atomically and syncs its directory. If the last sync fails, reopen the
+app before saving again. The new file might already be visible.
+The [storage tests](../tests/gtk-origin-store.c) cover lock contention,
+invalid snapshots, unsafe links, external edits and sync errors.
+
+Run from the repository root with GTK 3 and Xvfb. The optional desktop
+test also needs D-Bus, AT-SPI, Python pyatspi and Xlib, and xdotool.
+
+~~~sh
+make -C c23 linux APP=../apps/notes/fixtures/local/app.contract
+xvfb-run -a make -C c23 test-linux-origin
+sed 's|exact/apps/com.exact.notebook/Origin/selector|exact-c23/apps/com.exact.notebook/Origin/notes/selector|' \
+  host/linux/trials/gtk/desktop_test.py > c23/build/notebook-test.py
+dbus-run-session -- xvfb-run -a python3 c23/build/notebook-test.py --notebook c23/build/exact-linux
+~~~
+
 ## Local Chat
 
 Connect loads a model catalogue from Ollama on the contract's loopback

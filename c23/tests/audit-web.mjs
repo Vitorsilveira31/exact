@@ -88,7 +88,7 @@ if (fixtures) {
 // Keep reporting known platform refusals. If support is added the case
 // must pass the same build and initialization checks as every other app.
 const nestedRefusals=new Map([
-  ['../apps/notes/fixtures/local/app.contract',/collection notes: Note key id origin/],
+  ['../apps/notes/fixtures/local/app.contract',/device collections require the Linux host/],
   ['../apps/notes/release/app.contract',/unsupported HTTP header/],
   ['../apps/web-fixture/refusals/app.contract',/unresolved action relaunch/],
 ]);

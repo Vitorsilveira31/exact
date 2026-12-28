@@ -125,6 +125,9 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
+#if defined(EX_ORIGIN) && defined(EX_LISTS)
+    if (i == EX_ORIGIN_LIST && window_at(i)) return origin_revision;
+#endif
 #ifdef EX_SHOP
     if(window_at(i))return shop_version;
 #endif
@@ -155,6 +158,9 @@ int ex_list_version(int i) {
 const char *ex_list_key(int i,int row){
     static char key[24];
     if(row<0 || row>=ex_list_count(i)) return "";
+#if defined(EX_ORIGIN) && defined(EX_LISTS)
+    if (i == EX_ORIGIN_LIST) return origin_key(json_item(window_at(i)->list,row));
+#endif
 #ifdef EX_SHOP
     return json_text(json_member(json_item(window_at(i)->list,row),"key"));
 #endif

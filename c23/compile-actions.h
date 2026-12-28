@@ -220,6 +220,8 @@ static void body(int parent) {
             need("(");
             emit(format("pending.screen_request=%s;",string()));
             need(")");
+        } else if (origin.name && take("write")) {
+            emit(origin_write_statement());
         } else if (take("send")) {
             emit(send_stmt());
         } else if (caltrain && (take("deliveryActivate") || take("reload"))) {

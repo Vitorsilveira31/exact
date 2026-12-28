@@ -389,6 +389,7 @@ static int append_text(char *out, int capacity, int n, const char *text);
 #include "wall-time.h"
 #include "storm.h"
 #include "services.h"
+#include "origin.h"
 #include "record-arrays.h"
 typedef struct { const char *name, *value; bool numeric; } BodyArg;
 [[maybe_unused]] static void source_body(char *out, const BodyArg *args) {
@@ -667,6 +668,9 @@ static struct {
 void ex_init(void) {
 #ifdef EX_NATIVE_DUAL_INPUT
     edit.node=-1;
+#endif
+#ifdef EX_ORIGIN
+    origin_reset();
 #endif
     booting = true;
     boot_refused = false;
@@ -1174,6 +1178,7 @@ static int commit(void) {
 #include "store-events.h"
 #include "persist.h"
 #include "row-templates.h"
+#include "origin-events.h"
 #include "exclusions.h"
 #include "fence-events.h"
 #include "live-events.h"

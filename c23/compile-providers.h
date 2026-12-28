@@ -92,6 +92,7 @@ static bool wall_binding(const char *name) {
 #include "compile-live-list.h"
 #include "compile-activities.h"
 #include "compile-oracle.h"
+#include "compile-origin.h"
 #include "compile-mutations.h"
 #include "compile-reflow.h"
 static bool capture_screens;

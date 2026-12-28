@@ -106,7 +106,7 @@ directories with fresh output paths. Diagnostics differ between engines.
 
 | Entry point under apps/ | C23 | Rust |
 | --- | --- | --- |
-| `notes/fixtures/local` | No origin collection implementation | Refuses the origin collection |
+| `notes/fixtures/local` | Device collections require Linux | Refuses the origin collection |
 | `notes/release` | No secret-bearing Authorization header support | Refuses the origin collection |
 | `web-fixture/refusals` | Unresolved relaunch action | Four expected diagnostics in [the upstream test](../web/tests/collection.rs) |
 
@@ -180,13 +180,13 @@ page renders, whether a package works or whether a service responds.
 | Target | Both accept | Rust only | C23 only | Both refuse |
 | --- | ---: | ---: | ---: | ---: |
 | Web | 59 | 0 | 1 | 3 |
-| Linux | 52 | 2 | 6 | 3 |
+| Linux | 53 | 1 | 6 | 3 |
 | Android | 59 | 0 | 1 | 3 |
 
-On Linux both Notes collection examples (`notes/fixtures/local` and
-`notes/release`) still require native origin storage in C23. The
-release example also depends on account authentication and storage
-partitioned by account.
+The remaining Rust-only entry point on Linux is `notes/release`.
+It needs sign-in, protected credentials for the profile request and
+storage isolated by account. C23 refuses the secret-bearing request.
+The [local Notebook](#local-notebook-on-linux) runs without an account.
 
 Only C23 accepts the standalone Sheet Editor on all three targets.
 On Linux it also accepts five Web fixtures that Rust refuses for this
@@ -203,6 +203,25 @@ debug APKs with the SDK and NDK. It covered `web-fixture/expr`,
 `web-fixture/nodes`, `web-fixture/wprops` and the original editor
 Contract extracted from the Linux tests. Widget checks ran separately
 in Robolectric on the host JVM.
+
+### Local Notebook on Linux
+
+The original [Notebook](../apps/notes/fixtures/local/app.contract) runs
+on GTK. The [model checks](tests/native_origin.py) use it and a renamed
+schema in ascending order. Both compilers also rejected eight invalid
+edits. C23 checked 20 malformed snapshots, row and byte limits, late
+acknowledgements, failed writes and recovery. A title can fit the input
+field and overflow its derived button ID. The store binds the projected
+row before accepting the write or opening an existing file.
+
+The [GTK test](tests/origin-gtk.c) passed at 1× and 2× across three
+processes. It checks labels, row positions, key and widget identity
+after reordering, and a save immediately before closing. The production
+executable also passed the upstream [desktop test](../host/linux/trials/gtk/desktop_test.py)
+through AT-SPI and X11. Its temporary copy changes only the path used
+to corrupt the snapshot. This exercises a second process competing for
+the store and four launches of the same binary. No upgrade from Rust
+or pixel comparison is covered. See [limits and test commands](desktop/README.md#local-notebook).
 
 ### Image sources on Android
 

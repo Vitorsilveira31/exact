@@ -1290,6 +1290,7 @@ static void parse(void) {
         else if (take("type")) shape_decl(true);
         else if (take("enum")) variant_decl();
         else if (take("source")) source_decl();
+        else if (take("collection")) origin_decl();
         else if (take("sound")) sound_decl();
         else if(shop_app && take("api")) {
             need("shopApi");block(0);

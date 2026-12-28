@@ -734,6 +734,15 @@ static Expr call(char *id) {
     if(eq(id,"failed") || eq(id,"pending")) {
         char *saved=p;
         char *target=name();
+        if (origin.name && eq(target,origin.name)) {
+            need(")");
+            return (Expr){BOOL,eq(id,"pending")?"(!origin_opened && !origin_failed)":"origin_failed"};
+        }
+        int receipt=origin_receipt(target);
+        if (receipt>=0) {
+            need(")");
+            return (Expr){BOOL,format("model.origin.receipts[%d].%s",receipt,id)};
+        }
         if (device_binding(target)) { need(")"); return (Expr){BOOL,"0"}; }
         int j=mutation_index(target);
         if (j<mutation_count) {

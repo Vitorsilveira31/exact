@@ -46,10 +46,16 @@
 #endif
 
 #include "gtk-input-events.h"
+#ifdef EX_ORIGIN
+#include "gtk-origin.h"
+#endif
 
 static void module_after_update(void) {
     // Cancel an old draft's timeout before a new GTK frame arrives.
     if (delays) after_paint(NULL, NULL);
+#ifdef EX_ORIGIN
+    origin_schedule();
+#endif
 #ifdef EX_DUO_HOST
     duo_effects();
 #endif
@@ -91,6 +97,9 @@ static bool module_attach(GtkWidget *item, int i, int parent) {
 static bool module_boot(int argc, char **argv) {
     (void)argc;
     (void)argv;
+#ifdef EX_ORIGIN
+    if (!origin_boot()) return false;
+#endif
 #ifdef EX_CALTRAIN_HOST
     train_start();
 #endif
@@ -153,6 +162,9 @@ static void module_actions(void) {
 }
 
 static void module_close(void) {
+#ifdef EX_ORIGIN
+    origin_close();
+#endif
 #ifdef EX_DUO_HOST
     duo_close();
 #endif

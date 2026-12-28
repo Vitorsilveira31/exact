@@ -50,6 +50,8 @@ static Expr failure_projection(void) {
         return (Expr){source_failure|OPTIONAL,"(const Json *)NULL"};
     }
     request_failure_type();
+    int receipt=origin_receipt(id);
+    if (receipt>=0) return (Expr){failure_type|OPTIONAL,format("result_error(&model.origin.receipts[%d])",receipt)};
     int slot=mutation_index(id);
     if (slot<mutation_count)
         return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",slot)};

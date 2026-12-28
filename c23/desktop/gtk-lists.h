@@ -66,6 +66,9 @@ typedef struct {
     double offset, drag_origin;
     char *command;
     GHashTable *items;
+#ifdef EX_ORIGIN
+    int origin_version;
+#endif
 #ifdef EX_MEASURED_ROWS
     int *prefix, version, measured_width, requested, block, shift;
 #endif
@@ -184,11 +187,80 @@ static GtkWidget *row_controls(int i, int row) {
 #include "gtk-conversation-list.h"
 #endif
 
+#ifdef EX_ORIGIN
+static void activated(GtkWidget *w, gpointer data);
+
+// The generated template is shared by all rows. Only the clicked button
+// knows its node, and its index can change after any collection write.
+static void press_projected(GtkWidget *button, gpointer data) {
+    int row = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "record-index"));
+    if (rendering || !gtk_widget_is_sensitive(button) || !gtk_widget_get_mapped(button)) return;
+    if (!ex_list_bind(EX_ORIGIN_LIST, row)) return;
+    bool changed = ex_press(GPOINTER_TO_INT(data));
+    ex_list_bind(EX_ORIGIN_LIST, -1);
+    if (changed) refresh();
+}
+
+// Keep both the native control and its accessible object across changes to
+// a record. Rich buttons have a content box, just as in the static tree.
+static GtkWidget *projected_record(int list, int row, GtkWidget *item) {
+    int root = list + 1, end = ex_list_end(list), layer = top_layer();
+    GtkWidget **nodes = item ? g_object_get_data(G_OBJECT(item), "record-nodes")
+                             : g_new0(GtkWidget *, end - root);
+    for (int i = root; i < end; ++i) {
+        GtkWidget *w = nodes[i - root];
+        if (!w) {
+            nodes[i - root] = w = make_widget(i);
+            if (i == root) {
+                item = w;
+                g_object_set_data_full(G_OBJECT(w), "record-nodes", nodes, g_free);
+                g_object_set_data_full(G_OBJECT(w), "record-key", g_strdup(ex_list_key(list, row)), g_free);
+                atk_object_set_role(gtk_widget_get_accessible(w), ATK_ROLE_LIST_ITEM);
+            } else {
+                int parent = ex_parent(i);
+                GtkWidget *box = nodes[parent - root];
+                if (ex_rich_button(parent)) box = gtk_bin_get_child(GTK_BIN(box));
+                gtk_box_pack_start(GTK_BOX(box), layout_widget(i, w), ex_flex(i) > 0, TRUE, 0);
+            }
+            if (ex_kind(i) == EX_BUTTON) {
+                g_signal_handlers_disconnect_by_func(w, G_CALLBACK(activated), GINT_TO_POINTER(i));
+                g_signal_connect(w, "clicked", G_CALLBACK(press_projected), GINT_TO_POINTER(i));
+            }
+        }
+        set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
+        if (ex_token_count() || ex_style_count(i) || *ex_color(i)) apply_theme(w, i);
+        if (ex_kind(i) == EX_TEXT) gtk_label_set_text(GTK_LABEL(w), ex_text(i));
+        if (ex_kind(i) == EX_BUTTON) {
+            g_object_set_data(G_OBJECT(w), "record-index", GINT_TO_POINTER(row));
+            if (!ex_rich_button(i)) update_button(w, i, ex_text(i));
+        }
+        modern_update(w, i);
+        char *caption = ex_rich_button(i) && !*ex_label(i) ? button_name(i) : NULL;
+        const char *name = *ex_label(i) ? ex_label(i) : caption ? caption : ex_text(i);
+        if (modern_hidden(i, layer) || !ex_visible(i)) name = "";
+        AtkObject *accessible = gtk_widget_get_accessible(w);
+        if (g_strcmp0(atk_object_get_name(accessible), name)) atk_object_set_name(accessible, name);
+        g_free(caption);
+        gtk_widget_set_sensitive(w, !ex_disabled(i));
+        gtk_widget_set_no_show_all(w, !ex_visible(i));
+        gtk_widget_set_visible(w, ex_visible(i));
+    }
+    return item;
+}
+#endif
+
 // The host copies every value it needs before binding a different row.
 // An inner list keeps the index of its owning post to rebind on scroll.
 static GtkWidget *make_record(RecordList *list, int row) {
     int i = list->node, root = i + 1;
     if (!ex_list_bind(i, row)) return NULL;
+#ifdef EX_ORIGIN
+    if (i == EX_ORIGIN_LIST) {
+        GtkWidget *item = projected_record(i, row, NULL);
+        g_hash_table_insert(list->items, GINT_TO_POINTER(row), g_object_ref_sink(item));
+        return item;
+    }
+#endif
 #ifdef EX_MEASURED_ROWS
     if (ex_list_end(i)) {
         GtkWidget *item = conversation_record(i, row);
@@ -242,6 +314,9 @@ static void initialize_list(RecordList *list) {
 #endif
     list->count = ex_list_count(i);
     list->extent = ex_list_offset(i, list->count);
+#ifdef EX_ORIGIN
+    if (i == EX_ORIGIN_LIST) list->origin_version = ex_list_version(i);
+#endif
     if (!list->lazy) {
         for (int row = 0; row < list->count; ++row) make_record(list, row);
         ex_list_bind(i, -1);
@@ -275,6 +350,41 @@ static void detach_item(RecordList *list, int row) {
     if (gtk_widget_get_parent(item)) gtk_container_remove(GTK_CONTAINER(list->port), item);
     if (list->lazy) g_hash_table_remove(list->items, GINT_TO_POINTER(row));
 }
+
+#ifdef EX_ORIGIN
+// Reindex only mounted rows. The same key may now have a new position,
+// title or testId even when the number of rows did not change.
+static void reorder_records(RecordList *list, int first, int end) {
+    GHashTable *old = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, g_object_unref);
+    GHashTableIter iter;
+    gpointer item;
+    g_hash_table_iter_init(&iter, list->items);
+    while (g_hash_table_iter_next(&iter, NULL, &item)) {
+        g_hash_table_iter_steal(&iter);
+        g_hash_table_insert(old, g_object_get_data(G_OBJECT(item), "record-key"), item);
+    }
+    int limit = list->lazy ? end : list->count;
+    for (int row = list->lazy ? first : 0; row < limit; ++row) {
+        const char *key = ex_list_key(list->node, row);
+        item = g_hash_table_lookup(old, key);
+        if (!item) {
+            if (!list->lazy) make_record(list, row);
+            continue;
+        }
+        if (!ex_list_bind(list->node, row)) continue;
+        g_hash_table_steal(old, g_object_get_data(G_OBJECT(item), "record-key"));
+        projected_record(list->node, row, item);
+        g_hash_table_insert(list->items, GINT_TO_POINTER(row), item);
+        if ((row < first || row >= end) && gtk_widget_get_parent(item))
+            gtk_container_remove(GTK_CONTAINER(list->port), item);
+    }
+    g_hash_table_iter_init(&iter, old);
+    while (g_hash_table_iter_next(&iter, NULL, &item))
+        if (gtk_widget_get_parent(item)) gtk_container_remove(GTK_CONTAINER(list->port), item);
+    g_hash_table_unref(old);
+    list->origin_version = ex_list_version(list->node);
+}
+#endif
 
 #ifdef EX_MODERN_HOST
 static gboolean report_edge(gpointer data) {
@@ -323,6 +433,10 @@ static void position_items(RecordList *list) {
     int start = (int)list->offset;
     int first = first_at(list, start);
     int end = MIN(list->count, first_at(list, start + length - 1) + 1);
+#ifdef EX_ORIGIN
+    if (i == EX_ORIGIN_LIST && list->origin_version != ex_list_version(i))
+        reorder_records(list, first, end);
+#endif
     for (int j = list->first; j < list->end; ++j)
         if (j < first || j >= end) detach_item(list, j);
     list->first = first;
@@ -409,10 +523,17 @@ static void update_list(GtkWidget *w, int i) {
     if (!list->active) initialize_list(list);
 #endif
 #ifdef EX_MODERN_HOST
-    if (ex_list_count(i) != list->count) {
+    bool changed = ex_list_count(i) != list->count;
+#ifdef EX_ORIGIN
+    if (i == EX_ORIGIN_LIST && list->origin_version != ex_list_version(i)) changed = true;
+#endif
+    if (changed) {
         list->count = ex_list_count(i);
         list->extent = ex_list_offset(i, list->count);
         list->within_end = false;
+#ifdef EX_ORIGIN
+        if (i == EX_ORIGIN_LIST && !list->count) reorder_records(list, 0, 0);
+#endif
         position_items(list);
     }
 #endif
