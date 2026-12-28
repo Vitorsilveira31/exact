@@ -264,7 +264,11 @@ pub(super) fn text_sources(
             reloadable || needs_ink_edges(plan, &mounts),
             "fonts/LineHeight",
         );
-        sources.swift(trim, "swift/TextBox");
+        let numerals = reloadable || selection::numerals(plan);
+        if numerals {
+            sources.group("numerals", &["NumericText", "NumericLabel"]);
+        }
+        sources.swift(trim || numerals, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
     let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
@@ -599,6 +603,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines = reloadable || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts =
         hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
+    hooks.numerals = reloadable || selection::numerals(plan);
     hooks.face_options = reloadable || selection::face_options(plan);
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
@@ -616,6 +621,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    sources.swift(
+        sidebar && (reloadable || link::plan_uses_sidebar_sections(plan)),
+        "tabs/SidebarSections",
+    );
     hooks.tab_placement =
         hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
     sources.swift(hooks.tab_placement, "tabs/SeparateTab");

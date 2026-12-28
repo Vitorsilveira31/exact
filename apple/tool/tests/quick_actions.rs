@@ -23,13 +23,28 @@ impl Drop for Phone {
 #[test]
 #[ignore = "presses the app's icon on an owned iOS simulator"]
 fn rows_in_the_menu_of_the_app_icon_act_warm_and_cold() -> Result<()> {
-    let tests = root().join("apple/tool/tests/quick_actions");
-    let product = build::build_simulator_app("quick-actions", &tests.join("app.contract"))?;
-    let out = build::product_directory("ui-tests").join("quick-actions");
+    exercise("quick-actions", "", &["testWarm", "testCold"])
+}
+
+#[test]
+#[ignore = "presses rows from a saved collection on an owned iOS simulator"]
+fn icon_rows_follow_collection_edits() -> Result<()> {
+    exercise("quick-notes", "notes", &["testEdits"])
+}
+
+fn exercise(app: &str, folder: &str, cases: &[&str]) -> Result<()> {
+    let tests = root().join("apple/tool/tests/quick_actions").join(folder);
+    let options = build::Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_path(options, app, &tests.join("app.contract"), true)?;
+    let out = build::product_directory("ui-tests").join(app);
     let pin = pin();
     let phone = &[
         "create",
-        "exact3-quick-actions",
+        &format!("exact3-{app}"),
         pin.device_type,
         pin.runtime,
     ];
@@ -39,7 +54,7 @@ fn rows_in_the_menu_of_the_app_icon_act_warm_and_cold() -> Result<()> {
     let source = fs::read_to_string(tests.join("Home.swift")).map_err(|e| e.to_string())?;
     let source = source.replace("BUNDLE_ID", &product.identifier);
     let log = observer::observe(&phone.0, &out, &source, "Test Case")?;
-    for name in ["testWarm", "testCold"] {
+    for &name in cases {
         assert!(
             log.lines()
                 .any(|line| line.contains(name) && line.contains("passed")),

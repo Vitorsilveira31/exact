@@ -109,18 +109,27 @@ final class MacLoadedImage {
 final class MacImageLoader {
   var pictures = SourcePictures()
   private struct CacheKey: Hashable {
+    enum Kind { case remote, bundled, dataURL }
+
     let source: String
-    let bundled: Bool
+    let kind: Kind
     let pixels: CGSize
     let fit: UInt32
 
     init(_ source: String, _ pixels: CGSize, _ fit: UInt32, bundled: Bool = false) {
-      (self.source, self.bundled, self.fit) = (source, bundled, fit)
+      if bundled, source.utf8.count > 1024, imageDataHeader(source) != nil {
+        kind = .dataURL
+        self.source = Data(MacImageLoader.digest(source)).base64EncodedString()
+      } else {
+        kind = bundled ? .bundled : .remote
+        self.source = source
+      }
+      self.fit = fit
       self.pixels = CGSize(width: ceil(pixels.width), height: ceil(pixels.height))
     }
 
     static func == (a: Self, b: Self) -> Bool {
-      a.bundled == b.bundled && a.fit == b.fit && a.pixels == b.pixels
+      a.kind == b.kind && a.fit == b.fit && a.pixels == b.pixels
         && a.source.utf8.elementsEqual(b.source.utf8)
     }
   }
@@ -274,7 +283,7 @@ final class MacImageLoader {
     unlink(entry)
     decoded.removeValue(forKey: entry.key)
     decodedBytes -= entry.image.bytes
-    if entry.key.bundled { pictures.onRelease(entry.key.source, entry.key, nil) }
+    if entry.key.kind == .bundled { pictures.onRelease(entry.key.source, entry.key, nil) }
   }
 
   private func remember(_ img: MacLoadedImage, _ key: CacheKey) {
@@ -286,7 +295,7 @@ final class MacImageLoader {
     decoded[key] = entry
     append(entry)
     decodedBytes += bytes
-    if key.bundled {
+    if key.kind == .bundled {
       pictures.onRelease(key.source, key) { [weak self] in
         if let entry = self?.decoded[key] { self?.evict(entry) }
       }
@@ -295,9 +304,13 @@ final class MacImageLoader {
 
   private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
+  private static func digest(_ source: String) -> SHA256.Digest {
+    var raw = source
+    return raw.withUTF8 { SHA256.hash(data: UnsafeRawBufferPointer($0)) }
+  }
+
   private func diskFile(for url: URL) -> URL {
-    var raw = url.absoluteString
-    let digest = raw.withUTF8 { SHA256.hash(data: UnsafeRawBufferPointer($0)) }
+    let digest = Self.digest(url.absoluteString)
     let file = String(unsafeUninitializedCapacity: 69) { dst in
       let hex = Self.hexDigits
       var i = 0

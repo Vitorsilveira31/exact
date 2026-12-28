@@ -273,7 +273,12 @@ public class View {
     public static final int FOCUSABLES_TOUCH_MODE = 1;
     public void addFocusables(ArrayList<View> views, int direction, int mode) {}
     public boolean requestFocus(int direction, Rect from) { return requestFocus(); }
+    public boolean refusesFocusForTest;
     public boolean requestFocus() {
+        if (refusesFocusForTest) {
+            focused = false;
+            return false;
+        }
         setFocusedForTest(true);
         return true;
     }

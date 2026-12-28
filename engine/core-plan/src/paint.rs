@@ -185,7 +185,7 @@ mod gradients;
 ))]
 pub mod hover;
 pub use exact_schema::gradient as shape;
-pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
+pub use gradients::{paints, Gradient, LinearFill, Ramps, LAYERS};
 
 /// The authored pivot of a scale, relative to the centre of the mounted box.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]

@@ -94,6 +94,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "text_size_limit",
         "text_line_ink",
         "inset_clip",
+        "shared_labels",
         "box_edges",
         "image_fade",
     ]
@@ -108,6 +109,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "audio");
     #[cfg(not(exact_inset_clip))]
     omit(&mut selected, &["tables"], "inset_clip");
+    omit(&mut selected, &["tables"], "shared_labels");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");

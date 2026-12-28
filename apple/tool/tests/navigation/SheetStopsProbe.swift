@@ -19,7 +19,8 @@ typealias Emit = (Raw?, UInt32, Int, UnsafePointer<CChar>?, Double) -> Void
 func exact_session_inset_readers(_: Raw) -> ExactInsetReaders { 0 }
 func exact_session_sheet_preferences(
   _: Raw, _: Raw, _: (Raw?, UInt32, Bool, Double) -> Void,
-  _: (Raw?, UInt32, Bool, UnsafePointer<Bool>?, UnsafePointer<Bool>?, Int) -> Void
+  _: (Raw?, UInt32, Bool, UnsafePointer<Bool>?, UnsafePointer<Bool>?, Int) -> Void,
+  _: (Raw?, UInt32, Int32) -> Void
 ) {}
 func exact_session_page_stops(_: Raw, _: Raw, _: Emit) {}
 func exact_session_route_stops(_: Raw, _ context: Raw, _ emit: Emit) {

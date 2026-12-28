@@ -113,49 +113,57 @@ fn a_refused_limit_names_the_resource_its_size_and_the_limit() {
 
 #[test]
 fn a_storage_format_outside_core_webgpu_is_refused_by_name() {
-    let device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
-    let check = |format| {
-        let desc = TextureDesc {
-            size: Size {
-                width: 4,
-                height: 4,
-            },
-            format,
-            usage: TextureUsage::STORAGE_BINDING,
-            samples: SampleCount::One,
-            layers: 0,
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    // Exercise partial and absent grants even on adapters supporting both formats.
+    for grants in [[false, false], [true, false], [false, true], [true, true]] {
+        device.extended_storage = grants;
+        let check = |format| {
+            let desc = TextureDesc {
+                size: Size {
+                    width: 4,
+                    height: 4,
+                },
+                format,
+                usage: TextureUsage::STORAGE_BINDING,
+                samples: SampleCount::One,
+                layers: 0,
+            };
+            let frame = Frame {
+                commands: vec![Command::CreateTexture(Handle::new(0, 1), desc)],
+                bytes: vec![],
+            };
+            device.check_limits(&frame, &device.raw.limits())
         };
-        let frame = Frame {
-            commands: vec![Command::CreateTexture(Handle::new(0, 1), desc)],
-            bytes: vec![],
+        let layout = |kind| {
+            let entry = BindingLayout {
+                binding: 0,
+                kind,
+                visibility: Stages::Compute,
+            };
+            let frame = Frame {
+                commands: vec![Command::CreateBindGroupLayout(
+                    Handle::new(0, 1),
+                    vec![entry],
+                )],
+                bytes: vec![],
+            };
+            device.check_limits(&frame, &device.raw.limits())
         };
-        device.check_limits(&frame, &device.raw.limits())
-    };
-    let layout = |kind| {
-        let entry = BindingLayout {
-            binding: 0,
-            kind,
-            visibility: Stages::Compute,
-        };
-        let frame = Frame {
-            commands: vec![Command::CreateBindGroupLayout(
-                Handle::new(0, 1),
-                vec![entry],
-            )],
-            bytes: vec![],
-        };
-        device.check_limits(&frame, &device.raw.limits())
-    };
-    use BindingKind::*;
-    assert_eq!(check(Format::Rgba16Float), Ok(()));
-    assert_eq!(layout(StorageTextureWriteRgba16Float), Ok(()));
-    for refused in [
-        check(Format::R8Unorm),
-        check(Format::Rg16Float),
-        layout(StorageTextureWriteR8Unorm),
-        layout(StorageTextureWriteRg16Float),
-    ] {
-        let reason = refused.unwrap_err().reason;
-        assert!(reason.contains("outside core WebGPU"), "{reason}");
+        use BindingKind::*;
+        assert_eq!(check(Format::Rgba16Float), Ok(()));
+        assert_eq!(layout(StorageTextureWriteRgba16Float), Ok(()));
+        for (format, kind, granted) in [
+            (Format::R8Unorm, StorageTextureWriteR8Unorm, grants[0]),
+            (Format::Rg16Float, StorageTextureWriteRg16Float, grants[1]),
+        ] {
+            for result in [check(format), layout(kind)] {
+                if granted {
+                    assert_eq!(result, Ok(()));
+                } else {
+                    let reason = result.unwrap_err().reason;
+                    assert!(reason.contains("outside core WebGPU"), "{reason}");
+                }
+            }
+        }
     }
 }

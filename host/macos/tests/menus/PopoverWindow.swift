@@ -25,6 +25,23 @@ extension ExactMacAppDelegate {
       let content = host.views[find("panel")],
       let dialogs = host.dialogHostStorage as? MacDialogHost
     else { fatalError("missing status popover") }
+    func openTray() {
+      #if canImport(AppKit, _version: 2700)
+        if #available(macOS 27, *) {
+          guard let delegate = item.expandedInterfaceDelegate else {
+            fatalError("missing delegate")
+          }
+          // A programmatic button click does not start tracking. Drive the delegate,
+          // then wait for AppKit to attach its session to the anchored popover.
+          delegate.statusItem(item, didBegin: NSStatusItemExpandedInterfaceSession())
+          until("expanded session") {
+            item.expandedInterfaceSession != nil && dialogs.openDialogIds.contains(find("panel"))
+          }
+          return
+        }
+      #endif
+      button.performClick(nil)
+    }
     // AppKit may park a visible status window one row below the menu bar
     // or at either screen edge before assigning its slot.
     until("status button layout") {
@@ -36,7 +53,7 @@ extension ExactMacAppDelegate {
         && !button.visibleRect.isEmpty
     }
     guard !window.isVisible else { fatalError("unexpected visible primary window") }
-    button.performClick(nil)
+    openTray()
     guard fixtureActivationRequested else { fatalError("missing status popover activation") }
     guard dialogs.openDialogIds.contains(find("panel")) else {
       fatalError("popover command failed")
@@ -155,9 +172,14 @@ extension ExactMacAppDelegate {
     }
     until("hover cleared on close") { host.snapshot?.text(find("hovered")) == "" }
     precondition(!root.trackingAreas.contains(area))
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        until("app cancellation") { item.expandedInterfaceSession == nil }
+      }
+    #endif
     // The detached view can retain an earlier size. Reopen from the scene.
     content.setFrameSize(NSSize(width: 240, height: 100))
-    button.performClick(nil)
+    openTray()
     until("reopened popover") {
       anchored(to: button) && matchesHeight(180)
         && content.bounds.size == NSSize(width: 240, height: 180)
@@ -169,7 +191,7 @@ extension ExactMacAppDelegate {
     let beforeReopen = board.changeCount
     guard host.performAccessiblePress(find("close")) else { fatalError("close press refused") }
     dialogs.dismissDialog(find("panel"), notifyClose: true)
-    button.performClick(nil)
+    openTray()
     until("copy across reopen") { board.changeCount > beforeReopen && anchored(to: button) }
     guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
     until("copy in replacement popover") { board.string(forType: .string) == "Collapsed" }
@@ -178,14 +200,40 @@ extension ExactMacAppDelegate {
     until("copy with hidePopover") {
       board.string(forType: .string) == "Dismissed" && content.window === window && content.isHidden
     }
-    button.performClick(nil)
+    openTray()
     until("reopened after hidePopover") { anchored(to: button) }
+    #if canImport(AppKit, _version: 2700)
+      let previous: AnyObject?
+      if #available(macOS 27, *) {
+        previous = item.expandedInterfaceSession
+      } else {
+        previous = nil
+      }
+    #endif
     let beforeCycle = dialogs.presentedCount
     guard host.performAccessiblePress(find("reopen")) else { fatalError("reopen press refused") }
     until("copy and reopen in one action") {
       board.string(forType: .string) == "Reopened" && dialogs.presentedCount == beforeCycle + 1
         && anchored(to: button)
     }
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        until("replacement session") {
+          item.expandedInterfaceSession != nil && item.expandedInterfaceSession !== previous
+        }
+        // The app replaced its own opening before AppKit delivered the cancellation.
+        item.expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(
+          item, animated: false)
+        precondition(anchored(to: button))
+        status.press(button)
+        until("next status toggle") {
+          item.expandedInterfaceSession == nil && content.isHidden && !button.isHighlighted
+        }
+        precondition(dialogs.presentedCount == beforeCycle + 1)
+        openTray()
+        until("after replacement") { anchored(to: button) }
+      }
+    #endif
     let version = board.changeCount
     fixtureAppActive = false
     guard host.performAccessiblePress(find("close")) else { fatalError("inactive close refused") }
@@ -195,10 +243,45 @@ extension ExactMacAppDelegate {
     showMacWindow(window)
     until("visible primary window") { window.isVisible }
     fixtureActivationRequested = false
-    button.performClick(nil)
+    openTray()
     until("status popover with a visible main window") { anchored(to: button) }
     guard !fixtureActivationRequested else { fatalError("visible app requested activation") }
     dialogs.dismissDialog(find("panel"), notifyClose: true)
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *), let delegate = item.expandedInterfaceDelegate {
+        let start = dialogs.presentedCount
+        openTray()
+        until("tracked opening") { anchored(to: button) }
+        item.expandedInterfaceSession?.cancel()
+        until("tracking ended") { content.window === window && content.isHidden }
+        openTray()
+        until("second opening") { anchored(to: button) }
+        dialogs.nativePopovers.panel(find("panel"))?.performClose(nil)
+        until("platform cancellation") {
+          item.expandedInterfaceSession == nil && content.isHidden && !button.isHighlighted
+        }
+        openTray()
+        until("immediate reopen") { anchored(to: button) }
+        delegate.statusItemDidEndExpandedInterfaceSession(item, animated: false)
+        precondition(anchored(to: button) && dialogs.presentedCount == start + 3)
+        let escape = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: content.window!.windowNumber, context: nil, characters: "\u{1B}",
+          charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)!
+        precondition(host.dispatchMacKeyEvent(escape))
+        until("Escape cancellation") {
+          item.expandedInterfaceSession == nil && content.isHidden && !button.isHighlighted
+        }
+      }
+    #endif
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        precondition(host.performAccessiblePress(find("role")))
+        until("menu role") { item.menu != nil && item.expandedInterfaceDelegate == nil }
+        precondition(host.performAccessiblePress(find("role")))
+        until("dialog role") { item.menu == nil && item.expandedInterfaceDelegate != nil }
+      }
+    #endif
     let ordinary = find("ordinary")
     guard host.performAccessiblePress(ordinary) else { fatalError("ordinary press refused") }
     guard let view = host.views[ordinary] else { fatalError("missing ordinary anchor") }

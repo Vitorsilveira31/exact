@@ -1240,6 +1240,8 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint), inks: inks)
+  let style: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+  bindMacNumber(glyphView, glyphView.sourceText.isEmpty ? 0 : snapshotTextStyleExtra(style ?? .init()).numeric >> 6)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.paragraphId = id

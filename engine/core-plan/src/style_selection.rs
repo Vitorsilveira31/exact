@@ -586,6 +586,7 @@ pub fn typography_style(b: &BindingsRow) -> bool {
                     | Hyphens
                     | TextWrapStyle
                     | WritingMode
+                    | ContentTransition
                     | TextBoxTrim
                     | TextBoxEdge
             )

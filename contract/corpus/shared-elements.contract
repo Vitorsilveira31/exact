@@ -22,3 +22,10 @@ component Shared:
             width=80
             height=80
             background-color="#246"
+      if open:
+        row gap=8:
+          text "Find" sharedElement="label" class=Photo testId="leading"
+          input aria-label="Query" testId="query"
+      else:
+        row justify-content="center":
+          text "Find" sharedElement="label" class=Photo testId="center"

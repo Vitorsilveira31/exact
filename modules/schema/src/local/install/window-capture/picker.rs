@@ -47,10 +47,18 @@ struct Choices<'a> {
     open: Arc<()>,
 }
 
+pub(super) struct Selection {
+    pub hwnd: HWND,
+    #[cfg(feature = "audio")]
+    pub thread: u32,
+    #[cfg(feature = "audio")]
+    pub process: u32,
+}
+
 pub(super) fn choose(
     owner: HWND,
     sender: &Sender<WindowCaptureState>,
-) -> Result<HWND, &'static str> {
+) -> Result<Selection, &'static str> {
     let mut list = Choices {
         owner,
         windows: Vec::new(),
@@ -81,7 +89,13 @@ pub(super) fn choose(
             if !window(choice.hwnd).is_some_and(|current| choice.matches(&current)) {
                 return Err("invalid-selection");
             }
-            Ok(choice.hwnd)
+            Ok(Selection {
+                hwnd: choice.hwnd,
+                #[cfg(feature = "audio")]
+                thread: choice.thread,
+                #[cfg(feature = "audio")]
+                process: choice.process,
+            })
         }
     }
 }

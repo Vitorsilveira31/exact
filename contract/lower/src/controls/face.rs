@@ -184,6 +184,7 @@ pub(crate) fn face_counts(
                     if !takes(tag, a) || bad_clamp {
                         // LLP 1116.018: each edit keeps what the attribute was for.
                         let message = match (tag.as_str(), a.name.as_str()) {
+                            ("text", "-exact-content-transition") => "Put `-exact-content-transition` on a separate text beside the button.".to_string(),
                             ("text", "line-clamp" | "numberOfLines") => "a native button supports `line-clamp` of 1 (single-line truncation), not multi-line clamping; write a custom `button` for multi-line clamping".to_string(),
                             ("image", "width" | "height") if !positional.first().is_some_and(symbol_source) => format!("a raster face needs `button appearance=\"none\"`; put `{}` on its image there to size the picture's box", a.name),
                             ("image", "width" | "height") => format!("write `font-size=…` for the symbol's size in a native button, not `{}`: there a symbol's `font-size` is its point size and `width` would size a box; a box of that size is a custom `button`", a.name),

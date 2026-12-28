@@ -13,6 +13,11 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
 @inline(__always) func retireMacStatusItems(_ host: SessionView) {}
 "#);
     if selected.status_items {
+        swift_sources!(swift; selected.status_panels && selected.native_hints => [include_str!("../swift/StatusTracking.swift")]
+            else r#"struct MacStatusTracking {
+  @inline(__always) func sync(_ owner: MacStatusItems, _ item: NSStatusItem, _ id: UInt32, _ snapshot: Snapshot?) -> Bool { false }
+}
+"#);
         swift_sources!(swift; selected.archive_plan.images => [include_str!("../swift/StatusImages.swift")]
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }

@@ -1,3 +1,4 @@
+use Readout from "./readout.contract" by platform
 routes nav:
   home "/"
 component App:
@@ -36,3 +37,4 @@ component App:
         row gap=8:
           text "First product" width=200 scroll-snap-align="start" testId="first"
           text "Second product" width=200 scroll-snap-align="start" testId="second"
+      Readout()

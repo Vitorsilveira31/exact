@@ -439,3 +439,99 @@ fn seeded_compressed_writes_copies_and_disallowed_operations() {
     .unwrap_err();
     assert!(err.reason.contains("present format"));
 }
+
+#[test]
+fn gpu_block_region_checks_final_row_and_mip_edges() {
+    let mut desc = compressed_desc(Format::Bc7RgbaUnorm, 20, 20);
+    desc.layers = 2;
+    let copy = Command::CopyBlockRegion {
+        source: handle(0),
+        offset: 16,
+        bytes_per_row: 256,
+        target: handle(1),
+        region: Rect {
+            x: 4,
+            y: 4,
+            width: 6,
+            height: 6,
+        },
+        layer: 1,
+        mip: 1,
+    };
+    let run = |command, size| {
+        let frame = Frame {
+            commands: vec![
+                Command::CreateBuffer(
+                    handle(0),
+                    BufferDesc {
+                        size,
+                        usage: BufferUsage::COPY_SRC | BufferUsage::STORAGE,
+                    },
+                ),
+                Command::CreateMipTexture(handle(1), desc.clone(), 2),
+                command,
+            ],
+            bytes: vec![],
+        };
+        assert_eq!(decode(&encode(&frame)).unwrap(), frame);
+        check(
+            Capabilities::TEXTURE_COMPRESSION_BC,
+            frame.commands,
+            frame.bytes,
+        )
+    };
+    run(copy.clone(), 304).unwrap();
+    assert_eq!(run(copy.clone(), 303).unwrap_err().command_index, 2);
+    for fault in 0..8 {
+        let mut bad = copy.clone();
+        let Command::CopyBlockRegion {
+            offset,
+            bytes_per_row,
+            region,
+            layer,
+            mip,
+            ..
+        } = &mut bad
+        else {
+            unreachable!()
+        };
+        match fault {
+            0 => *offset = 8,
+            1 => *bytes_per_row = 32,
+            2 => region.x = 2,
+            3 => region.width = 5,
+            4 => region.height = 7,
+            5 => *layer = 2,
+            6 => *mip = 2,
+            _ => *offset = u64::MAX - 15,
+        }
+        assert_eq!(run(bad, 1024).unwrap_err().command_index, 2);
+    }
+}
+
+#[test]
+fn whole_block_copy_accepts_2d_and_single_layer_arrays_only() {
+    for layers in [0, 1, 2] {
+        let mut d = compressed_desc(Format::Bc4RUnorm, 128, 4);
+        d.layers = layers;
+        let result = check(
+            Capabilities::TEXTURE_COMPRESSION_BC,
+            vec![
+                Command::CreateBuffer(
+                    handle(0),
+                    BufferDesc {
+                        size: 256,
+                        usage: BufferUsage::COPY_SRC,
+                    },
+                ),
+                Command::CreateTexture(handle(0), d),
+                Command::CopyBlocks {
+                    source: handle(0),
+                    target: handle(0),
+                },
+            ],
+            vec![],
+        );
+        assert_eq!(result.is_ok(), layers < 2, "{result:?}");
+    }
+}

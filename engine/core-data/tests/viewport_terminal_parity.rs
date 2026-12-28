@@ -109,8 +109,6 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
         assert_eq!(fields[33], Value::Number(270.));
         assert_eq!(fields[30], Value::Bool(true));
         assert_eq!(fields[31], Value::Bool(false));
-        // The tests run on a host with a mouse. A phone has only a finger.
-        assert_eq!(viewport::any_input(true), ("coarse", "none"));
         assert_eq!(fields[27], Value::list(vec![Value::str("fine")]));
         assert_eq!(fields[28], Value::str("hover"));
         let seen = [1., 0., 0., 600., 800.].map(Value::Number);
@@ -235,4 +233,49 @@ fn terminal_surface_project_covers_inline_long_strings_fallback_and_refusals() {
     assert_eq!(wide[6], Value::Number(7.0));
     assert_eq!(terminal_surface::project(&plan, bad_ty, &sample), None);
     assert_eq!(terminal_surface::project(&plan, str_ty, &sample), None);
+}
+
+#[test]
+fn the_main_pointer_agrees_with_the_pointers_at_hand() {
+    use exact_plan::pointers::{FINGER, MOUSE};
+    let mut b = PlanBuilder::new(0, 1);
+    let word = b.primitive(TypeKind::String);
+    let words = b.list(word);
+    let fields = [
+        ("pointer", word),
+        ("hover", word),
+        ("anyPointer", words),
+        ("anyHover", word),
+    ];
+    let ty = b.record("Pointers", &fields);
+    let plan = b.finish().unwrap();
+    // A test's preferred finger stands for a phone.
+    const PHONE: u32 = 32;
+    for (preferences, expected) in [
+        (0, "fine hover fine hover"),
+        (MOUSE, "fine hover fine hover"),
+        (FINGER, "coarse none coarse none"),
+        (FINGER | MOUSE, "fine hover coarse,fine hover"),
+        (PHONE, "coarse none coarse none"),
+        (PHONE | FINGER, "coarse none coarse none"),
+        (PHONE | FINGER | MOUSE, "coarse none coarse,fine hover"),
+        (PHONE | MOUSE, "fine hover fine hover"),
+    ] {
+        let sample = viewport::Sample {
+            preferences,
+            ..viewport::Sample::default()
+        };
+        let Some(Value::Record(read)) = viewport::project(&plan, ty, &sample) else {
+            panic!("expected record");
+        };
+        let word = |value: &Value| value.as_str().unwrap().to_owned();
+        let read: Vec<_> = read
+            .iter()
+            .map(|value| match value {
+                Value::List(kinds) => kinds.iter().map(word).collect::<Vec<_>>().join(","),
+                value => word(value),
+            })
+            .collect();
+        assert_eq!(read.join(" "), expected, "{preferences:#x}");
+    }
 }

@@ -866,13 +866,14 @@ fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
 }
 
 /// Each box is held halfway through a transition, above a still box of the size it has then. The
-/// fourth one closes, and its transition is the only one that also changes the width. The last two
+/// fourth one closes, and its transition is the only one that also changes the width. The fifth and sixth
 /// change their opacity on the way, so the paint of one leaves the view and that of the other joins.
 #[test]
 #[ignore = "measures gradients and inset shadows in moving boxes on an iOS simulator"]
 fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
     let _lease = super::super::appearance_lease()?;
     let lines = "linear-gradient(45deg, rgba(255,0,0,0.6), rgba(0,0,255,0.6)), radial-gradient(circle, #ffff00, #0000ff)";
+    let turned = "repeating-linear-gradient(45deg, rgba(255,0,0,0.6) 5px, rgba(0,0,255,0.6) 25px, rgba(255,0,0,0.6) 45px), conic-gradient(from 30deg at 50% 40%, #ffff00, #0000ff, #ffff00)";
     let ring = "box-shadow=\"inset 0 0 0 8px #00ff00\"";
     let height = "transition=\"height 2000s linear -1000s\"";
     // The first and the last size of each box, its paint and its transition.
@@ -889,11 +890,11 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
             format!("background-color=\"#404040\" border-radius=12 {ring}"),
             height,
         ),
-        // A see-through box with a child nests its paint.
+        // The nested layers must cover the larger box until the shrink finishes.
         (
-            [40, 60],
             [40, 240],
-            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{lines}\""),
+            [40, 60],
+            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{turned}\""),
             height,
         ),
         (
@@ -914,6 +915,20 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
             "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 0.5 : 1) background-color=\"#0000ff\"".to_owned(),
             height,
         ),
+        // A 48px stop moves from 80% to 20%. Halfway through the transition it is at 50%.
+        (
+            [40, 60],
+            [40, 240],
+            r#"background-image="linear-gradient(red 48px, blue 48px)""#.to_owned(),
+            height,
+        ),
+        // A new declaration takes effect at once, even if both declarations use px.
+        (
+            [40, 60],
+            [40, 240],
+            r#"background-image=(moved ? "linear-gradient(red 180px, blue 180px)" : "linear-gradient(red 15px, blue 15px)")"#.to_owned(),
+            height,
+        ),
     ];
     let row = |moves: bool| {
         let mut lanes = String::from("      row height=250:\n");
@@ -923,7 +938,12 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
                 (from, to) => ((from + to) / 2).to_string(),
             });
             let motion = if moves { motion } else { "" };
-            lanes += &format!("        column width=\"16.6%\" height=250 align-items=\"center\" justify-content=\"{}\":\n          view width={} height={} box-sizing=\"border-box\" {paint} {motion}:\n            box width=1 height=1\n", if paint.contains("later") { "center" } else { "flex-start" }, size[0], size[1]);
+            let paint = if moves {
+                paint.clone()
+            } else {
+                paint.replace("48px", "50%").replace("180px", "75%")
+            };
+            lanes += &format!("        column width=\"12.5%\" height=250 align-items=\"center\" justify-content=\"{}\":\n          view width={} height={} box-sizing=\"border-box\" {paint} {motion}:\n            box width=1 height=1\n", if paint.contains("later") { "center" } else { "flex-start" }, size[0], size[1]);
         }
         lanes
     };
@@ -946,7 +966,7 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
     device.install(&product)?;
     let pid = device.start(&product, &[])?;
     let path = source.with_extension("png");
-    let mut differs = [0; 6];
+    let mut differs = [0; 8];
     for _ in 0..SCREENSHOT_ATTEMPTS {
         simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
         let image = Pixels::read(&path)?;
@@ -954,7 +974,7 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
         // The app fades in at launch, and the opacity changes after the resize starts. The fourth
         // box then has pure red, and the fifth one is opaque blue.
         let full = |lane: usize, channel: usize| {
-            let x = image.width * (2 * lane + 1) / 12;
+            let x = image.width * (2 * lane + 1) / 16;
             (0..image.height).any(|y| image.rgb(x, y)[channel] > 240)
         };
         if !full(3, 0) || !full(4, 2) {
@@ -962,7 +982,7 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
             continue;
         }
         // The still boxes stand in the lower half, below the first black row above them.
-        let x = image.width / 12;
+        let x = image.width / 16;
         let Some(low) = (0..image.height * 3 / 4).rev().find(|&y| lit(x, y)) else {
             continue;
         };
@@ -974,8 +994,8 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
         let Some(live) = still.checked_sub((tall * 250 + 75) / 150) else {
             continue;
         };
-        differs = [0, 1, 2, 3, 4, 5].map(|lane| {
-            let xs = lane * image.width / 6..(lane + 1) * image.width / 6;
+        differs = std::array::from_fn(|lane| {
+            let xs = lane * image.width / 8..(lane + 1) * image.width / 8;
             (0..tall * 240 / 150)
                 .flat_map(|y| xs.clone().map(move |x| (x, y)))
                 .filter(|&(x, y)| {
@@ -993,4 +1013,132 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
         std::thread::sleep(Duration::from_millis(500));
     }
     Err(format!("a gradient or an inset shadow left its box, wrong pixels: {differs:?}").into())
+}
+
+#[test]
+#[ignore = "samples the label in a simulator window"]
+fn shared_label_moves_between_rows() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"style Move:
+  -exact-layout-transition="2000s linear -1000s"
+  color="#ff0000"
+  font-size=32
+component Search:
+  state editing = false
+  state restored = false
+  task start mount:
+    after(300, restore)
+  task move mount:
+    after(1200, toggle)
+  action restore:
+    motion(transition="none")
+    restored = true
+  action toggle:
+    editing = true
+  view:
+    scroll height="100%" background-color="#000000":
+      column padding-top=160:
+        if restored:
+          row:
+            text "Find" color="#0000ff" sharedElement="still" -exact-layout-transition="2000s linear -1000s"
+        else:
+          row justify-content="center":
+            text "Find" color="#0000ff" sharedElement="still" -exact-layout-transition="2000s linear -1000s"
+        if editing:
+          row:
+            text "Step" color="#00ff00" sharedElement="step" -exact-layout-transition="0s 2000s"
+          row gap=8:
+            text "Find" sharedElement="label" class=Move
+            input aria-label="Query"
+          row justify-content="center":
+            text "Find" sharedElement="back" class=Move
+        else:
+          row justify-content="center":
+            text "Step" color="#00ff00" sharedElement="step" -exact-layout-transition="0s 2000s"
+          row justify-content="center":
+            text "Find" sharedElement="label" class=Move
+          row:
+            text "Find" sharedElement="back" class=Move
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "shared-label",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("mo-shared-label-rest-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    for reduced in ["NO", "YES"] {
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        let mut edges = [(usize::MAX, 0); 2];
+        let mut ok = false;
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            let mut rows = Vec::new();
+            let mut still = image.width;
+            let mut step = image.width;
+            for y in 0..image.height {
+                let mut red = (0..image.width).filter(|&x| {
+                    match image.rgb(x, y) {
+                        [0..=50, 0..=50, 200..=255] => still = still.min(x),
+                        [0..=50, 200..=255, 0..=50] => step = step.min(x),
+                        [200..=255, 0..=50, 0..=50] => return true,
+                        _ => {}
+                    }
+                    false
+                });
+                if let Some(x) = red.next() {
+                    rows.push((y, x, red.next_back().unwrap_or(x)));
+                }
+            }
+            let (Some(&(top, _, _)), Some(&(bottom, _, _))) = (rows.first(), rows.last()) else {
+                continue;
+            };
+            edges = [(usize::MAX, 0); 2];
+            for (y, left, right) in rows {
+                let (start, end) = &mut edges[usize::from(y > (top + bottom) / 2)];
+                *start = (*start).min(left);
+                *end = (*end).max(right);
+            }
+            let [(a, b), (c, d)] = edges;
+            if b <= a || d <= c {
+                continue;
+            }
+            let near = |x: usize, ratio: f64| (x as f64 / image.width as f64 - ratio).abs() < 0.05;
+            ok = near(still, 0.0)
+                && (b - a).abs_diff(d - c) <= 3
+                && if reduced == "YES" {
+                    near(a, 0.0) && near(c, 0.4) && near(step, 0.0)
+                } else {
+                    near(a, 0.2) && near(c, 0.2) && near(step, 0.45)
+                };
+            if ok {
+                break;
+            }
+        }
+        device.stop(pid)?;
+        eprintln!("Reduce Motion {reduced} {edges:?}");
+        if !ok {
+            return Err("labels outside expected positions".into());
+        }
+    }
+    device.delete()
 }

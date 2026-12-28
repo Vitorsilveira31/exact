@@ -280,11 +280,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Only the Apple and Android hosts paint a radial gradient or a second layer.
+        // Android paints radial gradients and several layers, and the Apple hosts every form.
         if paint::LAYERS
-            && !(apple || host == AdmissionHost::AndroidCanvas)
+            && !apple
             && b.is_style(StyleId::BackgroundImage)
-            && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
+            && styles.is_some_and(|s| {
+                let refused = match host {
+                    AdmissionHost::AndroidCanvas => paint::LinearFill::apple_only,
+                    _ => paint::LinearFill::layered,
+                };
+                paint::paints(p, &b, s.parse, refused)
+            })
         {
             emit("value.style.background_image");
         }

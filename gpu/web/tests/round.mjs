@@ -54,7 +54,11 @@ export async function worker(seed = '') {
     await until(() => terminals().length >= 3, 'early frames lost');
     assert(String(terminals().slice(0, 3).map(e => e.id)) === '1,2,3' && terminals().every(e => e.terminal === 'committed'), 'early frames commit in arrival order');
     assert(events.some(e => e.refused === 'start'), 'second start must be refused');
-    await until(() => replies.filter(r => r.tag === 2).length === 3, 'readbacks must drain');
+    // Each frame has one render pass. Its timing can arrive after the readback.
+    for (const name of ['Readback', 'PassTime']) {
+      await until(() => [1n, 2n, 3n].every(id => replies.some(r => r.id === id && r.name === name)), `${name} replies must drain`);
+      assert(replies.filter(r => r.name === name).length === 3, `duplicate ${name} reply`);
+    }
     const before = events.filter(e => e.replies).at(-1).pollsAtReply, idleMessages = events.length;
     for (let i = 0; i < 60; i++) await tick();
     assert(events.length === idleMessages, 'idle worker posted unsolicited messages');

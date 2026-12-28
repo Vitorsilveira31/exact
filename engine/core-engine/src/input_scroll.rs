@@ -72,7 +72,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // An action can ask for the position in the middle of a gesture.
-        if self.reads_scroll_metrics() || session.moves_visible_rows(id) {
+        if self.reads_offsets() || session.moves_visible_rows(id) {
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
@@ -370,7 +370,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Whether a host sends the offset of this scroller along the side that its content
     /// overflows. Otherwise the style alone chooses the axis.
-    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
     fn follows_content(&self, session: &Session<DATA, SELECT>, id: SlotId) -> bool {
         // An authored test drags along the axis of the style.
         if self.authored_test()
@@ -381,7 +381,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         match Self::scroll_listener(session, id) {
             // UIKit and AppKit send what a listener hears along `ScrollExtent::report_axis`.
             Some(_) => !cfg!(any(exact_host_appkit, target_os = "ios")),
-            None => self.reads_scroll_metrics(),
+            None => self.reads_offsets(),
         }
     }
 
@@ -405,7 +405,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let along = !self.holds_window(node) || session.lists_across(id);
             (session.moves_visible_rows(id) && along).then(|| session.core().computed_style(id))?
         };
-        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
         if let Some((session, id)) = self.mounted_node(node) {
             if self.follows_content(session, id) {
                 let core = session.core();
@@ -602,7 +602,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
-                            || self.reads_scroll_metrics()
+                            || self.reads_offsets()
                     })
                     .map(|maximum| ScrollPosition {
                         offset: at.clamp(0., maximum),
@@ -713,7 +713,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
         #[allow(unused_mut)]
         let mut horizontal = style.horizontal_scroll();
-        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
         if self.follows_content(session, id) {
             horizontal = Self::scrolls_across(&style, &port);
         }

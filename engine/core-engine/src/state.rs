@@ -537,6 +537,9 @@ pub(super) struct Measured {
         any(exact_range_frames, not(exact_core_product))
     ))]
     pub(super) ranges: Option<exact_core_plan::RangeReader>,
+    /// How far the window has scrolled the page, on a host that scrolls it outside the scene.
+    #[cfg(not(exact_core_product))]
+    pub(super) page: [f32; 2],
 }
 
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.

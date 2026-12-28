@@ -1,4 +1,4 @@
-check = "cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-chat -- --test-threads=2"
+check = "cargo test -p exact-windows --features files,sheet,chat,local-chat --bin exact-chat -- --test-threads=2"
 measured_ms = 1837
 budget_ms = 3700
 readings_ms = [1734, 1837, 1736, 1636, 1594]

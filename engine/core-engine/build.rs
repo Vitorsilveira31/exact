@@ -75,6 +75,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_point_reads)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_slider)");
@@ -120,6 +121,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
     println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_size_limit)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_line_ink)");
@@ -130,6 +132,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
     product::fixed_boxes();
+    product::marked("exact_numerals", product::code_links::NUMERALS);
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
@@ -269,6 +272,7 @@ fn sides_visit() -> String {
                 Some("native") if name == "KeyboardContext" => "#[cfg(all(exact_native, any(exact_keyboard_context, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
+                Some("shared_labels") => "#[cfg(exact_shared_labels)] ".into(),
                 Some("box_edges") => "#[cfg(exact_box_edges)] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
@@ -303,7 +307,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_shared_labels, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

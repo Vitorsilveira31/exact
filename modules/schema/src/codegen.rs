@@ -501,10 +501,10 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
     let type_prefix = pascal_slug(&schema.package_id);
     let ops = operations(schema, slice);
     for (st, args) in keyed_streams(schema).filter(|(st, _)| st.slice == slice) {
-        emit_swift_args(out, &args, &st.args);
+        emit_swift_args(out, schema, &args, &st.args);
     }
     for op in &ops {
-        emit_swift_args(out, &args_name(schema, op).to_string(), &op.args);
+        emit_swift_args(out, schema, &args_name(schema, op).to_string(), &op.args);
         for cb in &op.callbacks {
             writeln!(
                 out,
@@ -544,12 +544,12 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
     writeln!(out, "}}").unwrap();
 }
 
-fn emit_swift_args(out: &mut String, name: &str, fields: &[FieldDecl]) {
+fn emit_swift_args(out: &mut String, schema: &ModuleSchema, name: &str, fields: &[FieldDecl]) {
     writeln!(out, "public struct {name}: Sendable, Equatable {{").unwrap();
     emit_swift_fields(out, fields);
     writeln!(out, "    public func validate() throws {{").unwrap();
     for f in fields {
-        emit_swift_validation(out, &f.name, &f.ty, f.optional);
+        emit_swift_validation(out, schema, &f.name, &f.ty, f.optional);
     }
     writeln!(out, "    }}\n}}\n").unwrap();
 }
@@ -613,11 +613,18 @@ fn has_swift_validation(ty: &TypeRef) -> bool {
         TypeRef::Int { min, max } => min.is_some() || max.is_some(),
         TypeRef::Float { .. } => true,
         TypeRef::String { max_bytes } => max_bytes.is_some(),
+        TypeRef::List { max_len, .. } => max_len.is_some(),
         _ => false,
     }
 }
 
-fn emit_swift_validation(out: &mut String, name: &str, ty: &TypeRef, optional: bool) {
+fn emit_swift_validation(
+    out: &mut String,
+    schema: &ModuleSchema,
+    name: &str,
+    ty: &TypeRef,
+    optional: bool,
+) {
     if !has_swift_validation(ty) {
         return;
     }
@@ -654,6 +661,32 @@ fn emit_swift_validation(out: &mut String, name: &str, ty: &TypeRef, optional: b
             max_bytes: Some(max),
         } => {
             writeln!(out, "{indent}if {val}.utf8.count > {max} {{ throw ModuleCallError.invalidArgument(field: {name:?}, detail: \"exceeds {max} bytes\") }}").unwrap();
+        }
+        TypeRef::List {
+            item,
+            max_len: Some(max),
+        } => {
+            writeln!(out, "{indent}if {val}.count > {max} {{ throw ModuleCallError.invalidArgument(field: {name:?}, detail: \"exceeds {max} items\") }}").unwrap();
+            let shape = match item.as_ref() {
+                TypeRef::Named { name } => schema.shapes.iter().find(|s| s.name == *name),
+                _ => None,
+            };
+            for field in shape.into_iter().flat_map(|s| &s.fields) {
+                let TypeRef::String {
+                    max_bytes: Some(limit),
+                } = field.ty
+                else {
+                    continue;
+                };
+                let member = swift_member(&field.name);
+                let bytes = if field.optional {
+                    format!("($0.{member}?.utf8.count ?? 0)")
+                } else {
+                    format!("$0.{member}.utf8.count")
+                };
+                let path = format!("{name}.{}", field.name);
+                writeln!(out, "{indent}if {val}.contains(where: {{ {bytes} > {limit} }}) {{ throw ModuleCallError.invalidArgument(field: {path:?}, detail: \"exceeds {limit} bytes\") }}").unwrap();
+            }
         }
         _ => {}
     }

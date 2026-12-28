@@ -176,6 +176,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             custom_fonts: false,
             module_readers: false,
             module_app_code: false,
+            module_launch: false,
             plan_readers: false,
             native_tabs: false,
             surface_set: ArtifactSurfaceSet {

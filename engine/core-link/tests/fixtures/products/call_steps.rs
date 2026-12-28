@@ -54,14 +54,7 @@ fn selections() -> Vec<(String, Step)> {
             use Stdlib::*;
             assert!(exact_core_eval::calls::handler(f).is_none(), "{f:?}");
             assert!(
-                matches!(
-                    f,
-                    Map | Filter
-                        | SharedFiles
-                        | ElementFromPoint
-                        | ElementsFromPoint
-                        | QuerySelectorAll
-                ),
+                matches!(f, Map | Filter | SharedFiles | QuerySelectorAll),
                 "missing call step for {f:?}"
             );
             continue;

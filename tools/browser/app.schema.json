@@ -1480,7 +1480,7 @@
     },
     "shortcuts": {
       "type": "array",
-      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. A browser shows them where it supports them. No native build uses them yet.",
+      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS lists them on the Home Screen. A browser shows them where it supports them.",
       "items": {
         "type": "object",
         "required": [
@@ -1559,7 +1559,7 @@
           }
         }
       },
-      "x-ios-impact": "metadata-only"
+      "x-ios-impact": "stamp-plist"
     },
     "intents": {
       "type": "object",

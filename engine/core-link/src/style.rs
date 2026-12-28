@@ -607,7 +607,13 @@ fn set(
         let mut patch = StyleProps::default();
         set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
-            return paint_values::gradient(&patch.background_image).map(Declaration::Gradient);
+            return paint_values::gradient(&patch.background_image, || {
+                value
+                    .as_str()
+                    .and_then(|text| plan.strings.iter().position(|s| s == text))
+                    .map_or(0, |i| i as u32 + 1)
+            })
+            .map(Declaration::Gradient);
         }
         if !patch.mask.has(id) {
             return None;
@@ -721,6 +727,7 @@ fn set(
         K::TextWrapStyle => Some(|p| p.text_wrap_style as u16),
         K::WritingMode => Some(|p| p.writing_mode as u16),
         K::FieldSizing => Some(|p| p.field_sizing as u16),
+        K::ContentTransition => Some(|p| p.content_transition as u16),
         K::TextBoxTrim => Some(|p| p.text_box_trim as u16),
         K::TextBoxEdge => Some(|p| p.text_box_edge as u16),
         K::FontStyle => Some(|p| p.font_style as u16),

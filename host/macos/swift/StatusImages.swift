@@ -15,10 +15,7 @@ func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> 
     let image: NSImage?
     if source?.kind == 2 {
       let name = snapshot.sideText(child, .imagesource)
-      image =
-        macTemplateIcon(name, 18)
-        ?? symbolNamed(name) { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
-        .copy() as? NSImage
+      image = macMenuSymbol(name)
     } else if let view = host.views[child] as? SceneImageView, let bitmap = view.currentImage {
       let scale = 18 / CGFloat(max(bitmap.width, bitmap.height))
       image = NSImage(

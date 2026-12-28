@@ -137,6 +137,11 @@ mod native;
 pub mod orientation;
 #[cfg(not(exact_core_no_std))]
 mod origin_hooks;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(exact_point_reads, not(exact_core_product))
+))]
+mod point_reads;
 mod publication;
 mod publish;
 #[cfg(all(

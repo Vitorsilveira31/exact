@@ -253,6 +253,69 @@ fn scroll_metrics_equal_the_record_of_the_last_scroll_event() {
     assert_eq!(text(&scene, "seen"), text(&scene, "heard"));
 }
 
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_point_reads))]
+#[test]
+fn an_action_finds_what_shows_under_a_point() {
+    let (mut session, mut scene) = mount(
+        r#"component App:
+  state seen = ""
+  action look(id: string, x: number, y: number):
+    let at = frame(id)
+    let one = (match elementFromPoint(at.x + x, at.y + y) { case some(id) => id, case none => "none" })
+    seen = `${one}: ${elementsFromPoint(at.x + x, at.y + y).join(" ")}`
+  action ask:
+    showModal("ask")
+  view:
+    column width=320 height=600:
+      view position="relative" height=40 id="pile":
+        view id="high" z-index=2 position="absolute" top=0 left=0 width=50 height=40
+        view id="low" position="absolute" top=0 left=0 width=50 height=40
+        view id="glass" pointer-events="none" z-index=3 position="absolute" top=0 left=0 width=50 height=40
+      scroll id="feed" testId="feed" height=100:
+        column id="first" height=80 flex-shrink=0
+        column id="second" height=500 flex-shrink=0
+      scroll id="rail" testId="rail" overflow-x="auto" overflow-y="auto" height=20:
+        row width=1000 height=20 flex-shrink=0:
+          column id="left" width=200 height=20 flex-shrink=0
+          column id="right" width=800 height=20 flex-shrink=0
+      button "Pile" press=look("pile", 5, 5) testId="pile"
+      button "Feed" press=look("feed", 5, 5) testId="top"
+      button "Rail" press=look("rail", 5, 5) testId="along"
+      button "Past" press=look("feed", 60, -5) testId="past"
+      button "Ask" press=ask testId="ask"
+      text seen testId="seen"
+      dialog id="ask" aria-label="Ask" width=200 height=100:
+        button "Behind" press=look("pile", 5, 5) testId="behind"
+"#,
+    );
+    let [feed, rail] = ["feed", "rail"].map(|name| scene.by_test_id(name).unwrap());
+    assert!(scene.nodes[&rail].reports_scroll_x && !scene.nodes[&feed].reports_scroll_x);
+    let mut look = |session: &mut Session, name: &str| {
+        // A dialog is not reachable from the page.
+        let id = scene.any_by_test_id(name)[0];
+        assert!(
+            session.press(scene.revision, id, scene.nodes[&id].generation, 1),
+            "{name}"
+        );
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        scene.nodes[&scene.by_test_id("seen").unwrap()].text.clone()
+    };
+    assert_eq!(look(&mut session, "pile"), "high: high low pile");
+    assert_eq!(look(&mut session, "past"), "pile: pile");
+    assert_eq!(look(&mut session, "top"), "first: first feed");
+    // Kotlin reports a scroller that nothing hears only outside its quiet interval.
+    let scrollers = [feed, rail].map(|id| session.quiet_interval(id));
+    assert_eq!(scrollers, [None; 2]);
+    assert!(session.scroll(feed, 120., 2));
+    assert_eq!(look(&mut session, "top"), "second: second feed");
+    assert!(session.scroll(rail, 300., 3));
+    assert_eq!(look(&mut session, "along"), "right: right rail");
+    look(&mut session, "ask");
+    assert_eq!(look(&mut session, "behind"), "ask: ask");
+}
+
 #[cfg(not(exact_list_reveals))]
 #[test]
 fn an_unlinked_host_refuses_both_reveals_before_first_paint() {

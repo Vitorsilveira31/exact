@@ -1,3 +1,4 @@
+use Roles from "./roles.contract" by platform
 routes nav:
   home "/"
 component App:
@@ -24,13 +25,4 @@ component App:
         ::placeholder:
           color=(stage == 0 ? "#ff000080" : stage == 1 ? "#0000ffff" : none)
       input type=(stage == 1 ? "search" : "text") aria-label="Draft" width=200 height=44
-      if stage == 0:
-        input value="木" aria-label="Word" padding=4
-          -exact-keyboard-context="word" height=40 width=200
-        textarea value="First card" aria-label="Definition"
-          -exact-keyboard-context="definition" height=80 width=200
-      else:
-        input value="花" aria-label="Word" padding=4
-          -exact-keyboard-context="word" height=40 width=200
-        textarea value="Second card" aria-label="Definition"
-          -exact-keyboard-context="definition" height=80 width=200
+      Roles(stage=stage)

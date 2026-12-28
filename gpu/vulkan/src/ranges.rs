@@ -16,12 +16,28 @@ impl<T: Copy + Default + Eq> Ranges<T> {
         if range.is_empty() {
             return;
         }
-        self.split(range.start);
-        self.split(range.end);
-        let mut runs = self.0.range_mut(range.clone()).peekable();
-        while let Some((&start, state)) = runs.next() {
-            let end = runs.peek().map_or(range.end, |(end, _)| **end);
-            update(start..end, state);
+        // Repeated reads of a slice inside an existing run need no tree edits.
+        if self.0.range(range.start + 1..range.end).next().is_none() {
+            let old = self
+                .0
+                .range(..=range.start)
+                .next_back()
+                .map_or(T::default(), |(_, v)| *v);
+            let mut new = old;
+            update(range.clone(), &mut new);
+            if new == old {
+                return;
+            }
+            self.split(range.end);
+            self.0.insert(range.start, new);
+        } else {
+            self.split(range.start);
+            self.split(range.end);
+            let mut runs = self.0.range_mut(range.clone()).peekable();
+            while let Some((&start, state)) = runs.next() {
+                let end = runs.peek().map_or(range.end, |(end, _)| **end);
+                update(start..end, state);
+            }
         }
         // Adjacent uploads often leave identical state. Keep no boundary between them.
         let mut prior = self

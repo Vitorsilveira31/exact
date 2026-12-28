@@ -1471,6 +1471,41 @@ fn scroll_drag_toolbar() {
 }
 
 #[test]
+#[ignore = "moves a search label in an AppKit window"]
+fn shared_label_on_appkit() {
+    for rtl in [false, true] {
+        let source = include_str!("../../../../contract/corpus/shared-elements.contract")
+            .replace(
+                "  view:",
+                "  action restore:\n    motion(transition=\"none\")\n    open = true\n  view:",
+            )
+            .replace(
+                "      if open:\n        box",
+                "      button \"Restore\" press=restore testId=\"restore\"\n      if open:\n        box",
+            )
+            .replace(
+                "text \"Find\" sharedElement=\"label\" class=Photo testId=\"leading\"",
+                "text \"Find\" font-size=28 sharedElement=\"label\" class=Photo testId=\"leading\"",
+            )
+            .replace(
+                "column testId",
+                if rtl {
+                    "column direction=\"rtl\" testId"
+                } else {
+                    "column testId"
+                },
+            );
+        let fixture = include_str!("LabelsWindow.swift");
+        exercise_list_fixture(
+            false,
+            "Labels",
+            &source,
+            &format!("private let rtl = {rtl}\n{fixture}"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "settles a shelf in an AppKit window with each engine owner"]
 fn snap_changes_on_appkit() {
     let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");

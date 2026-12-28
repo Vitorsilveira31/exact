@@ -7,7 +7,7 @@ use crate::{build::select_for_plan, MacosAppConfig};
 use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
-use exact_core_plan::{hosts_spinbutton, AdmissionSite};
+use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -249,6 +249,7 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    let leaf = exact_core_plan::leaf_test(plan);
     let mut cache = Default::default();
     let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));
     let enclosing_popover = |node: &exact_plan::NodesRow| {
@@ -319,6 +320,24 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        if node.bindings.iter().any(|b| {
+            plan.binding(b)
+                .is_style(exact_schema::StyleId::ContentTransition)
+        }) && (node.node_type != NodeType::Text as u8
+            || !leaf(id)
+            || !exact_apple_stamp::classify::numeric_label(&mounts, &node)
+            || exact_core_plan::selectable_text::<{ u32::MAX }>(
+                plan,
+                id,
+                exact_core_plan::AdmissionHost::AppKit,
+            ))
+        {
+            refuse(
+                "style.content_transition".into(),
+                "AppKit rolls digits on a single text element.".into(),
+                exact_apple_stamp::classify::NUMERIC_HINT,
+            );
+        }
         if is_origin
             && exact_core_plan::literal_text(plan, &node, PropId::NativeViewModuleName).is_some_and(
                 |tag| {
@@ -835,4 +854,33 @@ pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_d
         }
         _ => None,
     }
+}
+
+#[test]
+fn numeric_transition_requires_an_independent_label_on_both_hosts() {
+    let native = contract::compile(
+        "component App:\n  view:\n    button appearance=\"auto\":\n      text \"99\" -exact-content-transition=\"numeric\"\n",
+    ).unwrap_err();
+    let mut admissions = Vec::new();
+    for element in [
+        "text \"99\" role=\"button\" press=more",
+        "button press=more:\n      text \"99\"",
+        "text:\n      text \"99\"",
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    {element} -exact-content-transition=\"numeric\"\n"
+        )).unwrap();
+        let ios = exact_apple_tool::selection::style_refusals(&plan);
+        let (mac, _) = plan_refusals(&plan, Path::new("."), None, false, false, true);
+        admissions.push((
+            ios.iter().any(|(_, name)| *name == "content_transition"),
+            mac.iter()
+                .any(|r| r.key.as_deref() == Some("style.content_transition")),
+        ));
+    }
+    assert_eq!(admissions, [(true, true); 3]);
+    assert!(
+        native.message.contains("-exact-content-transition") && native.message.contains("beside"),
+        "{native}"
+    );
 }

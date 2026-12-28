@@ -515,7 +515,8 @@ extension MacImageLoader {
   @MainActor static func checkDataImage() throws {
     let png = try Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
     let loader = MacImageLoader()
-    let source = "data:image/png;base64," + png.base64EncodedString()
+    let header = String(repeating: " ", count: 1024) + "DaTa:image/png;base64,"
+    let source = header + png.base64EncodedString()
     precondition(try! imageDataURL(source, limit: png.count) != nil)
     // A four-character group can encode one, two or three bytes.
     for oversized in [source, "data:image/png;base64,AAAB"] {
@@ -537,6 +538,13 @@ extension MacImageLoader {
       _ = RunLoop.main.run(mode: .default, before: deadline)
     }
     precondition(received && !loader.hasPendingLoads)
+    let entry = loader.decoded.values.first!
+    let key = entry.key
+    precondition(key.source.utf8.count < 1024, "A thumbnail retained its full data URL")
+    precondition(key != CacheKey(key.source, box, 2, bundled: true))
+    precondition(key != CacheKey(header + "AAAB", box, 2, bundled: true))
+    precondition(key != CacheKey(source, box, 3, bundled: true))
+    precondition(loader.cachedImage(CacheKey(source, box, 2, bundled: true)) === entry.image)
     let view = SceneImageView(nodeId: 8, frame: CGRect(origin: .zero, size: box))
     view.configure(
       source: source, kind: 1, fit: 2, tint: .blue, label: "Photo", scale: 1,

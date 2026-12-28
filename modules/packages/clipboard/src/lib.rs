@@ -30,9 +30,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod identity;
+mod items;
 use identity::{
-    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, KINDS, LINK, LOCAL_ONLY, READ_TEXT, SENSITIVE,
-    TOO_LARGE, WRITE_TEXT,
+    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, ITEMS, KINDS, LINK, LOCAL_ONLY, READ_TEXT, SENSITIVE,
+    TOO_LARGE, WRITE_ITEMS, WRITE_TEXT,
 };
 pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_PNG, WRITE_URL};
 
@@ -160,15 +161,14 @@ fn write_options() -> [FieldDecl; 3] {
     ]
 }
 
-/// `Module.swift` holds the class that each call extends. A host links only the files that the
-/// calls of its plan need (`exact_module_schema::local::clipboard_provider`).
+/// A host links only the files its calls need (`exact_module_schema::local::clipboard_provider`).
 fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
     [Target::Ios, Target::Macos]
         .map(|target| BundleContribution::AdapterSources {
             target,
-            paths: ["Module"]
-                .into_iter()
-                .chain(files.iter().copied())
+            paths: files
+                .iter()
+                .copied()
                 .filter(|name| *name != "WritePng" || target == Target::Ios)
                 .map(|name| format!("swift/{name}.swift"))
                 .collect(),
@@ -200,7 +200,7 @@ pub fn schema() -> ModuleSchema {
         doc: "W3C Async Clipboard with shared Rust HTML and PNG/APNG sanitization.".into(),
         allowed_profiles: vec![],
         coordinators: vec![],
-        shapes: vec![ShapeDecl {
+        shapes: vec![items::shape(), ShapeDecl {
             name: "ClipboardText".into(),
             fields: vec![FieldDecl {
                 name: "text".into(),
@@ -230,20 +230,24 @@ pub fn schema() -> ModuleSchema {
             host_services: vec![],
             grants: vec![],
             // The Apple hosts write plain text themselves.
-            contributions: apple_sources(&["ReadText", "Sanitizer", "Write", "WriteHtml", "WritePng", "WriteText"]),
+            contributions: apple_sources(&["Module", "ReadText", "Sanitizer", "Write", "WriteHtml", "WritePng", "WriteText"]),
             required_config_keys: vec![],
             doc: "Text, sanitized HTML, and sanitized PNG/APNG clipboard read/write.".into(),
         },
         SliceDecl {
-            contributions: apple_sources(&["Address", "Write", "WriteUrl"]),
+            contributions: apple_sources(&["ClipboardItems", "Write"]),
+            ..slice(ITEMS, "exact_clipboard_items", "Copy ordered items with private representations.")
+        },
+        SliceDecl {
+            contributions: apple_sources(&["Module", "Address", "Write", "WriteUrl"]),
             ..slice(LINK, "exact_clipboard_link", "Write an address.")
         },
         SliceDecl {
-            contributions: apple_sources(&["Kinds"]),
+            contributions: apple_sources(&["Module", "Kinds"]),
             ..slice(KINDS, "exact_clipboard_kinds", "Follow the kinds of content on the clipboard.")
         },
         SliceDecl {
-            contributions: apple_sources(&["WebURL"]),
+            contributions: apple_sources(&["Module", "WebURL"]),
             ..slice(DETECT, "exact_clipboard_detect", "What the clipboard probably holds, without its contents.")
         }],
         providers: vec![ProviderDecl {
@@ -297,6 +301,7 @@ pub fn schema() -> ModuleSchema {
             required_config_keys: vec![],
         }],
         operations: vec![
+            items::write(),
             OperationDecl {
                 name: READ_TEXT.into(),
                 slice: "core".into(),
@@ -562,6 +567,10 @@ impl L1Reducer for ClipboardReducer {
             return (next, Vec::new());
         };
         let result = match operation.as_str() {
+            WRITE_ITEMS => items::copy(args.get("items")).map(|copy| {
+                next.session = copy;
+                Json::Bool(true)
+            }),
             WRITE_TEXT => {
                 let text = args.get("text").and_then(Json::as_str).unwrap_or("");
                 if text.len() > MAX_CLIPBOARD_BYTES {

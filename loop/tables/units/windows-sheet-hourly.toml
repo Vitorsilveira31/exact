@@ -1,4 +1,4 @@
-check = "cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-sheet hourly_ -- --test-threads=2"
+check = "cargo test -p exact-windows --features files,sheet,chat,local-chat --bin exact-sheet hourly_ -- --test-threads=2"
 gate = false
 package = "exact-windows"
 paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat"]

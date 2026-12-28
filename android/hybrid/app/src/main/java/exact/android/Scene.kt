@@ -686,6 +686,7 @@ class SceneState : CanvasOwner() {
                         (autofocusRequests ?: ArrayList<Int>(1).also { autofocusRequests = it }).add(id)
                     }
                 }
+                if (KEY_SURFACES) noteKeys(node, if (isNew) priorFields?.get(id) else oldGen)
                 request = readScrollRequest(node, geometry, buf)
                 if (SCROLL_SNAP) readSnap(id, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {

@@ -48,7 +48,33 @@ component App:
         button "Keep" aria-keyshortcuts="i u Meta+H" press=move("keep")
         button "More" popovertarget="more" disabled=(moved == "in") display=(named ? "flex" : "none")
       column popover="auto" role="menu" id="more":
-        button "Later" aria-keyshortcuts="Meta+O" press=move("later")
+        button flex-direction=(renamed ? "row" : "column") aria-keyshortcuts="Meta+O" press=move("later"):
+          image "symbol:sf/clock" alt=(renamed ? "" : "Reminder")
+          text "Later"
+          text (renamed ? "Tomorrow" : "Today")
+        button press=move("note"):
+          text "Note"
+          text "Today"
+          image "symbol:sf/note" alt="Memo"
+        button flex-direction="row" press=move("soon"):
+          text "Soon"
+          text "Monday"
+          image "symbol:sf/sun.max" alt="Day" aria-hidden=true
+        button role="menuitem" appearance="none" flex-direction="row" press=move("role"):
+          text "By"
+          text "role"
+        button aria-label="Named" press=move("named"):
+          image "symbol:sf/star" alt="Star"
+          text "Shown"
+        button aria-label="   " press=move("blank"):
+          image "symbol:sf/star" alt="Star"
+          text "Blank"
+        button flex-direction="row" popovertarget="deep":
+          image "symbol:sf/folder" alt="Folder"
+          text "Other"
+          text "days"
+      column popover="auto" role="menu" id="deep":
+        button "Friday" press=move("friday")
       button "Empty" press=empty testId="empty"
       button "Options" command="show-modal" commandfor="options" testId="open-options"
       dialog id="options" aria-label="Options" testId="options":

@@ -551,6 +551,42 @@ component App:
     }
     std::fs::write(&path, view.replace("row role=\"tablist\"", "row")).unwrap();
     refused("ios", "needs the root");
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    std::fs::write(&path, favorites).unwrap();
+    use exact_core_plan::BindingKey;
+    let positions = |plan: &exact_plan::Plan| {
+        plan.bindings
+            .iter()
+            .filter(|b| b.is_style(exact_kernel_style::StyleId::PositionType))
+            .map(|b| b.direct_text(plan).unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let ios = || {
+        let contract::PortCompiled::Ordinary(plan, _) = check("ios").unwrap() else {
+            unreachable!()
+        };
+        positions(&plan)
+    };
+    let mut expected = positions(&contract::compile(favorites).unwrap());
+    expected.push("absolute".into());
+    assert_eq!(ios(), expected);
+    *expected.last_mut().unwrap() = "relative".into();
+    for attrs in [
+        r#"position="relative" toolbarPlacement="sidebar""#,
+        r#"toolbarPlacement="sidebar" position="relative""#,
+    ] {
+        let explicit = favorites.replace(r#"toolbarPlacement="sidebar""#, attrs);
+        std::fs::write(&path, explicit).unwrap();
+        assert_eq!(ios(), expected);
+    }
+    std::fs::write(&path, favorites).unwrap();
+    for host in ["macos", "android", "windows", "linux", "web"] {
+        let errors = check(host).err().expect("unsupported sections");
+        assert!(
+            errors.iter().any(|e| e.message.contains("requires iOS 18")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

@@ -215,7 +215,7 @@ const checks = {
   },
   async privacy() {
     const g = gpu(), d = new ReleaseDevice(g.raw);
-    const allowed = ['constructor', 'encode_fixture', 'submit_encoded', 'submit_bytes', 'submit', 'generation', 'capabilities', 'adapter', 'lost', 'pending', 'settled', 'poll', 'attach', 'resize', 'detach', 'recover', 'hold', 'prewarm', 'free'].sort();
+    const allowed = ['constructor', 'encode_fixture', 'submit_encoded', 'submit_bytes', 'submit', 'generation', 'capabilities', 'supportsStorageWrite', 'adapter', 'lost', 'pending', 'settled', 'poll', 'attach', 'resize', 'detach', 'recover', 'hold', 'prewarm', 'free'].sort();
     assert.deepEqual([...Reflect.ownKeys(d), ...Reflect.ownKeys(Object.getPrototypeOf(d))].sort(), allowed, 'session public surface');
     assert(!/testAccess|mutate_encoded/.test(source), 'release has no test access'); d.free();
   },

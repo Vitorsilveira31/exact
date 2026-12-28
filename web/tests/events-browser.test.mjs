@@ -603,55 +603,6 @@ export const implementation = () => ({pickFiles() {
   ], {init: offersFiles});
 }, 60000);
 
-test('a file of the app opens in a tab without an opener, and a document with scripts is saved', async () => {
-  await published(`component App:
-  action show(path: string):
-    showFile(path, title="Plan")
-  view:
-    column:
-      for path in ["app:/data/plan.txt", "app:/data/dot.png", "app:/data/plan.html", "app:/data/plan.svg"] key=path:
-        button path press=show(path)
-`, async page => {
-    for (const [name, type, shown] of [
-      ['plan.txt', 'text/plain', body => body.innerText], ['dot.png', 'image/png', body => body.querySelector('img').naturalWidth],
-    ]) {
-      const [tab] = await Promise.all([
-        page.context().waitForEvent('page'), page.getByRole('button', {name: `app:/data/${name}`}).click()]);
-      await tab.waitForLoadState();
-      expect(await tab.evaluate(() => [opener, document.contentType])).toEqual([null, type]);
-      expect(await tab.evaluate(`(${shown})(document.body)`)).toBe(name === 'dot.png' ? 1 : '<script>ran</script>');
-      await tab.close();
-    }
-    for (const name of ['plan.html', 'plan.svg']) {
-      const [saved] = await Promise.all([
-        page.waitForEvent('download'), page.getByRole('button', {name: `app:/data/${name}`}).click()]);
-      expect(saved.suggestedFilename()).toBe(`Plan.${name.split('.')[1]}`);
-      expect(page.context().pages()).toHaveLength(1);
-    }
-    // This frame allows no tab, so the file is saved.
-    await page.evaluate(() => {
-      const frame = document.createElement('iframe');
-      frame.sandbox = 'allow-scripts allow-same-origin allow-downloads';
-      frame.src = '/?frame';
-      document.body.append(frame);
-    });
-    const [saved] = await Promise.all([
-      page.waitForEvent('download'), page.frameLocator('iframe').getByRole('button', {name: 'app:/data/plan.txt'}).click()]);
-    expect(saved.suggestedFilename()).toBe('Plan.txt');
-    expect(page.context().pages()).toHaveLength(1);
-  }, `const script = "<script>ran</script>"
-const dot = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), c => c.charCodeAt(0))
-const types: Record<string, string> = { txt: "text/plain", png: "image/png", html: "text/html", svg: "image/svg+xml" }
-
-export function shareFiles(paths: string[]) {
-  return paths.map(path => {
-    const name = path.slice("app:/data/".length), type = types[name.split(".")[1]]
-    return new File([type === "image/png" ? dot : script], name, { type })
-  })
-}
-`, [], {module: 'app.ts'});
-}, 30000);
-
 for (const takes of [true, false]) {
   test(`a person ${takes ? 'shares a file that the app holds' : 'saves the file where the browser shares none'}`, async () => {
     await published(`type Page = { canShareFiles: bool }

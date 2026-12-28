@@ -12,6 +12,20 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let Some(id) = node.bindings.iter().find(shared) else {
                 continue;
             };
+            if node.node_type == NodeType::Text as u8
+                && exact_core_plan::node_bindings(plan, &node).any(|b| {
+                    b.is_style(StyleId::LayoutTransition)
+                        && b.direct_text(plan).is_none_or(|text| {
+                            exact_motion::Transitions::parse(text).is_ok_and(|rows| {
+                                rows.matching(exact_motion::Property::Layout)
+                                    .and_then(|row| row.native())
+                                    .is_some_and(|t| t.duration + t.delay > 0.)
+                            })
+                        })
+                })
+            {
+                continue;
+            }
             let message = if target == "ios" {
                 let page = |parent| {
                     exact_core_plan::node_bindings(plan, &plan.node(parent))
@@ -24,13 +38,13 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 {
                     continue;
                 }
-                "iOS moves a `sharedElement` only between two screens of a stack. On one screen the element shows in its new place at once."
+                "On one iOS screen, this `sharedElement` appears in its new place at once. It can move between screens of a stack."
             } else {
-                "macOS shows a `sharedElement` in its new place at once."
+                "macOS shows this `sharedElement` in its new place at once."
             };
             let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
             let instead = if node.node_type == NodeType::Text as u8 {
-                " To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`."
+                " To move a label on one screen, give both texts the same name and an `-exact-layout-transition`."
             } else if node.node_type == NodeType::Image as u8 {
                 " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
             } else {

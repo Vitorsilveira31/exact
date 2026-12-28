@@ -1,11 +1,12 @@
 //! The binding bridge decides validity and the meaning of a paint literal. A paint
 //! requiring an environment or a colour role has no fixed operand.
 use super::super::paint::{
-    paints_layers, press_opacity_active, press_scale_active, shape::Radial, Gradient, LinearFill,
+    paints, press_opacity_active, press_scale_active, shape::Radial, Gradient, LinearFill,
     PaintField, PaintOp, LAYERS,
 };
 use super::{literal_pair, resolve_role_pair, Roles};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
+use exact_kernel_style::gradient::GradientKind;
 use exact_kernel_style::style::relative;
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
@@ -30,10 +31,21 @@ pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
 /// The layers of a background, the bottom one holding those above it.
 pub(super) fn gradient(
     image: &exact_kernel_style::gradient::BackgroundImage,
+    source: impl FnOnce() -> u32,
 ) -> Option<Option<Gradient>> {
     let Some((bottom, above)) = image.layers().split_last() else {
         return Some(None);
     };
+    let source = if image
+        .layers()
+        .iter()
+        .any(|g| g.needs_box() || matches!(g.kind, GradientKind::Conic { .. }))
+    {
+        source()
+    } else {
+        0
+    };
+    let layer = |g| layer(g, source);
     let mut fill = layer(bottom)?;
     if !above.is_empty() {
         let above = above.iter().rev().map(layer).collect::<Option<_>>()?;
@@ -44,19 +56,24 @@ pub(super) fn gradient(
 
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
-fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
+fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
     use exact_color::ramp;
-    use exact_kernel_style::gradient::{GradientKind, StopUnit};
+    use exact_kernel_style::gradient::{Direction, StopUnit};
     let (axis, corner) = match g.kind {
         GradientKind::Linear(direction) => direction.axis(),
         GradientKind::Radial { .. } if LAYERS => ([0.; 2], false),
+        GradientKind::Conic { from, .. } if LAYERS => Direction::Angle(from).axis(),
         _ => return None,
     };
-    if g.repeating
+    let needs_box = g.needs_box();
+    if needs_box && !LAYERS
         || !axis.iter().all(|v| v.is_finite())
         || g.stops.iter().any(|s| {
-            s.unit != StopUnit::Percent
-                || !(0.0..=100.).contains(&s.at)
+            !s.at.is_finite()
+                // Beyond 2^24, binary32 loses whole pixels. Bound the distance before
+                // conversion to a percentage of a potentially subpixel line.
+                || (s.unit == StopUnit::Px && s.at.abs() > 16_777_216.)
+                || (s.unit == StopUnit::Percent && !(0.0..=100.).contains(&s.at))
                 || !matches!(
                     s.color,
                     ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_)
@@ -69,6 +86,9 @@ fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
     if g.stops.len() > max_stops {
         return None;
     }
+    let stops = g.stops.iter().map(|s| (s.at.to_bits(), s.unit));
+    let stops: Box<[_]> = needs_box.then_some(stops).into_iter().flatten().collect();
+    let g = &g.spaced();
     let has_wide = g
         .stops
         .iter()
@@ -80,27 +100,46 @@ fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
         ramp::thinned(&ramp, g.stops.iter().map(|s| s.at / 100.), max_stops)
     };
     let ramps = [bake(false)?, bake(true)?];
-    match g.kind {
+    let axis = axis.map(f32::to_bits);
+    let fill = match g.kind {
         GradientKind::Radial { circle, size, at } => {
-            LinearFill::radial(Radial { circle, size, at }, ramps)
+            LinearFill::radial(Radial { circle, size, at }, ramps)?
         }
-        _ => Some(LinearFill::linear(axis.map(f32::to_bits), corner, ramps)),
+        GradientKind::Conic { at, .. } => LinearFill::conic(at, axis, ramps, source)?,
+        GradientKind::Linear(_) => LinearFill::linear(axis, corner, ramps),
+    };
+    if needs_box {
+        return fill.placed_by(stops, g.repeating, source);
     }
+    Some(fill)
 }
 
-/// The Rust source of a declaration. Only a layered one names the readers a build without
-/// layers lacks.
+/// The Rust source of a declaration. Only one that needs [`LAYERS`] names their readers.
 pub(crate) fn emit_gradient(g: &LinearFill) -> String {
     use std::fmt::Write as _;
     let ramps = format!("[Box::new({:?}),Box::new({:?})]", g.ramps[0], g.ramps[1]);
     let mut out = String::from("exact_core_plan::paint::LinearFill::");
-    let _ = match g.shape() {
-        Some(shape) => write!(
+    let _ = match (g.shape(), g.centre()) {
+        (Some(shape), _) => write!(
             out,
             "radial({{ use exact_core_plan::paint::shape::{{*, Extent::*, Length::*, RadialSize::*}}; {shape:?} }}, {ramps}).unwrap()"
         ),
-        None => write!(out, "linear({:?}, {}, {ramps})", g.axis, g.corner),
+        (_, Some(centre)) => write!(
+            out,
+            "conic({{ use exact_core_plan::paint::shape::Length::*; {centre:?} }}, {:?}, {ramps}, {}).unwrap()",
+            g.axis, g.stop_source()
+        ),
+        _ => write!(out, "linear({:?}, {}, {ramps})", g.axis, g.corner),
     };
+    if !g.stops().is_empty() {
+        let _ = write!(
+            out,
+            ".placed_by({{ use exact_core_plan::paint::shape::StopUnit::*; Box::new({:?}) }}, {}, {}).unwrap()",
+            g.stops(),
+            g.repeats(),
+            g.stop_source()
+        );
+    }
     if !g.above().is_empty() {
         let above: Vec<_> = g.above().iter().map(emit_gradient).collect();
         let _ = write!(out, ".below(Box::new([{}])).unwrap()", above.join(","));
@@ -192,7 +231,7 @@ pub fn plan_uses_gradient(p: &Plan) -> bool {
 
 /// Whether a background needs more than one linear gradient.
 pub fn plan_uses_background_layers(p: &Plan) -> bool {
-    let layered = |b: &BindingsRow| paints_layers(p, b, super::parse);
+    let layered = |b: &BindingsRow| paints(p, b, super::parse, LinearFill::layered);
     active_bindings(p, &[StyleId::BackgroundImage]).any(|id| layered(&p.binding(id)))
 }
 

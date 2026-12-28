@@ -196,8 +196,11 @@ pub(in crate::build) fn adapter(
                 input(schema, &op.args)
             ),
         };
-        let activation = if op.requires_user_activation {
+        let guard = if op.requires_user_activation {
             r#"    guard context.userActivation && context.foreground else { throw ModuleCallError.presentationRefused }
+"#
+        } else if op.requires_foreground {
+            r#"    guard context.foreground else { throw ModuleCallError.declaredRefusal(reason: "\(name) requires a foreground app") }
 "#
         } else {
             ""
@@ -205,7 +208,7 @@ pub(in crate::build) fn adapter(
         writeln!(
             out,
             r#"  case {name:?}:
-{activation}    let args = {decode}
+{guard}    let args = {decode}
     try args.validate()
     let call: (CallContext, {arg}) async throws -> {result} = provider.{method}(context:args:)"#
         )

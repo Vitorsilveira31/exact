@@ -883,8 +883,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if macMenuGroups, let header = macMenuHeader(snapshot, entry.nodeId, &group, nil) {
         menu.addItem(header)
       }
-      let item = NSMenuItem(
-        title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
+      let item = entry.item(#selector(handleContextMenuItem(_:)))
       item.target = self
       item.tag = Int(entry.nodeId)
       let role = snapshot.role(entry.nodeId)
@@ -896,10 +895,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
         item.submenu = buildMenu(target, snapshot, request, path)
       }
-      item.isEnabled =
-        entry.enabled
-        && !macListMenuEmpty(snapshot, lists.onList ? context?.owner : nil, entry.nodeId)
-      if entry.checked { item.state = .on }
+      if macListMenuEmpty(snapshot, lists.onList ? context?.owner : nil, entry.nodeId) {
+        item.isEnabled = false
+      }
       menu.addItem(item)
     }
     macMenuPalettes(snapshot, id, menu)

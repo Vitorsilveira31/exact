@@ -168,15 +168,23 @@ fn a_passkey_app_links_with_its_domain() {
 }
 
 #[test]
-fn a_module_that_runs_at_launch_needs_a_standalone_build() {
+fn a_module_that_runs_at_launch_needs_a_capable_sdk() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/track-probe");
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.module_link, "{:?}", plan.native_reasons);
+        let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+        wire["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("module_launch");
+        let plan = classify_template(&app, sdk, &serde_json::from_value(wire).unwrap());
         assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
         assert!(
             plan.native_reasons
                 .iter()
-                .any(|r| r.kind == "app_launch_unsupported" && r.detail.contains("standalone")),
+                .any(|r| r.kind == "app_launch_unsupported"
+                    && r.detail.contains("Update the pack or build from source.")),
             "{:?}",
             plan.native_reasons
         );
@@ -254,16 +262,14 @@ fn seeded_module_link_runs_app_code_only_with_the_carrier_and_the_code() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
-        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
+        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"}}),
     );
     fs::write(
         app.path().join("app.contract"),
         r#"component App:
   resource loud = shout("tea") as shape string
-  action copy:
-    copyText(loud)
   view:
-    button "Copy" press=copy
+    text loud
 "#,
     )
     .unwrap();

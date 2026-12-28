@@ -9,8 +9,11 @@ final class Observe: XCTestCase {
   @MainActor private func launch() {
     app.launch()
     // The app opens at the page that it left in the background.
-    let back = app.navigationBars.buttons["Back"]
-    if back.waitForExistence(timeout: 5) { back.tap() }
+    let back = app.navigationBars.buttons["BackButton"]
+    for _ in 0..<4 {
+      if app.staticTexts["Cards 0."].waitForExistence(timeout: 1) || !back.exists { break }
+      back.tap()
+    }
     shows("Cards 0.")
     let common = NSPredicate(format: "label CONTAINS 'Common'")
     XCTAssertTrue(app.buttons.matching(common).firstMatch.waitForExistence(timeout: 20))

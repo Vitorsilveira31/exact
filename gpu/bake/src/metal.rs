@@ -63,7 +63,7 @@ pub(crate) fn bake_metal_parsed(
 // The original module has already validated with all capabilities.
 // Restrict the probe to reachable compute code so a fragment shader or
 // unused helper cannot require a compute grant.
-fn requires_compute_subgroups(module: &naga::Module) -> bool {
+pub(crate) fn requires_compute_subgroups(module: &naga::Module) -> bool {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     if !module
         .entry_points
@@ -115,7 +115,7 @@ pub(super) fn translate(
             binding_array: Restrict,
         },
         zero_initialize_workgroup_memory: true,
-        force_loop_bounding: true,
+        force_loop_bounding: !crate::passes::bounded(&shader.module),
         emit_int_div_checks: true,
         ..Default::default()
     };
@@ -139,6 +139,13 @@ pub(super) fn translate(
             }
         };
         let is_compute = stage.stage == Stages::Compute;
+        let scratch = crate::passes::scratch(shader, index);
+        options.zero_initialize_workgroup_memory = !scratch.initialized;
+        options.bounds_check_policies.index = if is_compute && scratch.indices_safe {
+            naga::proc::BoundsCheckPolicy::Unchecked
+        } else {
+            Restrict
+        };
         let pipeline = msl::PipelineOptions {
             entry_point: Some((selected, stage.entry_wgsl.clone())),
             vertex_pulling_transform: !is_compute && !mappings.is_empty(),
@@ -232,7 +239,7 @@ fn take_slot(next: &mut u8, limit: u8, kind: &str) -> Result<u8, String> {
     Ok(slot)
 }
 
-fn stage_slots(
+pub(crate) fn stage_slots(
     shader: &Shader,
     index: usize,
     entry: &ShaderEntryReflection,
@@ -281,6 +288,8 @@ fn stage_slots(
         };
         use BindingKind::*;
         match b.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            StorageTextureAtomicR64Uint => return Err("64-bit image atomics require Vulkan".into()),
             Uniform | StorageRead | StorageReadWrite | TextureHeap => {
                 slot.buffer = Some(take_slot(&mut buffers, buffer_limit, "buffer")?);
                 target.buffer = slot.buffer;

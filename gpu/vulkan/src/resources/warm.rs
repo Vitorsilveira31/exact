@@ -211,6 +211,7 @@ impl Kit {
             (stage, module.raw, CString::new("main").unwrap())
         };
         Prepared {
+            coarse: false,
             constants: None,
             desc: self.desc.clone(),
             stages: vec![

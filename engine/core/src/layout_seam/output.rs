@@ -85,10 +85,10 @@ pub(super) const IGNORES_BOTTOM: u8 = 1 << 6;
 // These bits belong to typography and pointer events on the layout wire.
 // Keep the vertical boundary policy here only for native change detection.
 pub(super) const OVERSCROLL_Y: u8 = 3 << 2;
-// Scroll spacing moves no box. This bit flips each time that of a snap port or area changes, so
-// that the snap row is published again. It belongs to the border on the layout wire.
-const SNAP_SPACING: u8 = 1;
-const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | SNAP_SPACING;
+// Republish a native row when its caption direction or scroll spacing changes at
+// identical bounds. This bit belongs to the border on the layout wire.
+const RESPACED: u8 = 1;
+const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | RESPACED;
 
 impl Extended {
     #[cfg(exact_native)]
@@ -334,9 +334,9 @@ impl LayoutRow {
     ) -> Option<Extended> {
         self.extended_with_style(&self.style.get(), borders, seam)
     }
-    fn snap_spacing(&self) -> u8 {
+    fn spacing_change(&self) -> u8 {
         #[cfg(exact_native)]
-        return u8::from(self.respaced) * SNAP_SPACING;
+        return u8::from(self.respaced) * RESPACED;
         #[cfg(not(exact_native))]
         0
     }
@@ -407,7 +407,7 @@ impl LayoutRow {
             snap: style.snap(),
             edge_flags: self.edge_flags(style)
                 | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM
-                | self.snap_spacing(),
+                | self.spacing_change(),
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }

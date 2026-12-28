@@ -195,6 +195,9 @@ pub struct HostTemplate {
     /// The module SDK runs `app.ts` (LLP 1242 D4).
     #[serde(default)]
     pub module_app_code: bool,
+    /// The SDK calls registered launch providers before connecting the first scene.
+    #[serde(default)]
+    pub module_launch: bool,
     /// The device template links the readers that the module SDK has (LLP 1242 D4).
     #[serde(default)]
     pub plan_readers: bool,
@@ -522,6 +525,7 @@ impl HostPackManifest {
                 custom_fonts: true,
                 module_readers: true,
                 module_app_code: true,
+                module_launch: true,
                 plan_readers: true,
                 native_tabs: true,
                 surface_set: empty_surface_set(id),

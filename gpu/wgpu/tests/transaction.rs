@@ -335,12 +335,19 @@ fn undeclared_f16_is_backend_refusal_and_retry_commits() {
 
 #[test]
 fn reference_entry_refuses_experimental_capability_bits() {
-    for bits in [2048, 4096] {
+    for (bits, expected) in [
+        (2048, "unknown capability; fix: request listed capabilities"),
+        (
+            Capabilities::COMPUTE_SUBGROUPS.0,
+            "unavailable capability ComputeSubgroups; fix: omit this capability until the executor implements it",
+        ),
+        (
+            1 << 31,
+            "unknown capability; fix: request listed capabilities",
+        ),
+    ] {
         match pollster::block_on(WgpuDevice::new(Capabilities(bits))) {
-            Err(reason) => assert_eq!(
-                reason,
-                "unknown capability; fix: request listed capabilities"
-            ),
+            Err(reason) => assert_eq!(reason, expected),
             Ok(_) => panic!("reference device granted experimental bit {bits}"),
         }
     }

@@ -464,7 +464,7 @@ impl Snapshot {
 
     /// Whether a native bar draws in place of `id`.
     #[cfg(exact_native)]
-    fn bar_replaces(&self, id: u32) -> bool {
+    pub(crate) fn bar_replaces(&self, id: u32) -> bool {
         self.row::<Covered>(id).is_some_and(|(r, _)| r.whole != 0)
     }
 
@@ -533,7 +533,12 @@ impl Snapshot {
                         facts,
                         self.authored_inert != 0,
                         self.has_coverage(),
-                        Some(item.bar),
+                        if item.flags & 256 != 0 {
+                            // A sidebar link or action sits under its section's cover.
+                            input_read(facts, || self.parent(id))
+                        } else {
+                            Some(item.bar)
+                        },
                         Self::inert_boundary,
                     );
                 }

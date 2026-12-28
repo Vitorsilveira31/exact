@@ -14,14 +14,7 @@ final class NamedPanel: AnchoredPanel {
   /// The view that holds the box and the part of the box that shows in `container`. A box that only
   /// lays out its children has no view of its own.
   func box(in container: UIView) -> (view: UIView, shown: CGRect)? {
-    guard let host,
-      let part: ExactSceneDialogPart = host.snapshot?.row(UInt32(view.tag), .dialogpart),
-      part.part == 5,
-      let (holder, frame) = host.views[part.owner].map({ ($0, $0.bounds) })
-        ?? host.placement(part.owner),
-      let (shown, _) = DialogHost.visibleRect(frame, of: holder, in: container)
-    else { return nil }
-    return (holder, shown)
+    host.flatMap { namedBox($0, UInt32(view.tag), container) }
   }
 
   func leaveBox() {
@@ -76,4 +69,22 @@ final class NamedPanel: AnchoredPanel {
     // The app can close the panel in the turn that removes the box. The panel then stays put.
     DispatchQueue.main.async { [weak panel] in panel?.leaveBox() }
   }
+}
+
+@MainActor
+private func namedBox(_ host: SessionView, _ id: UInt32, _ container: UIView)
+  -> (view: UIView, shown: CGRect)?
+{
+  guard
+    let part: ExactSceneDialogPart = host.snapshot?.row(id, .dialogpart),
+    part.part == 5,
+    let (holder, frame) = host.views[part.owner].map({ ($0, $0.bounds) })
+      ?? host.placement(part.owner),
+    let (shown, _) = DialogHost.visibleRect(frame, of: holder, in: container)
+  else { return nil }
+  return (holder, shown)
+}
+
+@MainActor func menuBox(_ host: SessionView, _ id: UInt32) -> CGRect? {
+  namedBox(host, id, host)?.shown
 }

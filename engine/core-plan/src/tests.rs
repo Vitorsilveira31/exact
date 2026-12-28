@@ -803,6 +803,7 @@ component App:
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
         for key in [
+            "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
@@ -821,11 +822,14 @@ component App:
         if apple && crate::support::WRITING_SUGGESTIONS {
             assert!(expected.insert("prop.writingSuggestions".into()));
         }
-        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"]
+            .into_iter()
+            .chain(crate::support::POINT_KEYS)
+        {
             expected.remove(key);
-            let reads = apple
+            let reads = apple && !crate::support::POINT_KEYS.contains(&key)
                 || host == AdmissionHost::Gtk
-                || host == AdmissionHost::AndroidCanvas && key == "stdlib.scrollMetrics";
+                || host == AdmissionHost::AndroidCanvas && key != "stdlib.rangeFrame";
             assert_eq!(lookup(key).is_some(), reads, "{key}");
             if reads {
                 expected.insert(key.into());

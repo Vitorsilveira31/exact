@@ -222,3 +222,18 @@ fn compute_subgroup_grants_do_not_cover_vertex_modules() {
         assert!(artifact.verify().unwrap_err().contains("capability"));
     }
 }
+
+#[test]
+fn visibility_atomic64_is_compute_buffer_only() {
+    let mut a = base();
+    a.modules[0].splice(5..5, [2 << 16 | 17, 11, 2 << 16 | 17, 12]);
+    assert!(spirv_uses_int64(&a.modules[0]));
+    assert!(sealed(a.clone()).is_err());
+    a.modules[0][12] = 5;
+    a.reflection.entries[0].stage = Stages::Compute;
+    a.vertex_layouts.clear();
+    sealed(a.clone()).unwrap();
+    a.modules[0].extend([4 << 16 | 32, 2, 4, 3]);
+    assert!(sealed(a).unwrap_err().contains("workgroup"));
+    assert!(!spirv_uses_int64(&base().modules[0]));
+}

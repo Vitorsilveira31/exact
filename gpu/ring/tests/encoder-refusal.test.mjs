@@ -15,7 +15,7 @@ function acceptance(text) {
   }
   // Only the compiled wasm and raw WebGPU boundary are doubled. The shipped
   // constructor, encoder binding and draw refusal all run unchanged.
-  const bind = new Function('WebAssembly', 'readCommand', `${text.replace(/^import .*;$/gm, '').replaceAll('export ', '').replaceAll('import.meta.url', '"https://example.test/ring.mjs"')}\nreturn bindEncoder;`)({ Module, Instance, Memory: WebAssembly.Memory }, () => {});
+  const bind = new Function('WebAssembly', 'readCommand', 'computeCommands', `${text.replace(/^import .*;$/gm, '').replaceAll('export ', '').replaceAll('import.meta.url', '"https://example.test/ring.mjs"')}\nreturn bindEncoder;`)({ Module, Instance, Memory: WebAssembly.Memory }, () => {}, true);
   const reason = Error('E0112: invalid phase; fix: use 0 through 1');
   const binding = bind({ lost: new Promise(() => {}) }, new Module(), { refused: () => reason });
   assert.throws(() => binding.draw(1n, 0, -0.25), error => error === reason, 'the shipped binding preserves the captured refusal');

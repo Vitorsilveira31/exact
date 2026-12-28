@@ -125,6 +125,54 @@ extension MultilineLineHeightMain {
       let found = symbolNamed(name, load)
       check(found == expected, "symbol \(name) is \(found ?? "none")")
     }
+    let host = SessionView()
+    host.snapshot!.style.numeric = 65
+    let type = textBoxType(host, 1, TypographyLabel.self)
+    guard let number = type.init() as? NumericLabel else {
+      check(false, "numeric presenter missing")
+      return
+    }
+    host.views[1] = number
+    number.font = .monospacedDigitSystemFont(ofSize: 24, weight: .regular)
+    func update(_ value: String, _ previous: String?) -> CGFloat {
+      number.isAccessibilityElement = true
+      number.accessibilityLabel = "Goal \(value)"
+      host.applyTypography(number, 1, text: value)
+      number.bounds.size = number.sizeThatFits(CGSize(width: 320, height: 100))
+      number.layoutIfNeeded()
+      let digits = number.digits!
+      check(
+        digits.rootView.previous == previous && digits.rootView.text == value,
+        "numeric update \(value)")
+      check(
+        number.isAccessibilityElement && number.accessibilityLabel == "Goal \(value)"
+          && digits.view.accessibilityElementsHidden,
+        "numeric speech")
+      return number.bounds.width
+    }
+    for (text, value) in [
+      ("$100", 100.0), ("1,000", 1000), ("99%", 99), ("−12.5 of 20", -12.5), ("01:00", 1),
+    ] {
+      check(NumericText.value(text, locale: Locale(identifier: "en_US")) == value, text)
+    }
+    check(NumericText.value("-1.234,5", locale: Locale(identifier: "de_DE")) == -1234.5, "decimal")
+    check(NumericText.value("none") == nil, "no digits")
+    let two = update("99", nil)
+    let first = number.digits!
+    check(!first.rootView.rolls, "numeric mount")
+    let three = update("100", "99")
+    check(three > two && update("101", "100") == three, "numeric width")
+    check(first === number.digits, "numeric identity")
+    check(update("100", "101") == three, "numeric reversal")
+    host.snapshot!.style.numeric = 129
+    _ = update("102", "100")
+    check(first.rootView.countdown && tightens(129) == nil, "numeric countdown")
+    var reduced = first.rootView
+    reduced.reduceMotion = true
+    check(!reduced.rolls, "numeric reduced motion")
+    host.resetRecycledTypography(number)
+    _ = update("8", nil)
+    check(number.digits !== first, "numeric reuse")
     print("FACE_OPTIONS_PASSED")
     exit(0)
   }

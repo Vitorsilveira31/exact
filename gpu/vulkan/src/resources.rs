@@ -99,13 +99,17 @@ impl Specialization {
         let mut data = Vec::new();
         let mut entries = Vec::new();
         for (id, value) in constants.values() {
+            let offset = data.len();
+            // Vulkan bool constants use VkBool32.
+            match value {
+                exact_gpu_manifest::ConstantValue::F16(bits) => data.extend(bits.to_ne_bytes()),
+                _ => data.extend(value.bits().to_ne_bytes()),
+            }
             entries.push(vk::SpecializationMapEntry {
                 constant_id: u32::from(id),
-                offset: data.len() as u32,
-                size: 4,
+                offset: offset as u32,
+                size: data.len() - offset,
             });
-            // Vulkan bool constants use VkBool32.
-            data.extend(value.bits().to_ne_bytes());
         }
         Some(Arc::new(Self { entries, data }))
     }
@@ -180,12 +184,18 @@ impl Texture {
         matches!(&self.raw, TextureImage::Allocated(image) if image.is_shown())
     }
 
-    pub fn new(cx: &Rc<ffi::Context>, desc: &TextureDesc, levels: u32) -> Result<Self, ffi::Error> {
+    pub fn new(
+        cx: &Rc<ffi::Context>,
+        desc: &TextureDesc,
+        levels: u32,
+        placement: bool,
+        previous: Option<&ffi::Image>,
+    ) -> Result<Self, ffi::Error> {
         Self::made(desc, levels, cx.platform().is_some(), |info| {
             Ok(if desc.usage.contains(TextureUsage::TRANSIENT) {
                 TextureImage::Transient(cx.transient_image(&info)?)
             } else {
-                TextureImage::Allocated(cx.image(&info)?)
+                TextureImage::Allocated(cx.image(&info, placement, previous)?)
             })
         })
     }
@@ -579,20 +589,11 @@ impl Group {
         if let Some(array) = layout.storage.and_then(|s| s.array) {
             let mut infos = Vec::with_capacity(array.windows.len());
             for window in array.windows {
-                let Some(BindingResource::Buffer(h, offset, size)) = entries
-                    .iter()
-                    .find(|e| e.binding == window.binding)
-                    .map(|e| &e.resource)
-                else {
-                    return Err("mesh storage source missing".to_string().into());
-                };
-                let length = window
-                    .range(*size)
-                    .ok_or("mesh window outside bound slice".to_string())?;
+                let (index, offset, length) = window.resolve(entries).map_err(str::to_owned)?;
                 infos.push(
                     vk::DescriptorBufferInfo::default()
-                        .buffer(r.buffer(h.index).raw())
-                        .offset(offset + window.offset)
+                        .buffer(r.buffer(index).raw())
+                        .offset(offset)
                         .range(length),
                 );
             }
@@ -678,6 +679,7 @@ const PIPELINE_BATCH: usize = 8;
 /// A pipeline's create record as plain data of its own, which any thread assembles and
 /// compiles: it borrows nothing of the frame or the device.
 struct Prepared {
+    coarse: bool,
     constants: Option<Arc<Specialization>>,
     desc: PipelineDesc,
     stages: Vec<(vk::ShaderStageFlags, vk::ShaderModule, CString)>,
@@ -751,6 +753,7 @@ impl Prepared {
         #[cfg(all(test, feature = "corpus"))]
         let fresh = probe::words(&stages, shader);
         let prepared = Self {
+            coarse: false,
             constants: shader.constants.clone(),
             desc: desc.clone(),
             stages,
@@ -920,6 +923,17 @@ impl Prepared {
             .color_blend_state(&blend)
             .dynamic_state(&dynamic)
             .layout(self.layout);
+        let mut rate = vk::PipelineFragmentShadingRateStateCreateInfoKHR::default()
+            .fragment_size(vk::Extent2D {
+                width: 2,
+                height: 2,
+            })
+            .combiner_ops([vk::FragmentShadingRateCombinerOpKHR::KEEP; 2]);
+        let info = if self.coarse {
+            info.push_next(&mut rate)
+        } else {
+            info
+        };
         let info = if let Some(pass) = self.pass {
             info.render_pass(pass)
         } else {
@@ -1000,6 +1014,11 @@ impl<M: Mode> GraphicsQueue<M> {
             pending: pass_delta,
         };
         use Command::*;
+        #[cfg(target_os = "android")]
+        let slots =
+            TexturePlacements::plan_excluding(frame, |id| self.layer_memory.contains_key(&id));
+        #[cfg(not(target_os = "android"))]
+        let slots = TexturePlacements::plan(frame);
         let mut staged = Objects::default();
         let mut pending = Vec::new();
         let feedback = self.cx.profile.feedback != crate::Path::Legacy;
@@ -1038,18 +1057,23 @@ impl<M: Mode> GraphicsQueue<M> {
                             .map_err(fail)?,
                     ))
                 }
-                CreateTexture(_, d) => {
-                    #[cfg(target_os = "android")]
-                    let made = match self.layer_memory.get(&id) {
-                        Some(memory) => Texture::in_layer(cx, d, memory),
-                        None => Texture::new(cx, d, 1),
+                #[cfg(target_os = "android")]
+                CreateTexture(_, d) if self.layer_memory.contains_key(&id) => Object::Texture(
+                    Rc::new(Texture::in_layer(cx, d, &self.layer_memory[&id]).map_err(fail)?),
+                ),
+                CreateTexture(_, d) | CreateMipTexture(_, d, _) => {
+                    let levels = if let CreateMipTexture(_, _, n) = c {
+                        *n
+                    } else {
+                        1
                     };
-                    #[cfg(not(target_os = "android"))]
-                    let made = Texture::new(cx, d, 1);
-                    Object::Texture(Rc::new(made.map_err(fail)?))
-                }
-                CreateMipTexture(_, d, levels) => {
-                    Object::Texture(Rc::new(Texture::new(cx, d, *levels).map_err(fail)?))
+                    let root = slots.root(id);
+                    let previous = root
+                        .filter(|&i| i != id)
+                        .map(|i| r.texture(i).raw.allocated());
+                    Object::Texture(Rc::new(
+                        Texture::new(cx, d, levels, root.is_some(), previous).map_err(fail)?,
+                    ))
                 }
                 CreateTextureView(_, h) => {
                     self.view_ids += 1;
@@ -1113,7 +1137,12 @@ impl<M: Mode> GraphicsQueue<M> {
                         .map_err(ffi::Error::from);
                     let prepared = pass.and_then(|pass| {
                         let shader = r.shader(d.shader.index);
-                        Prepared::new(frame, d, shader, layout.raw.raw, pass, feedback)
+                        let (mut job, minimums) =
+                            Prepared::new(frame, d, shader, layout.raw.raw, pass, feedback)?;
+                        let entry = cx.rate_entry();
+                        job.coarse =
+                            crate::rate::pipeline(cv::samples(d.samples), &job.stages, entry);
+                        Ok((job, minimums))
                     });
                     match prepared {
                         Ok((job, minimums)) => pending.push(Pending {
@@ -1164,13 +1193,10 @@ impl<M: Mode> GraphicsQueue<M> {
                     let layout = r.pipeline_layout(d.layout.index).clone();
                     let shader = r.shader(d.shader.index);
                     let name = arena(frame, d.entry).map_err(|e| fail(e.into()))?;
-                    let name = if let Some((from, to)) = cx.mesh_program().and_then(|p| p.compute)
-                        && name == from.as_bytes()
-                    {
-                        to.as_bytes()
-                    } else {
-                        name
-                    };
+                    let name = cx
+                        .mesh_selection()
+                        .and_then(|s| s.producer(shader.artifact.reflection.key, name))
+                        .unwrap_or(name);
                     let reflected = &shader.artifact.reflection.entries;
                     let idx = reflected
                         .iter()
@@ -1412,15 +1438,25 @@ fn probe_made<W: crate::presentation_mode::Warmth>(
 #[test]
 fn specialization_offsets_and_boolean_width() {
     use exact_gpu_manifest::{ConstantValue, PipelineConstants};
-    let constants =
-        PipelineConstants::new(&[(5, ConstantValue::I32(-3)), (2, ConstantValue::Bool(true))])
-            .unwrap();
+    let constants = PipelineConstants::new(&[
+        (5, ConstantValue::I32(-3)),
+        (3, ConstantValue::F16(0x3800)),
+        (2, ConstantValue::Bool(true)),
+    ])
+    .unwrap();
     let data = Specialization::new(&constants).unwrap();
     let info = data.info();
-    assert_eq!((info.map_entry_count, info.data_size), (2, 8));
+    assert_eq!((info.map_entry_count, info.data_size), (3, 10));
     assert_eq!(data.entries[1].offset, 4);
+    assert_eq!(data.entries[1].size, 2);
+    assert_eq!(data.entries[2].offset, 6);
     assert_eq!(
         data.data,
-        [1u32.to_ne_bytes(), (-3i32).to_ne_bytes()].concat()
+        [
+            &1u32.to_ne_bytes()[..],
+            &0x3800u16.to_ne_bytes(),
+            &(-3i32).to_ne_bytes()
+        ]
+        .concat()
     );
 }

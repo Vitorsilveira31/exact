@@ -32,6 +32,8 @@ class SduiDemoActivity : Activity() {
         bridge.registerAction("bump_counter")
         bridge.registerAction("refresh_feed")
         bridge.registerAction("toggle_unknown")
+        bridge.registerAction("artifact_checkpoint")
+        bridge.registerAction("artifact_jail_probe")
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

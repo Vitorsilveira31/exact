@@ -19,6 +19,7 @@ private final class LoadedRoutes {
 
   let insets: ExactInsetReaders
   var sizes: [UInt32: (style: UIModalPresentationStyle, width: CGFloat)] = [:]
+  var placements: [UInt32: Int] = [:]
   var preferences: [UInt32: Preferences] = [:]
   var routes: [UInt32: [Stop]] = [:]
   var hasFit = false
@@ -40,6 +41,11 @@ private final class LoadedRoutes {
         table.preferences[route] = Preferences(
           edgeAttached: edge, scrollExpands: expands?.pointee,
           widthFollows: follows?.pointee, undimmed: limit)
+      },
+      { raw, route, placement in
+        guard let raw else { return }
+        let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
+        table.placements[route] = Int(placement)
       })
     exact_session_route_stops(session, context) { raw, route, index, unit, value in
       guard let raw, let unit else { return }
@@ -82,6 +88,14 @@ private final class LoadedRoutes {
 
   @MainActor
   func apply(_ route: UInt32, to sheet: UISheetPresentationController) {
+    if #available(iOS 27.0, *), let placement = placements[route] {
+      switch placement {
+      case 1: sheet.preferredPlacement = .leading
+      case 2: sheet.preferredPlacement = .center
+      case 3: sheet.preferredPlacement = .trailing
+      default: sheet.preferredPlacement = .automatic
+      }
+    }
     guard let options = preferences[route] else { return }
     if options.edgeAttached { sheet.prefersEdgeAttachedInCompactHeight = true }
     if let expands = options.scrollExpands {

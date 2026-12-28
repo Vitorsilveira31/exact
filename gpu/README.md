@@ -50,10 +50,26 @@ crates forbid unsafe code and declare no Cargo features.
 - An execution error after shared validation is a `Fault`, with its command index
   when known. It identifies a gap to fix in shared validation, not a transactional
   refusal. Readback mapping errors are faults too.
-- A texture with a nonzero `layers` is an array of that many layers: every view of it is an array view, bound
-  only where a layout declares `TextureArray`, and a write names its layer. An array
-  is sampled, single-sample colour, never an attachment, a readback or a present.
-  Both executors refuse more layers than the adapter allows, naming its limit.
+- A nonzero `layers` gives the layer count for an array or the base depth for
+  a texture with `VOLUME`. Array layers stay constant across mips. Volume depth
+  halves down to one. Both use single-sample colour views for sampling or
+  storage writes. Select a binding that matches the shape, even at depth one.
+- Two storage formats, R8Unorm and Rg16Float, are optional for shader writes.
+  Before selecting a shader, check `WgpuDevice::supports_storage_write`,
+  `RingDevice.supportsStorageWrite('Rg16Float')` (in a build with compute
+  commands) or `supports_extended_storage_formats()` on Vulkan. Without support,
+  the executor refuses the storage texture and the bind group layout. Choose a
+  wider format and matching shader there. Recovery refuses a device that lost
+  a format. Metal has no query because [every GPU family](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
+  can write both. In a browser the device needs `texture-formats-tier1`. A web
+  game with compute requests it. Another page passes the name to
+  `webGpuDeviceDescriptor`. The Rust wasm executor refuses both formats with its
+  current wgpu version.
+- Use `CopyBlocks` for the base level of a 2D texture or single-layer array.
+  `CopyBlockRegion` takes a mip, layer, texel rectangle, aligned buffer offset
+  and a 256-byte aligned row pitch. The source buffer must have `COPY_SRC`
+  and the compressed texture must have `COPY_DST`. A browser build includes these
+  copies with the compute commands and refuses them without compute.
 - Passes declare sampled textures, including those referenced by bind groups.
   Attachments cannot also be sampled. Depth uses a zero clear and GreaterEqual
   comparison, with larger depths nearer the viewer. The only depth format is
@@ -81,6 +97,76 @@ crates forbid unsafe code and declare no Cargo features.
   not measured. PipelineReady is emitted only after backend validation succeeds.
 - Simulated loss exercises generation changes on the same physical device.
   Physical loss requires the asynchronous `recover_device` entry point.
+
+## Native recording and texture storage
+
+`record_passes` splits a slice among scoped CPU workers. Each callback emits one
+complete render or compute pass. The returned frame keeps the slice order, even
+when workers finish out of order. Submit it normally or pass it to
+`MetalDevice::prepare` or `GraphicsQueue::prepare`.
+
+Pass a frame by value to transfer ownership or call `prepare(&frame)` to keep
+the recording for another bind. Both forms borrow the device exclusively.
+Dropping a borrowed template releases the device without copying the recording.
+Each new bind validates the frame against the current resources and generation.
+Create resources first. Use `replay(id)` for each submission and `poll()` for replies.
+Replays reuse validation and encode fresh native commands with the current
+hazards and completion tracking. Use `into_frame()` to take back
+an owned recording or clone a borrowed one before changing bindings,
+residency or presentation. Prepare again after such changes.
+Creation, destruction and presentation inside a template are refused.
+
+For runtime buffer offsets, use `OffsetPlan` with a bounded set of tuples.
+Save the next unused group handle before recording. Call `prepare` before the
+pass and bind the returned groups in the pass. Each distinct tuple costs one
+ordinary group across all executors. A cache hit emits no creation command.
+Discard a refused recording with `discard_from` and the saved handle, or retry
+the same commands. Keep the allocator monotonic and retire live groups after
+their final use. Range selection preserves the buffer aliasing rules.
+
+Metal can share one rasterization rate map across pass IDs with
+`share_rasterization_rate_map`. Rebinding one ID leaves the other IDs intact.
+Mesh and tile pipelines staged together share loads of the same static library.
+
+Destroying a private texture within a frame releases its storage
+for a later creation with the same descriptor and mip count. Metal reuses one
+tracked texture per slot on the primary queue and skips reuse with asynchronous
+compute enabled. Vulkan binds compatible images to one suballocation and orders
+the transition before clearing the next image. Dedicated allocations and
+memoryless or lazily allocated attachments keep their existing paths.
+Presented textures and external layer memory are excluded individually.
+
+For a single-level sampled RGBA8 atlas, call `MetalDevice::create_atlas` with a
+tile budget. A returned tile size means the atlas starts unmapped. Pass the
+complete desired set of tile coordinates to `set_atlas_tiles` before uploading.
+This operation waits for the queue. Retained tiles keep their pixels and newly
+mapped tiles start at zero. Uploads and copies into unmapped tiles are refused.
+A zero budget, unsupported sparse storage or a budget covering the whole image
+selects a dense texture and returns `None`. Other executors can use
+`Command::CreateTexture(handle, atlas_texture(size))` for dense storage.
+
+For a sampled `Depth32Float` render attachment, call
+`create_depth_atlas(handle, size, budget)` on Metal or Vulkan. It returns the
+format-specific tile size or `None` for dense storage. Map the working set before
+rendering. Unmapped pixels read as zero and discard writes. Use depth load and
+store to preserve cached tiles across passes. A pass clear affects all mapped
+tiles. Depth copies cover the whole image, so a sparse atlas can be the source
+but cannot be the destination. Other executors can create a dense texture with
+`depth_atlas_texture(size)`.
+
+Use `AtlasUpdate::Delta` to change a subset of mappings. Both
+`update_atlas_tiles` and `set_atlas_tiles` wait for completion, even when an
+earlier enqueue already scheduled the requested set. For streaming, call
+`enqueue_atlas_tiles` before dependent uploads or draws. Successful return
+orders the change ahead of subsequent work on that device. Poll for failures
+and use `has_pending_work()` to observe the queue draining. At capacity Metal
+returns `AtlasEnqueue::Busy`: poll, then retry. Vulkan waits for a free slot
+instead. Vulkan orders sparse binds on the GPU, with binary semaphores on
+devices without timeline semaphores. Rebuild residency after device loss.
+
+Vulkan requires sparse binding on the graphics queue, 2D sparse residency,
+strict nonresident reads and support for the depth image's format and usage.
+Images needing separate metadata bindings or a mip tail use dense storage.
 
 ## Checks and bounds
 
@@ -143,6 +229,14 @@ can coexist. Each `.stats` file records bytes, source lines or SPIR-V
 instructions, reflected bindings, workgroup dimensions and the sum of
 reachable WGSL workgroup variable sizes. The latter excludes driver padding.
 
+### Trusted native compute
+
+Use `TrustedCompute` only in a trusted build script. The WGSL contract
+declares a single compute entry and its resources. The author must verify
+that the native code respects the declared bindings, access ranges, workgroup
+size and feature requirements. A validated binary alone cannot establish that
+contract. Never accept native source or modules from a recording.
+
 ### WGSL specialization
 
 The ordinary bake uses WGSL defaults. For explicit values call
@@ -153,7 +247,7 @@ exposes its reflection and Metal and Vulkan bakes.
 * `Specialization::Baked` resolves expressions before reflection. Use it
   for array sizes, workgroup dimensions and dependent defaults.
 * `Specialization::Native` preserves independent scalar overrides (bool,
-  i32, u32 and f32) as Metal function constants and SPIR-V specialization
+  i32, u32, f16 and f32) as Metal function constants and SPIR-V specialization
   constants. The bake values become the defaults. Explicit IDs are reserved
   first. Other declarations take the lowest free ID in Naga declaration
   order. Give overrides an explicit ID for a stable runtime interface.
@@ -170,3 +264,40 @@ operations and makes no promise about the number of lanes.
 Rebake Metal shaders that use compute subgroups before deploying the grant
 check. The bake records the requirement in the sealed manifest. Older
 manifests lack that information and decode as portable shaders.
+
+### Selecting Vulkan resources
+
+Query `storage_limits()` on the selected adapter or open queue. Size each
+allocation against `max_buffer_size` and each binding against
+`max_storage_buffer_binding_size`. Partitioning one stage into smaller
+descriptor windows leaves the range bound by other stages unchanged.
+Check every stage, its offset alignment and the combined layout.
+
+Use `atomic_capabilities()` to select a buffer or image shader before
+registration. Keep a 32-bit path for adapters without 64-bit atomics.
+`depth_atlas_tile_size()` estimates the tile budget before allocation.
+The result of `create_depth_atlas` is authoritative for the requested extent.
+
+`VulkanAdapter::with_mesh_program_for_shader` pairs the portable draw and
+grid producer with their respective shader keys. The native storage group
+still needs a distinct layout because descriptor sets precede pipeline
+selection. The replacement producer must preserve the portable workgroup
+size. The application supplies trusted modules and valid grid bounds.
+
+### Metal scheduling and pipeline keys
+
+Use `set_async_compute_passes(&[pass_id])` to nominate a pass even if
+several passes use the same kernel. An empty slice restores serial execution.
+This replaces any entry-based selection. Resource conflicts can still force a
+join. Compare `submission_metrics` for the same frame under both policies.
+
+Register mesh and tile replacements before pipeline creation with
+`set_mesh_programs_for_shader` and `set_tile_programs_for_shader`.
+The first keyed registration clears global entry-name matches. A global
+setter replaces all keyed registrations of its kind. A mesh replacement
+specifies both the draw key and the key of the compute producer.
+Indirect mesh draws require Apple9 or later. Earlier families keep the
+portable producer and draw. Sparse depth uses an automatically backed heap
+and requires Apple8 or later. Sparse color requires Apple6 or later.
+Use `depth_atlas_tile_size()` before sizing a depth atlas budget and handle
+the dense fallback when creating the atlas.

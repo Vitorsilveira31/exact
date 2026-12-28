@@ -487,22 +487,46 @@ fn a_texture_draws_into_the_memory_that_a_layer_shows() {
     };
     // Another size is refused by name, and the memory waits for a texture that fits.
     d.draw_into(Handle::new(0, 1), &memory);
+    // Neither atlas constructor may consume or silently bypass the registration.
+    let size = Size {
+        width: 20,
+        height: 6,
+    };
+    assert!(
+        d.create_atlas(TEX, size, 0)
+            .unwrap_err()
+            .contains("layer memory")
+    );
+    assert!(
+        d.create_depth_atlas(TEX, size, 1)
+            .unwrap_err()
+            .contains("layer memory")
+    );
     d.submit(SubmissionId(1), &make(0, 21));
     let refused = d.poll().into_iter().any(|reply| {
         matches!(reply.body, ReplyBody::Refused(refusal) if refusal.reason.contains("layer memory"))
     });
     assert!(refused);
     d.draw_into(Handle::new(1, 1), &memory);
-    replay(&mut d, &[make(0, 20), make(1, 20), make(2, 20)]);
 
     let mut blue = clear();
     if let Command::BeginRenderPass(pass) = &mut blue {
         pass.colors[0].load = ColorLoad::Clear([0., 0., 1., 1.].map(Scalar::new));
     }
-    replay(&mut d, &[frame(vec![blue, Command::EndRenderPass])]);
+    let mut draw = make(0, 20);
+    draw.commands.extend(make(1, 20).commands);
+    draw.commands.extend([
+        blue,
+        Command::EndRenderPass,
+        Command::Destroy(Kind::TextureView, Handle::new(0, 1)),
+        Command::Destroy(Kind::Texture, Handle::new(0, 1)),
+    ]);
+    // A matching allocation in the same frame must not clear the layer's memory
+    // when it takes the place of the destroyed texture.
+    draw.commands.extend(make(2, 20).commands);
+    replay(&mut d, &[draw]);
     assert_eq!(pixels(&mut d, 1), [255, 0, 0, 255].repeat(20 * 6));
-    // The third has memory of its own.
-    assert_ne!(pixels(&mut d, 2), pixels(&mut d, 1));
+    assert_eq!(pixels(&mut d, 2), vec![0; 20 * 6 * 4]);
 
     // What the system may take is still there while it has enough.
     assert!(memory.let_go());

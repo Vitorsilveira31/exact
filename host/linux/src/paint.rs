@@ -1065,7 +1065,7 @@ fn node<'scene, const HARDWARE: bool>(
         }
         let order = snapshot.rows::<PaintOrder>();
         let rank = |&c: &u32| order.get(&u64::from(c)).map_or(0, |(row, _)| row.rank);
-        let mut children = fixed::children(navigation, id, &item.children);
+        let mut children = exact_scene::fixed::drawn(&navigation.fixed, id, &item.children);
         if children.len() > 1 && !order.is_empty() && !children.iter().map(rank).is_sorted() {
             children.to_mut().sort_by_key(rank);
         }

@@ -198,6 +198,7 @@ fn accessory_launch_is_explicit_and_excludes_document_windows() {
         (json!({}), false),
         (json!({"activationPolicy":"regular"}), false),
         (json!({"activationPolicy":"accessory"}), true),
+        (json!({"activationPolicy":"automatic"}), true),
     ] {
         let config = parse(policy, json!(["navigate-existing", "navigate-new"])).unwrap();
         assert_eq!(
@@ -216,6 +217,7 @@ fn accessory_launch_is_explicit_and_excludes_document_windows() {
         assert!(parse(json!({"activationPolicy":"accessory"}), new.clone())
             .unwrap_err()
             .contains("manifest-accessory-documents"));
+        assert!(parse(json!({"activationPolicy":"automatic"}), new.clone()).is_ok());
         assert!(parse(json!({}), new).is_ok());
     }
 }

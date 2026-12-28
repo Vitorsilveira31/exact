@@ -75,6 +75,9 @@
 -keep class exact.android.ScreenTurnNative {
     public static native <methods>;
 }
+-keep class exact.android.PointersNative {
+    public static native <methods>;
+}
 -keep class exact.android.MotionNative {
     public static native <methods>;
 }

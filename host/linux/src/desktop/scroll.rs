@@ -7,6 +7,8 @@ mod action_tests;
 #[cfg(all(test, feature = "context-menus"))]
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
+#[cfg(all(test, feature = "context-menus"))]
+mod point_tests;
 pub(super) mod surface;
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};

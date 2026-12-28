@@ -370,3 +370,167 @@ fn main() {
         200
     );
 }
+
+#[test]
+fn bc4_buffer_copy_and_patch_are_visible_to_compute() {
+    use Command::*;
+    let caps = Capabilities::TEXTURE_COMPRESSION_BC;
+    let Ok(mut dev) = pollster::block_on(WgpuDevice::new(caps)) else {
+        eprintln!("BC compression unavailable");
+        return;
+    };
+    // Each block selects its first endpoint. Keep the neighboring blocks
+    // distinct to catch a lost full copy, a bad row pitch or a wrong offset.
+    let mut frame = Frame {
+        commands: vec![],
+        bytes: vec![],
+    };
+    let mut blocks = [0u8; 520];
+    for block in blocks[..512].as_chunks_mut::<8>().0 {
+        block[0] = 51;
+    }
+    blocks[512] = 204;
+    let bytes = push_bytes(&mut frame, &blocks);
+    let source = push_bytes(
+        &mut frame,
+        br#"
+        @group(0) @binding(0) var image: texture_2d<f32>;
+        @group(0) @binding(1) var<storage, read_write> result: array<u32>;
+        @compute @workgroup_size(1)
+        fn sample_blocks(@builtin(global_invocation_id) id:vec3u) {
+            result[id.x] = u32(round(255.0 * textureLoad(image,vec2u(id.x*4u,4u),0).r));
+        }
+    "#,
+    );
+    let entry = push_bytes(&mut frame, b"sample_blocks");
+    frame.commands.extend([
+        CreateBuffer(
+            h(0),
+            BufferDesc {
+                size: 520,
+                usage: BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
+            },
+        ),
+        WriteBuffer {
+            buffer: h(0),
+            offset: 0,
+            bytes,
+        },
+        CreateTexture(
+            h(0),
+            TextureDesc {
+                size: Size {
+                    width: 128,
+                    height: 8,
+                },
+                layers: 0,
+                format: Format::Bc4RUnorm,
+                usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                samples: SampleCount::One,
+            },
+        ),
+        CopyBlocks {
+            source: h(0),
+            target: h(0),
+        },
+        CopyBlockRegion {
+            source: h(0),
+            offset: 512,
+            bytes_per_row: 256,
+            target: h(0),
+            region: Rect {
+                x: 4,
+                y: 4,
+                width: 4,
+                height: 4,
+            },
+            layer: 0,
+            mip: 0,
+        },
+        CreateTextureView(h(0), h(0)),
+        CreateBuffer(
+            h(1),
+            BufferDesc {
+                size: 12,
+                usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+            },
+        ),
+        CreateShaderModule(h(0), source, Capabilities::default()),
+        CreateBindGroupLayout(
+            h(0),
+            vec![
+                BindingLayout {
+                    binding: 0,
+                    visibility: Stages::Compute,
+                    kind: BindingKind::Texture,
+                },
+                BindingLayout {
+                    binding: 1,
+                    visibility: Stages::Compute,
+                    kind: BindingKind::StorageReadWrite,
+                },
+            ],
+        ),
+        CreateBindGroup(
+            h(0),
+            h(0),
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: BindingResource::Texture(h(0)),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Buffer(h(1), 0, 12),
+                },
+            ],
+        ),
+        CreatePipelineLayout(h(0), vec![h(0)]),
+        CreateComputePipeline(
+            h(0),
+            ComputePipelineDesc {
+                layout: h(0),
+                shader: h(0),
+                entry,
+            },
+        ),
+        BeginComputePass(ComputePassDesc {
+            reads: vec![h(0)],
+            writes: vec![],
+            pass: 1,
+        }),
+        SetComputePipeline(h(0)),
+        SetComputeBindGroup(0, h(0)),
+        DispatchWorkgroups(3, 1, 1),
+        EndComputePass,
+        ReadBuffer {
+            buffer: h(1),
+            offset: 0,
+            size: 12,
+            into: 1,
+        },
+    ]);
+    dev.submit(SubmissionId(1), &frame);
+    let stop = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < stop {
+        for reply in dev.poll() {
+            match reply.body {
+                ReplyBody::BufferReadback { id: 1, bytes } => {
+                    assert_eq!(bytes, [51, 0, 0, 0, 204, 0, 0, 0, 51, 0, 0, 0]);
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        dev.pass_submits(),
+                        1,
+                        "copies and sampling share an encoder"
+                    );
+                    return;
+                }
+                ReplyBody::Refused(r) => panic!("{r:?}"),
+                ReplyBody::Fault { reason, .. } => panic!("{reason}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("missing BC4 readback");
+}

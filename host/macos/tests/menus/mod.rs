@@ -81,13 +81,19 @@ fn an_alert_shows_its_picture_and_the_next_one_the_app_icon() {
 #[test]
 #[ignore = "launches an accessory with its first window kept by an off-main status menu"]
 fn accessory_status_window_on_worker() {
-    accessory_window(true);
+    accessory_window(true, false);
 }
 
 #[test]
 #[ignore = "launches an accessory with no item and later removes the last way back"]
 fn accessory_status_window_on_main() {
-    accessory_window(false);
+    accessory_window(false, false);
+}
+
+#[test]
+#[ignore = "follows open and minimized windows in a status app"]
+fn automatic_status_window() {
+    accessory_window(true, true);
 }
 
 #[test]
@@ -134,11 +140,14 @@ fn links_hide_others(out: &std::path::Path, name: &str) -> bool {
     shipped.windows(name.len()).any(|bytes| bytes == name)
 }
 
-fn accessory_window(worker: bool) {
+fn accessory_window(worker: bool, automatic: bool) {
     let app = tempfile::tempdir().unwrap();
     let name = if worker { "Agenda" } else { "Notes" };
     let mut source = include_str!("accessory.contract").to_owned();
-    if !worker {
+    if automatic {
+        source =
+            format!("routes nav:\n  home \"/\"\n  settings \"/settings\" window=reuse\n\n{source}");
+    } else if !worker {
         source = source
             .replace("state show = true", "state show = false")
             .replace(
@@ -151,24 +160,26 @@ fn accessory_window(worker: bool) {
         app.path().join("app.json"),
         serde_json::json!({
             "lang":"ja", "app":{"name":name,"id":"org.example.accessory"},
-            "host":{"macos":{"activationPolicy":"accessory", "workerEngine":worker,
+            "host":{"macos":{"activationPolicy":if automatic {"automatic"} else {"accessory"}, "workerEngine":worker,
                 "window":{"keepRunning":true}}}
         })
         .to_string(),
     )
     .unwrap();
-    let out = workspace_root().join(format!("target/macos-accessory-{worker}"));
-    exercise_window(
-        app.path(),
-        &out,
-        name,
-        &include_str!("AccessoryWindow.swift").replace("expectsWorker", &worker.to_string()),
-        false,
-    );
-    assert!(
-        !links_hide_others(&out, name),
-        "an accessory carries the menu bar"
-    );
+    let out = workspace_root().join(if automatic {
+        "target/macos-automatic".to_owned()
+    } else {
+        format!("target/macos-accessory-{worker}")
+    });
+    let mut exercise =
+        include_str!("AccessoryWindow.swift").replace("expectsWorker", &worker.to_string());
+    if automatic {
+        exercise.push_str(include_str!("AutomaticWindow.swift"));
+    } else {
+        exercise.push_str("\nfunc exerciseAutomatic(_ app: ExactMacAppDelegate, _ window: ExactWindow) { fatalError() }\n");
+    }
+    exercise_window(app.path(), &out, name, &exercise, automatic);
+    assert_eq!(links_hide_others(&out, name), automatic);
 }
 
 #[test]
@@ -423,21 +434,55 @@ fn dock_callback_follows_the_placement_token() {
 }
 
 #[test]
+fn expanded_tracking_only_links_for_status_panels() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    for (source, expected) in [
+        (include_str!("popover.contract"), true),
+        (include_str!("accessory.contract"), false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Tray"), true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(
+            links.contains("NSStatusItemExpandedInterfaceDelegate"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn only_a_reusable_host_reads_the_accessory_setting_at_launch() {
     use exact_macos::{
         build::{emit_links, select_for_plan},
         MacosAppConfig,
     };
     let plan = contract::compile("component App:\n  view:\n    text \"Panel\"\n").unwrap();
-    for (accessory, release, value) in [
-        (false, true, "false"),
-        (true, true, "true"),
-        (true, false, "Bundle.main.object("),
+    for (policy, release, value, automatic) in [
+        ("regular", true, "false", "false"),
+        ("accessory", true, "true", "false"),
+        ("automatic", true, "true", "true"),
+        (
+            "automatic",
+            false,
+            "Bundle.main.object(",
+            "Bundle.main.object(",
+        ),
     ] {
-        let mut config = MacosAppConfig::defaults_for("Panel");
-        config.accessory = accessory;
+        let config = MacosAppConfig::parse_json(
+            &serde_json::json!({"host":{"macos":{"activationPolicy":policy}}}).to_string(),
+            "Panel",
+        )
+        .unwrap();
         let (_, links) = emit_links(&select_for_plan(&plan, &config, release));
         assert!(links.contains(&format!("let macAccessory = {value}")));
+        assert!(links.contains(&format!("let macAutomatic = {automatic}")));
+        assert_eq!(
+            links.contains("activationWindowChanged"),
+            policy == "automatic"
+        );
     }
 }
 
@@ -956,7 +1001,7 @@ fn measure_popovers(name: &str, id: &str, contract: &str, swift: &str) {
 #[ignore = "measures native popover frames in a visible AppKit window"]
 fn popover_position_area() {
     measure_popovers(
-        "Definitions",
+        "PopoverSides",
         "definition",
         include_str!("sides.contract"),
         include_str!("SidesWindow.swift"),

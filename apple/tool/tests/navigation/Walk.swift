@@ -328,6 +328,9 @@ extension FrameObserver {
         {
           if let presentation = stack.sheetPresentationController {
             reading["undimmed"] = presentation.largestUndimmedDetentIdentifier?.rawValue
+            if #available(iOS 27.0, *) {
+              reading["trailingSheet"] = presentation.preferredPlacement == .trailing
+            }
             reading["firstStop"] = presentation.detents.first?.identifier.rawValue
             reading["largeFirst"] = presentation.detents.first?.identifier == .large
             reading["stop"] = presentation.selectedDetentIdentifier?.rawValue

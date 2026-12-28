@@ -16,10 +16,10 @@ use placer::{search_cells, Cell, Placer};
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
     follows_content, grid_columns, grow_flexible_track, init_simple_cols,
-    insert_or_reuse_childless, is_simple_space, least_height, least_row_height, least_width,
-    max_content_sum, positioned_item_offset, record_grid_child_obs, room_for_only_column,
-    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
-    PrebuiltGuard,
+    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
+    least_width, max_content_sum, positioned_item_offset, record_grid_child_obs,
+    room_for_only_column, simple_item_geometry, solve_childless_item, widths_read, ItemNat,
+    PlacedGridItem, PrebuiltGuard,
 };
 use support::{has_equal_columns, holds_empty_tiles, is_square_tile, tiles_fill_rows};
 
@@ -214,10 +214,10 @@ impl ItemSolvers {
             self.leaf
                 && (!style.uses_ratio() || ratio_gives_height(style))
                 && tree.text_style(node).properties.is_none()
-                && tree
-                    .leaf_source(node)
-                    .flatten()
-                    .is_some_and(|src| is_simple_leaf(style, src.as_ref()))
+                && tree.leaf_source(node).flatten().is_some_and(|src| {
+                    is_simple_leaf(style, src.as_ref())
+                        || is_image_of_given_width(style, src.as_ref())
+                })
         } else {
             solver
                 && (!style.uses_ratio() || matches!(style.display, Display::Block | Display::Flex))
@@ -251,7 +251,7 @@ impl ItemSolvers {
         }
         let solved = self.supports(tree, node, info)?;
         let auto = GridAlignment::default();
-        let alignments = if style.grid_item.justify_self == auto
+        let mut alignments = if style.grid_item.justify_self == auto
             && style.grid_item.align_self == auto
             && style.align_self == AlignSelf::Auto
         {
@@ -265,6 +265,15 @@ impl ItemSolvers {
         for (align, _) in alignments {
             if matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline) {
                 return None;
+            }
+        }
+        if style.leaf_sizing.is_replaced() && style.size[1].is_auto() {
+            match alignments[1].0 {
+                // The height of the row gives the image a width.
+                AlignSelf::Stretch => return None,
+                // Unlike other boxes, it keeps its height in a higher row (CSS Grid 2 §6.2).
+                AlignSelf::Normal => alignments[1].0 = AlignSelf::Start,
+                _ => {}
             }
         }
         Some((solved, alignments))
@@ -378,7 +387,9 @@ fn try_answer_cold_grid_intrinsic(
             || cs.display == Display::Table
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
-            || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
+            || cs.leaf_sizing.is_replaced()
+                && !cs.has_given_sizes()
+                && !knows_image_widths(ctx.tree, ch, s, cs)
             || matches!(
                 item_alignment(s, cs, 0).0,
                 AlignSelf::Baseline | AlignSelf::LastBaseline

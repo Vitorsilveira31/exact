@@ -1194,6 +1194,13 @@ typealias MacTitleCell = NSButtonCell
         );
     }
 
+    swift_sources!(swift;
+        selected.numerals => [
+            include_str!("../../../apple/numerals/NumericText.swift"),
+            include_str!("../swift/Numerals.swift")
+        ];
+        selected.numerals && selected.tier2 => [include_str!("../swift/GlyphNumerals.swift")]
+    );
     if selected.text_labels {
         swift.push_str(
             "func macName(_ stored: @autoclosure () -> String?) -> String? { stored() }\n",

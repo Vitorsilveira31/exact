@@ -1,0 +1,14 @@
+use Surface from "./surface.contract"
+
+component DetentRoot:
+  props:
+    routeKey: string
+    selected: string
+    serial: number
+    recordStop: action(string)
+    hideGrabber: bool
+    name: string
+  slot
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationGrabber=(hideGrabber ? "hidden" : "auto") navigationScroll=name class=Surface:
+      children

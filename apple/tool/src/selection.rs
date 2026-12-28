@@ -364,7 +364,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
-        || list_placement && icon_rows(plan)
+        || icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
         || composition(plan)
@@ -549,9 +549,15 @@ fn paint_style(style: StyleId) -> bool {
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
 pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
-pub(crate) use exact_core_plan::native_tables::{
-    uikit_popover_anchor as popover_anchor, uikit_popover_side as popover_side,
-};
+pub(crate) fn popover_anchor(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_anchor(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
+
+pub(crate) fn popover_side(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_side(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
     mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)
@@ -861,7 +867,7 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && (requires_label_breaks(plan) || line_room(plan)) {
+    if tier2 && (requires_label_breaks(plan) || line_room(plan) || numerals(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -913,6 +919,7 @@ pub(crate) fn style_refusals_for_product(
                 .filter_map(move |b| {
                     let id = b.id as u32;
                     let conflicts = (id == StyleId::Hyphens as u32
+                        || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
                         || exact_core_plan::gaps_lines(plan, &b))
                         && !promoted.is_empty()
@@ -1114,6 +1121,11 @@ pub fn markdown_labels(plan: &Plan) -> bool {
         })
 }
 
+pub fn numerals(plan: &Plan) -> bool {
+    use exact_plan_kernel_helpers::uses::{uses, Capability};
+    uses(plan).has(Capability::Numerals)
+}
+
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
@@ -1279,8 +1291,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, clear_bars, large_titles, late_bar, leading_titles, prominent_header_button,
-    tab_menu_actions, tab_targets, uikit_navigation_chrome,
+    back_title, clear_bars, context_menu_actions, large_titles, late_bar, leading_titles,
+    prominent_header_button, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
@@ -1379,3 +1391,8 @@ pub(crate) fn sdui(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "selection_border_tests.rs"]
 mod border_tests;
+
+pub fn shared_labels(plan: &Plan) -> bool {
+    exact_core_plan::shared_elements(plan)
+        && exact_core_plan::presentation::uses_layout_motion(plan)
+}

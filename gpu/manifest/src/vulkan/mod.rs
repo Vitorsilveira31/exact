@@ -26,6 +26,15 @@ pub fn spirv_uses_f16(words: &[u32]) -> bool {
     uses_capability(words, |c| F16_CAPABILITIES.contains(c))
 }
 
+/// Int64 and Int64Atomics both require the native visibility path.
+pub fn spirv_uses_int64(words: &[u32]) -> bool {
+    uses_capability(words, |c| matches!(*c, 11 | 12))
+}
+
+pub fn spirv_uses_image_atomic64(words: &[u32]) -> bool {
+    uses_capability(words, |c| *c == 5016)
+}
+
 pub fn spirv_uses_subgroups(words: &[u32]) -> bool {
     uses_capability(words, |c| SUBGROUP_CAPABILITIES.contains(c))
 }
@@ -124,10 +133,16 @@ fn instructions(words: &[u32], entry: &ShaderEntryReflection) -> Result<(), Stri
         match opcode {
             17 if !operands.first().is_some_and(|c| {
                 CAPABILITIES.contains(c)
-                    || (entry.stage == Stages::Compute && SUBGROUP_CAPABILITIES.contains(c))
+                    || (entry.stage == Stages::Compute
+                        && (SUBGROUP_CAPABILITIES.contains(c) || matches!(*c, 11 | 12 | 5016)))
             }) =>
             {
                 return malformed("capability");
+            }
+            // The device enables storage-buffer atomics only. Workgroup
+            // pointers (OpTypePointer, storage class 4) need a separate grant.
+            32 if operands.get(1) == Some(&4) && uses_capability(words, |c| *c == 12) => {
+                return malformed("workgroup pointers with Int64Atomics");
             }
             11 if operands.len() < 2 || text(&operands[1..]).as_deref() != Some("GLSL.std.450") => {
                 return malformed("extended instruction set");

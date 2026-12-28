@@ -131,6 +131,7 @@ typedef struct ExactIdentifierCursor ExactIdentifierCursor;
 typedef void (*ExactIdentifierReceive)(void *, uint32_t, uint32_t, const uint8_t *, size_t);
 ExactIdentifierCursor *exact_session_identifiers(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);
 void exact_identifier_cursor_free(ExactIdentifierCursor *);
+void exact_snapshot_visit_shared_labels(const void *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
 const uint8_t *exact_snapshot_side_text(const void *, uint32_t, uint64_t, size_t *);
 
 typedef struct {
@@ -269,7 +270,7 @@ typedef struct {
     bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
-void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));
+void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t), void (*)(void *, uint32_t, int32_t));
 void exact_session_page_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 void exact_session_route_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 bool exact_session_reads_native_hierarchy(void *, bool routed);

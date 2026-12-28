@@ -344,6 +344,8 @@ public final class SduiDemoViewController: UIViewController {
       _ = b.registerAction("bump_counter")
       _ = b.registerAction("refresh_feed")
       _ = b.registerAction("toggle_unknown")
+      _ = b.registerAction("artifact_checkpoint")
+      _ = b.registerAction("artifact_jail_probe")
       self.bridge = b
 
       let remote = ExactSduiTreeView(profile: .firstParty, bridge: b, arenaId: 1)

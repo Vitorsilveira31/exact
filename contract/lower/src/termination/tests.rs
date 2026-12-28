@@ -364,6 +364,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("dials", "name value initial"),
         ("surface_colors", "arg"),
         ("restoration_state", "slot"),
+        ("route_sheet_placements", "route placement"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
         ("fetch_parts", "name value"),

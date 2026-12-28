@@ -144,7 +144,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
-    MacPose.key,
+    "exact.label", "exact.label.front", MacPose.key,
   ])
 
   /// A change of one factor animates only its own axis. A held scale can

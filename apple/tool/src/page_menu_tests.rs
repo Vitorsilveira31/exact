@@ -381,9 +381,9 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             false,
         ),
         (
-            "rows that are no links",
+            "plain rows with a context action",
             SHARED.replace("link href=\"/detail\"", "column"),
-            false,
+            true,
         ),
     ] {
         let (dir, plan) = compile_ios_plan(&source);

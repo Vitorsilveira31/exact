@@ -871,6 +871,62 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             slot.filter(|&id| session.handler(id, event).is_some())
         };
         match kind {
+            NativeEvent::DetentChange => {
+                let Some((root, _)) = self.view.entries.rows.get(&request) else {
+                    return Verdict::Dropped;
+                };
+                // The router projects visits before the scene assigns their mounted nodes.
+                let Some((mounted, _)) = self
+                    .view
+                    .scene
+                    .snapshot()
+                    .rows::<exact_scene::Entry>()
+                    .get(&request)
+                else {
+                    return Verdict::Dropped;
+                };
+                if mounted.node != target.node
+                    || mounted.route != root.route
+                    || mounted.modal_group != root.modal_group
+                    || root.modal_group == 0
+                    || self.view.entries.rows.values().any(|(r, _)| {
+                        r.modal_group == root.modal_group && r.stack_order() < root.stack_order()
+                    })
+                {
+                    return Verdict::Dropped;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let Some(route) = root
+                    .route
+                    .checked_sub(1)
+                    .and_then(|i| self.plan.routes.get(i as usize))
+                else {
+                    return Verdict::Dropped;
+                };
+                let Ok(index) = value.parse::<usize>() else {
+                    return Verdict::AppRefused;
+                };
+                let word = if self.plan.str(route.detents).is_empty() {
+                    session
+                        .core()
+                        .declaration(id)
+                        .and_then(|site| {
+                            exact_core_plan::native_tables::page_detents(
+                                &self.plan,
+                                &self.plan.node(exact_plan::NodesId(site)),
+                            )
+                        })
+                        .and_then(|s| s.split_ascii_whitespace().nth(index))
+                } else {
+                    self.plan.sheet_stops(&route).nth(index)
+                };
+                let Some(word) = word else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(Value::str(word)), writes)
+            }
             NativeEvent::Navigate => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;

@@ -16,6 +16,68 @@ pub fn line([w, h]: [f32; 2], [x, y]: [f32; 2], corner: bool) -> [(f32, f32); 2]
     [(cx - dx, cy - dy), (cx + dx, cy + dy)]
 }
 
+/// A stop position before the box is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopUnit {
+    /// Percent of the gradient line.
+    Percent,
+    /// CSS pixels along the gradient line.
+    Px,
+    /// An omitted position, distributed by CSS's fix-up.
+    Auto,
+}
+
+/// CSS Images 3 §3.4.3, after every position has the same unit. `of` gives the position and
+/// the unit of a stop.
+pub fn fix_up<T>(stops: &mut [T], of: impl Fn(&mut T) -> (&mut f32, &mut StopUnit)) {
+    let last = stops.len() - 1;
+    for (i, at) in [(0, 0.0), (last, 100.0)] {
+        let stop = of(&mut stops[i]);
+        if *stop.1 == StopUnit::Auto {
+            (*stop.0, *stop.1) = (at, StopUnit::Percent);
+        }
+    }
+    let mut high = f32::NEG_INFINITY;
+    for stop in stops.iter_mut() {
+        let (at, unit) = of(stop);
+        if *unit != StopUnit::Auto {
+            high = high.max(*at);
+            *at = high;
+        }
+    }
+    let mut i = 0;
+    while i < last {
+        let from = i;
+        i += 1;
+        while *of(&mut stops[i]).1 == StopUnit::Auto {
+            i += 1;
+        }
+        let (a, b) = (*of(&mut stops[from]).0, *of(&mut stops[i]).0);
+        let gap = (i - from) as f32;
+        for (k, stop) in stops.iter_mut().enumerate().take(i).skip(from + 1) {
+            let (at, unit) = of(stop);
+            *at = a + (b - a) * (k - from) as f32 / gap;
+            *unit = StopUnit::Percent;
+        }
+    }
+}
+
+/// Every position in percent of a gradient line of `length` CSS pixels.
+pub fn resolve_stops<T>(
+    stops: &mut [T],
+    length: f32,
+    of: impl Fn(&mut T) -> (&mut f32, &mut StopUnit),
+) {
+    for stop in stops.iter_mut() {
+        let (at, unit) = of(stop);
+        if *unit == StopUnit::Px {
+            *at = *at / length * 100.0;
+            *unit = StopUnit::Percent;
+        }
+    }
+    fix_up(stops, of);
+}
+
 /// A `<length-percentage>` of a position or a radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Length {

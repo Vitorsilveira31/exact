@@ -8,6 +8,11 @@ export function webGpuDeviceDescriptor(adapter,optionalFeatures=[]) {
   const f=adapter?.features,requiredFeatures=f?.has?optionalFeatures.filter(n=>f.has(n)):[];
   return requiredFeatures.length?{requiredFeatures}:undefined;
 }
+const extendedStorage=raw=>computeCommands&&!!raw.features?.has('texture-formats-tier1');
+const tier1StorageFormat=name=>name==='R8Unorm'||name==='Rg16Float';
+const storageWriteSupported=(raw,name)=>computeCommands&&(
+  ['Rgba8Unorm','Rgba16Float','R32Float','R32Uint'].includes(name)||
+  (tier1StorageFormat(name)&&extendedStorage(raw)));
 const capabilitiesOf=raw=>{
   const f=raw?.features;let bits=0;
   if(f?.has){for(const [k,v] of FEATURES)if(f.has(k))bits|=v;if(gpuTimestamps&&f.has('timestamp-query'))bits|=256;}
@@ -211,6 +216,21 @@ const choice=v=>v.name.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase();
 const format=v=>{const m={Astc4x4Unorm:'astc-4x4-unorm',Astc4x4UnormSrgb:'astc-4x4-unorm-srgb',Astc8x8Unorm:'astc-8x8-unorm',Astc8x8UnormSrgb:'astc-8x8-unorm-srgb',Bc4RUnorm:'bc4-r-unorm',Bc5RgUnorm:'bc5-rg-unorm',Bc7RgbaUnorm:'bc7-rgba-unorm',Bc7RgbaUnormSrgb:'bc7-rgba-unorm-srgb'};return m[v.name]??v.name.toLowerCase().replace('srgb','-srgb');};
 const blockSize=name=>name.startsWith('Astc8x8')?8:name.startsWith('Astc4x4')||name.startsWith('Bc')?4:1;
 const blockBytes=name=>name==='Bc4RUnorm'?8:blockSize(name)>1?16:name==='R8Unorm'?1:name==='Rgba16Float'?8:4;
+function blockCopy(c,src,d) {
+  const block=blockSize(d.format.name),bytes=blockBytes(d.format.name),mip=c.mip??0,layer=c.layer??0;
+  const {x,y,width,height}=c.region??{x:0,y:0,...d.size};
+  const w=Math.max(1,Math.floor(d.size.width/2**mip)),h=Math.max(1,Math.floor(d.size.height/2**mip));
+  if(!(src.usage&1)||!(d.usage&2)||d.samples.tag!==1||block===1||d.usage&64||(!c.region&&d.layers>1))
+    fail('block copy usage','copy a COPY_SRC buffer to a compressed COPY_DST texture');
+  if(mip>=(d.mips??1)||layer>=Math.max(1,d.layers)||!width||!height||x+width>w||y+height>h||
+     x%block||y%block||(width%block&&x+width!==w)||(height%block&&y+height!==h))
+    fail('block copy region','align to blocks within one mip and layer');
+  const row=Math.ceil(width/block)*bytes,rows=Math.ceil(height/block),pitch=c.bytes_per_row??row,offset=c.offset??0n;
+  if(offset%BigInt(bytes)||pitch%256||pitch<row||offset+BigInt(pitch)*BigInt(rows-1)+BigInt(row)>src.size)
+    fail('block copy rows','supply a block-aligned offset and complete rows with 256-byte pitch');
+  // WebGPU addresses the physical block extent even at the last, sub-block mip.
+  c.copy={offset:number(offset),bytesPerRow:pitch,origin:{x,y,z:layer},size:{width:row/bytes*block,height:rows*block}};
+}
 const rowPitch=bytes=>Math.ceil(bytes/256)*256;
 const scalar=v=>{const b=new ArrayBuffer(4),d=new DataView(b);d.setUint32(0,v,true);return d.getFloat32(0,true);};
 const blend=b=>({srcFactor:choice(b.src),dstFactor:choice(b.dst),operation:choice(b.operation)});
@@ -386,6 +406,9 @@ export class RingDevice {
   #live(){if(this.#closed)throw Error('session released; fix: open a new session');}
   generation(){this.#live();return this.#epoch;}
   capabilities(){this.#live();return this.#caps;}
+  static {
+    if(computeCommands)this.prototype.supportsStorageWrite=function(name){this.#live();return storageWriteSupported(this.#raw,name);};
+  }
   adapter(){this.#live();const a=this.#raw.adapterInfo;return Object.fromEntries(['vendor','architecture','device','description','isFallbackAdapter'].map(k=>[k,a[k]]));}
   lost(){this.#live();return this.#loss;}
   pending(){this.#live();return !!(this.#staged||this.#waiting.length||this.#tasks.size||this.#replies.length);}
@@ -499,6 +522,9 @@ export class RingDevice {
         break;
       }
       default:if(computeCommands)switch(c.name){
+        case 'CopyBlocks':case 'CopyBlockRegion':
+          if(s.pass||s.cpass)fail('block copy inside pass');
+          get('Buffer',c.source);get('Texture',c.target);break;
         case 'CreateTextureViewMip':get('Texture',c.texture);break;
         case 'CreateComputePipeline':get('PipelineLayout',c.desc.layout);get('ShaderModule',c.desc.shader);break;
         case 'BeginComputePass':
@@ -524,10 +550,11 @@ export class RingDevice {
     }
   }
   #preflight(frame) {
-    for(const c of frame.commands)if(c)this.#preflightCommand(c,frame,frame.overlay);
-  }
-  #storage(name) {
-    if(computeCommands&&['R8Unorm','Rg16Float'].includes(name)&&!this.#raw.features?.has?.('texture-formats-tier1'))fail(`${name} storage needs texture-formats-tier1`,'use Rgba16Float, Rgba8Unorm, R32Float or R32Uint');
+    for(let i=0;i<frame.commands.length;i++)if(frame.commands[i]) {
+      frame.failedAt=i;
+      this.#preflightCommand(frame.commands[i],frame,frame.overlay);
+    }
+    frame.failedAt=undefined;
   }
   #preflightCommand(c,frame,overlay) {
       const limits=this.#raw.limits;
@@ -535,7 +562,11 @@ export class RingDevice {
       // same frame retires the handle but leaves its descriptor here.
       const desc=(kind,h)=>overlay.get(kind)?.get(h.index)?.desc??this.#lookup(kind,h).desc;
       if(c.bytes)this.#arena(frame,c.bytes);
-      if(c.source)this.#arena(frame,c.source);
+      if(c.name==='CreateShaderModule')this.#arena(frame,c.source);
+      if(computeCommands&&(c.name==='CopyBlocks'||c.name==='CopyBlockRegion'))blockCopy(c,desc('Buffer',c.source),desc('Texture',c.target));
+      if(computeCommands&&c.name==='CreateBindGroupLayout'&&!extendedStorage(this.#raw)&&
+        c.entries.some(e=>e.kind.name==='StorageTextureWriteRg16Float'||e.kind.name==='StorageTextureWriteR8Unorm'))
+        fail('storage format requires texture-formats-tier1','choose a supported storage format');
       if(c.name==='CreateRenderPipeline'){this.#arena(frame,c.desc.vertex_entry);if(c.desc.fragment_entry)this.#arena(frame,c.desc.fragment_entry);}
       if(c.name==='CreateAnisotropicSampler'){
         const d=c.desc;
@@ -548,11 +579,14 @@ export class RingDevice {
           usage&8?'vertex buffer bytes':usage&4?'index buffer bytes':
           usage&32?'storage buffer bytes':'buffer bytes');
       }
-      if(computeCommands&&c.name==='CreateBindGroupLayout')for(const e of c.entries)this.#storage(e.kind.name.split('Write')[1]);
       if(c.name==='CreateTexture'||mipCommands&&c.name==='CreateMipTexture') {
         const d=c.desc,volume=!!(d.usage&64),side=Math.max(d.size.width,d.size.height,volume?d.layers:1);
-        if(computeCommands&&d.usage&32)this.#storage(d.format.name);
-        if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||blockSize(d.format.name)>1||d.format.name==='Depth32Float'))fail('invalid volume texture');
+        const block=blockSize(d.format.name);
+        if(block>1&&(!(this.#caps&(d.format.name.startsWith('Bc')?64:32))||d.size.width%block||d.size.height%block||d.samples.tag!==1||d.usage&56))
+          fail('compressed texture descriptor','enable compression and use block-aligned single-sample dimensions');
+        if(computeCommands&&d.usage&32&&!storageWriteSupported(this.#raw,d.format.name))
+          fail(tier1StorageFormat(d.format.name)?'storage format requires texture-formats-tier1':'unsupported storage format','choose a supported storage format');
+        if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||block>1||d.format.name==='Depth32Float'))fail('invalid volume texture');
         if(mipCommands) {
           d.mips=c.levels??1;
           if(d.mips<1||d.mips>Math.floor(Math.log2(side))+1||(d.mips>1&&d.samples.tag!==1))fail('texture mip count; fix: supply a single-sample mip chain');
@@ -564,11 +598,9 @@ export class RingDevice {
       if(c.name==='WriteTexture'||(mipCommands&&c.name==='WriteTextureMip')) {
         const d=desc('Texture',c.texture),r=c.region,mip=mipCommands?(c.mip??0):0,side=n=>Math.max(1,Math.floor(n/2**mip));
         const bs=blockSize(d.format.name),bpb=blockBytes(d.format.name),row=Math.ceil(r.width/bs)*bpb,rows=Math.ceil(r.height/bs);
-        if(mipCommands&&c.name==='WriteTextureMip') {
-          if(!(d.usage&2)||d.samples.tag!==1||d.format.name==='Depth32Float')fail('texture write usage; fix: use a single sample color COPY_DST texture');
-          if(c.mip>=(d.mips??1)||c.layer>=(d.usage&64?side(d.layers):Math.max(1,d.layers))||!r.width||!r.height||r.x+r.width>side(d.size.width)||r.y+r.height>side(d.size.height))fail('texture mip bounds; fix: write inside an allocated level and layer');
-          if(c.bytes_per_row<row||c.bytes.length<c.bytes_per_row*(rows-1)+row)fail('texture mip rows; fix: supply complete rows');
-        }
+        if(!(d.usage&2)||d.samples.tag!==1||d.format.name==='Depth32Float')fail('texture write usage; fix: use a single sample color COPY_DST texture');
+        if(mip>=(d.mips??1)||c.layer>=(d.usage&64?side(d.layers):Math.max(1,d.layers))||!r.width||!r.height||r.x+r.width>side(d.size.width)||r.y+r.height>side(d.size.height))fail('texture write bounds; fix: write inside an allocated level and layer');
+        if(c.bytes_per_row<row||c.bytes.length<c.bytes_per_row*(rows-1)+row)fail('texture write rows; fix: supply complete rows');
         if(bs>1&&(r.x%bs||r.y%bs||(r.width%bs&&r.x+r.width!==side(d.size.width))||(r.height%bs&&r.y+r.height!==side(d.size.height))))fail('compressed texture write alignment; fix: align region origin and interior extent to block size');
       }
       if(c.name==='ReadTexture') {
@@ -905,6 +937,11 @@ export class RingDevice {
           }break;
         }
         default:if(computeCommands)switch(c.name){
+          case 'CopyBlocks':case 'CopyBlockRegion':{
+            const {offset,bytesPerRow,origin,size}=c.copy;
+            commandEncoder().copyBufferToTexture({buffer:get('Buffer',c.source),offset,bytesPerRow},{texture:get('Texture',c.target),...(mipCommands?{mipLevel:c.mip??0}:{}),origin},size);
+            break;
+          }
           case 'BeginComputePass':{
             const desc={};
             if(gpuTimestamps&&(this.#caps&256)){
@@ -1000,7 +1037,9 @@ export class RingDevice {
     try {
       raw=await this.#request();
       this.#live();if(this.#recovery!==attempt)throw Error('recovery cancelled; fix: recover the live session');
-      if((capabilitiesOf(raw)&this.#caps)!==this.#caps)throw Error('recovered device lacks granted capabilities; fix: open a new session');
+      if((capabilitiesOf(raw)&this.#caps)!==this.#caps||
+         (computeCommands&&extendedStorage(this.#raw)&&!extendedStorage(raw)))
+        throw Error('recovered device lacks granted capabilities; fix: open a new session');
       for(const s of this.#surfaces.values())this.#configure(raw,s.canvas,s.canvas.width,s.canvas.height,s.alphaMode);
       this.#validator?.reset(this.#epoch+1,[...this.#surfaces.keys()]);
       this.#validator?.capabilities?.(this.#caps);

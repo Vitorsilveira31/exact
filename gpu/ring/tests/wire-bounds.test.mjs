@@ -88,10 +88,10 @@ async function acceptance(row, mode, implementation = api, retained = false) {
       assert.equal(body.name, 'Committed', row.name);
       if (row.name.startsWith('read')) assert.equal(replies.find(r => r.body.name === 'Readback')?.body.bytes.length, 4);
     } else {
-      assert.equal(body.name, mode === 'bytes' ? 'Refused' : 'Fault', `${row.name}: invalid frame committed`);
+      assert.equal(body.name, 'Refused', `${row.name}: invalid frame committed`);
       assert.match(body.refusal?.reason ?? body.reason, new RegExp(`${row.expected}.*fix:`));
       assert(!calls.some(name => ['binding', 'readback', 'present', 'submit'].includes(name)), 'invalid command has no effect');
-      if (mode === 'bytes') assert.equal(calls.length, 0, 'external refusal precedes every GPU call');
+      assert.equal(calls.length, 0, 'preflight refusal precedes every GPU call');
     }
   } finally { device.free(); }
 }

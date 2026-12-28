@@ -45,9 +45,9 @@ pub(super) fn check_medium(states: &[Value]) {
     for (requested, group) in [
         (
             "medium",
-            &[opening, opened, landscape, medium, portrait, restored][..],
+            &[opening, opened, landscape, medium, portrait][..],
         ),
-        ("large", &[large, expanded][..]),
+        ("large", &[large, expanded, restored][..]),
     ] {
         for s in group {
             assert!(s["labels"].as_array().unwrap().iter().any(|label| {

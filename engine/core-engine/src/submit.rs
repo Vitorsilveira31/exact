@@ -328,7 +328,7 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Dragover => drops[1] = 1,
                 EventKind::Dragleave => drops[2] = 1,
                 EventKind::Drop => drops[3] = 1,
-                #[cfg(any(exact_host_appkit, exact_context_events))]
+                #[cfg(any(test, exact_host_appkit, exact_context_events))]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,

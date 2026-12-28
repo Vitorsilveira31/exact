@@ -16,9 +16,9 @@ objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSDictionary", "NSString", "NSError", "NSURL", "NSRunLoop", "std"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "objc2-io-surface", "MTLDrawable", "dispatch2", "MTLDevice", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder",
-    "MTLBlitCommandEncoder", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline",
+    "MTLBlitCommandEncoder", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRasterizationRate", "MTLRenderPipeline",
     "MTLComputePipeline", "MTLComputeCommandEncoder", "MTLComputePass",
-    "MTLIndirectCommandBuffer", "MTLAllocation", "MTLResource", "MTLBuffer", "MTLTexture", "MTLSampler", "MTLDepthStencil",
+    "MTLIndirectCommandBuffer", "MTLHeap", "MTLFence", "MTLResourceStateCommandEncoder", "MTLAllocation", "MTLResource", "MTLBuffer", "MTLTexture", "MTLSampler", "MTLDepthStencil",
     "MTLBinaryArchive", "MTLCounters", "MTLLibrary", "MTLFunctionConstantValues", "MTLDataType", "MTLEvent", "MTLPixelFormat", "MTLTypes", "MTLArgument",
 ] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2", "objc2-core-foundation"] }

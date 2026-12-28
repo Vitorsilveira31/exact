@@ -40,10 +40,17 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
 
 /// Whether `p` can let a tab bar turn into a sidebar.
 pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
+    uses_placement(p, "sidebar-adaptable")
+}
+
+pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
+    uses_placement(p, "sidebar")
+}
+
+fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
-        node_bindings(p, &n).any(|b| {
-            b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar-adaptable")
-        })
+        node_bindings(p, &n)
+            .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == placement))
     })
 }
 

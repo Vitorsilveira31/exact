@@ -179,14 +179,7 @@ fn validate_with<V: Validation>(
 ) -> Result<ResourceChanges, Refusal> {
     let view = TableView {
         base: table,
-        changes: ResourceChanges {
-            generation: table.generation,
-            entries: BTreeMap::new(),
-            #[cfg(debug_assertions)]
-            visited: std::cell::Cell::new(0),
-            #[cfg(debug_assertions)]
-            kept: std::cell::Cell::new(0),
-        },
+        changes: table.unchanged(),
         #[cfg(test)]
         skip_bounds: seeds.skip_bounds,
     };
@@ -657,14 +650,38 @@ impl<'a> Validator<'a> {
                 self.pass_extent = None;
                 self.pass_reads.clear();
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            CopyBlockRegion {
+                source,
+                offset,
+                bytes_per_row,
+                target,
+                region,
+                layer,
+                mip,
+            } => {
+                let format = self.write_region(target, region, *layer, *mip)?.format;
+                let row = format.row_bytes(region.width);
+                require(
+                    format.is_compressed()
+                        && offset.is_multiple_of(u64::from(format.bytes_per_block()))
+                        && bytes_per_row.is_multiple_of(256)
+                        && u64::from(*bytes_per_row) >= row,
+                    "compressed block copy requires a block-aligned offset and complete 256-byte aligned rows",
+                )?;
+                let len = u64::from(format.block_rows(region.height) - 1)
+                    * u64::from(*bytes_per_row)
+                    + row;
+                self.table
+                    .buffer(source, BufferUsage::COPY_SRC, *offset, len)?;
+            }
             CopyBlocks { source, target } => {
                 let d = self.table.texture(target)?;
                 let row = d.format.row_bytes(d.size.width);
                 require(
                     d.usage.contains(TextureUsage::COPY_DST)
                         && d.format.is_compressed()
-                        && d.layers == 1
+                        && d.shape() != TextureShape::Volume
+                        && d.array_layers() == 1
                         && d.samples == SampleCount::One
                         && row.is_multiple_of(256),
                     "invalid block copy; fix: copy to a COPY_DST compressed array of one layer whose rows are multiples of 256 bytes",

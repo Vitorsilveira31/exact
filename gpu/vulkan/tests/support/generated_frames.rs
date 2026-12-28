@@ -496,7 +496,7 @@ pub fn command_kind(c: &Command) -> &'static str {
         DrawIndexedIndirect(..) => "indexed indirect",
         MultiDrawIndirectCount(..) => "counted indirect",
         MultiDrawIndexedIndirectCount(..) => "counted indexed indirect",
-        CopyBlocks { .. } => "block copy",
+        CopyBlocks { .. } | CopyBlockRegion { .. } => "block copy",
         EndRenderPass => "end pass",
         ReadTexture { .. } => "readback",
         CopyTexture { .. } => "image copy",

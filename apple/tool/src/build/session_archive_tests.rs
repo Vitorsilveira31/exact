@@ -198,6 +198,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             live_options: false,
             search_tokens: false,
             keyboard_context: false,
+            shared_labels: false,
             suggestions: false,
             inset_clip: false,
             text_size_limit: false,
@@ -398,6 +399,24 @@ fn ibex_features_reach_the_session_through_each_package() {
 }
 
 #[test]
+fn the_session_and_image_archives_match_the_label_reader() {
+    for (name, selected) in [("", false), (r#"sharedElement="label""#, true)] {
+        let plan = contract::compile(&format!(
+            "component Search:\n  view:\n    text \"Find\" {name} -exact-layout-transition=\"300ms ease\"\n"
+        )).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for (catalogue, piece) in [("rust", "session"), ("rust-images", "images_shown")] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, piece);
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_shared_labels")),
+                selected,
+                "{piece}"
+            );
+        }
+    }
+}
+
+#[test]
 fn resident_rust_flags_match_the_uikit_host() {
     use crate::build::prebuilt::{Recipe, ResidentKind};
     for kind in [
@@ -409,6 +428,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         let recipe = Recipe::new(kind);
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
+            assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
@@ -693,9 +713,8 @@ fn popover_side_selects_the_session_publisher() {
 }
 
 #[test]
-fn popover_side_skips_uikit_menus() {
-    let menu = contract::compile(
-        r#"component App:
+fn a_named_menu_links_its_anchor_but_a_side_alone_needs_no_code() {
+    let source = r#"component App:
   state saved = false
   action save:
     saved = true
@@ -704,9 +723,24 @@ fn popover_side_skips_uikit_menus() {
       button "Actions" anchor-name="--actions" popovertarget="actions"
       column id="actions" popover="auto" role="menu" position-anchor="--actions" position-area="right span-bottom":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
-"#,
-    )
+"#;
+    let named = contract::compile(source).unwrap();
+    let warnings = crate::admit::menu_warnings(&named);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].1.contains("position-area"));
+    let row = contract::compile(&source.replace(
+        r#"button "Actions" anchor-name="--actions" popovertarget"#,
+        r#"row anchor-name="--actions" contextmenu=save contextPopover"#,
+    ))
     .unwrap();
+    assert!(crate::admit::menu_warnings(&row)
+        .iter()
+        .any(|(_, text)| text.contains("position-anchor")));
+    assert!(!crate::selection::popover_anchor(&row));
+    assert!(!crate::selection::popover_side(&row));
+    assert!(crate::selection::popover_anchor(&named));
+    assert!(crate::selection::popover_side(&named));
+    let menu = contract::compile(&source.replace(r#"position-anchor="--actions""#, "")).unwrap();
     assert!(!crate::selection::popover_side(&menu));
     assert!(!crate::selection::popover_anchor(&menu));
     let links = exact_core_link::emit_uikit(&menu, false, false, true, false).unwrap();
@@ -859,4 +893,33 @@ fn focus_listener_selects_a_session_archive() {
             );
         }
     }
+}
+
+#[test]
+fn inactive_row_skips_context_menu_actions() {
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        row contextmenu=toggle contextPopover="actions"
+      button "Show" press=toggle
+"#,
+    )
+    .unwrap();
+    assert!(crate::selection::context_menu_actions(&plan));
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let ty = builder.primitive(exact_plan::TypeKind::Bool);
+    let body = builder.constant(&exact_plan::Value::Bool(false));
+    let guard = builder.derive("#app-data-guard-false", ty, body);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.load_derive(guard);
+    let code = builder.code(asm);
+    let mut fixed = builder.finish().unwrap();
+    fixed.regions[0].subject = code;
+    fixed.validate().unwrap();
+    assert!(!crate::selection::context_menu_actions(&fixed));
 }

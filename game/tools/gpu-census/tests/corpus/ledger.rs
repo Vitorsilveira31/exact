@@ -55,6 +55,8 @@ fn group(bindings: &[BindingLayout]) -> String {
             StorageTextureWriteRgba8Unorm => "st8u",
             TextureUnfilterable => "tu",
             TextureUint => "ti",
+            #[cfg(not(target_arch = "wasm32"))]
+            StorageTextureAtomicR64Uint => "atomic64",
             Texture3d => "t3",
             Texture3dUnfilterable => "t3u",
             StorageTexture3dWriteRgba16Float => "st3d16f",

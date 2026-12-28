@@ -1,5 +1,11 @@
 use super::*;
 
+fn uikit_links(column: StyleColumn) -> exact_core_plan::Links {
+    let mut links = exact_core_link::dynamic(column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    links
+}
+
 #[test]
 fn file_listeners_and_switch_press_need_no_carried_properties() {
     let plan = contract::compile(
@@ -19,7 +25,7 @@ fn file_listeners_and_switch_press_need_no_carried_properties() {
     )
     .unwrap();
     let column = StyleColumn::Ios;
-    let mut links = exact_core_link::dynamic(column);
+    let mut links = uikit_links(column);
     links.columns = None;
     let host = HostInputs {
         viewport: exact_engine_api::DEFAULT_VIEWPORT,
@@ -75,16 +81,13 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
         input type="file" accept="image/*" multiple input=preview change=picked cancel=cancelled error=failed aria-label="Choose Photos" testId="files"
       text log testId="log"
 "#).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(FixedMeasure),
-            column: StyleColumn::Ios,
-        },
-    )
-    .unwrap();
+    let column = StyleColumn::Ios;
+    let host = HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(FixedMeasure),
+        column,
+    };
+    let mut engine = CoreEngine::selected(plan, 1, host, uikit_links(column)).unwrap();
     let identity = engine.shown_identity();
     let mut scene = Snapshot::default();
     engine.open("/").unwrap();

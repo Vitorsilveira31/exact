@@ -52,6 +52,7 @@ fn system(interface: &gio::Settings) -> System {
         dark: interface.string("color-scheme") == "prefer-dark",
         accent: named.and_then(|name| accent(&name)),
         reduced: has("enable-animations") && !interface.boolean("enable-animations"),
+        pointers: 0,
     }
 }
 

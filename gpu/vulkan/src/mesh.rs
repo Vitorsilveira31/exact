@@ -1,6 +1,27 @@
 //! Application-owned replacement for a portable indirect vertex pipeline.
 use ash::vk;
-use exact_gpu_device::{BindingKind, BindingLayout, Stages};
+use exact_gpu_device::{Binding, BindingKind, BindingLayout, BindingResource, ShaderKey, Stages};
+
+/// The draw and its grid producer may live in different portable modules.
+#[derive(Clone, Copy)]
+pub(crate) struct MeshSelection {
+    pub program: &'static MeshProgram,
+    pub keys: Option<(ShaderKey, ShaderKey)>,
+}
+
+impl MeshSelection {
+    pub fn draw(self, key: ShaderKey) -> Option<&'static MeshProgram> {
+        self.keys
+            .is_none_or(|(draw, _)| key == draw)
+            .then_some(self.program)
+    }
+
+    pub fn producer(self, key: ShaderKey, name: &[u8]) -> Option<&'static [u8]> {
+        let (from, to) = self.program.compute?;
+        (self.keys.is_none_or(|(_, compute)| key == compute) && name == from.as_bytes())
+            .then_some(to.as_bytes())
+    }
+}
 
 /// One SPIR-V module with a `main` entry, its local size and maximum grid.
 /// For meshes launched by a task, the grid is the largest per-task emission.
@@ -21,6 +42,21 @@ pub struct MeshWindow {
 }
 
 impl MeshWindow {
+    pub(crate) fn resolve(self, entries: &[Binding]) -> Result<(u32, u64, u64), &'static str> {
+        let Some(BindingResource::Buffer(h, offset, size)) = entries
+            .iter()
+            .find(|e| e.binding == self.binding)
+            .map(|e| &e.resource)
+        else {
+            return Err("mesh storage source missing");
+        };
+        let length = self.range(*size).ok_or("mesh window outside bound slice")?;
+        let start = offset
+            .checked_add(self.offset)
+            .ok_or("mesh window offset overflow")?;
+        Ok((h.index, start, length))
+    }
+
     pub(crate) fn range(self, size: u64) -> Option<u64> {
         let available = size.checked_sub(self.offset)?;
         let length = self.length.unwrap_or(available);
@@ -153,9 +189,9 @@ impl MeshProgram {
         features.mesh_shader != 0
             && !self.vertex.is_empty()
             && self.grid_offset.is_multiple_of(4)
-            && self
-                .compute
-                .is_none_or(|(a, b)| !a.is_empty() && !b.is_empty() && a != b)
+            && self.compute.is_none_or(|(a, b)| {
+                !a.is_empty() && !b.is_empty() && !a.contains('\0') && !b.contains('\0') && a != b
+            })
             && self.fragment.is_none_or(module)
             && module(self.mesh.spirv)
             && fits(

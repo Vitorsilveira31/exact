@@ -1,0 +1,11 @@
+component Readout:
+  state goal = 99
+  action more:
+    goal = goal + 1
+  action less:
+    goal = goal - 1
+  view:
+    row gap=8:
+      text `${goal}` aria-label=`Goal ${goal}` font-variant-numeric="tabular-nums" -exact-content-transition="numeric" testId="goal"
+      button "Increase" press=more testId="more"
+      button "Decrease" press=less testId="less"

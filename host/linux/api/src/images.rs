@@ -370,6 +370,11 @@ impl Images {
         } else if direct && read_url(value) {
             self.urls.insert(value.to_owned());
         } else {
+            if value.starts_with("symbol:") {
+                return Err(format!(
+                    "unsupported Linux Image source {value:?}. Use a portable symbol or text."
+                ));
+            }
             return Err(format!("unsupported Linux Image source {value:?}"));
         }
         Ok(())

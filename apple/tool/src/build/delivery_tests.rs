@@ -982,6 +982,25 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
 }
 
 #[test]
+fn an_ios_update_keeps_the_placed_sheet_at_its_installed_route_number() {
+    let source = ROUTES
+        .replace(" split Home width=240 minWidth=600", "")
+        .replace(
+            r#"detents="medium,large" sizing="form" width=420 undimmed="medium""#,
+            r#"-exact-sheet-placement="leading""#,
+        );
+    let installed = ios_needs(&contract::compile(&source).unwrap());
+    let above = source.replace("    draft", "    info \"/info\"\n    draft")
+        + "component Info:\n  view:\n    text \"Info\"\n";
+    let after = contract::compile(&above).unwrap();
+    let refused = stage(&installed, &after, ios_needs(&after));
+    assert!(
+        refused.contains("route settings, which only a new binary can change"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn an_ios_update_keeps_the_route_settings_of_the_installed_app() {
     let before = contract::compile(ROUTES).unwrap();
     let installed = ios_needs(&before);

@@ -10,6 +10,10 @@ pub(crate) struct WindowFacts {
     /// The desktop asks for dark windows, whatever scheme the app chose for itself.
     pub dark: bool,
     pub reduced: bool,
+    /// The bits of `exact_plan::pointers`; none when the desktop names no device.
+    pub pointers: u32,
+    /// How far the window has scrolled its page to the right and down.
+    pub page: [f32; 2],
 }
 
 #[cfg(any(feature = "desktop", feature = "frames"))]
@@ -17,15 +21,18 @@ impl WindowFacts {
     /// The preferences to give an engine that has `now`; none when it knows these facts already.
     pub fn news(self, now: u32) -> Option<u32> {
         // The bits of `exact_plan`'s viewport preferences. `fullscreen` is display mode 2.
-        const MASK: u32 = 1 | 1 << 4 | 7 << 11;
-        let facts =
-            u32::from(self.reduced) | u32::from(self.dark) << 4 | u32::from(self.full) << 12;
+        const MASK: u32 = 1 | 1 << 4 | 7 << 11 | exact_plan::pointers::ALL;
+        let facts = u32::from(self.reduced)
+            | u32::from(self.dark) << 4
+            | u32::from(self.full) << 12
+            | self.pointers;
         (now & MASK != facts).then_some(now & !MASK | facts)
     }
 
     /// Whether the collection's engine learned something, and must settle.
     #[cfg(feature = "origin")]
     pub fn tell(self, engine: &mut exact_engine_origin::Collecting) -> bool {
+        engine.engine_mut().scroll_page(self.page);
         let now = engine.engine().viewport_sample().preferences;
         // `measured` runs the replies that wait, so only a caller that settles may call it.
         let news = self.news(now);
@@ -75,6 +82,7 @@ impl<
     /// Answer `exactViewport()` and the media queries of the app's styles.
     #[cfg(feature = "desktop")]
     pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        self.engine.scroll_page(facts.page);
         let now = self.engine.viewport_sample().preferences;
         let Some(next) = facts.news(now) else {
             return Ok(());

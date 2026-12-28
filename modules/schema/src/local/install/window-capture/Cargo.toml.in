@@ -9,6 +9,14 @@ path = "lib.rs"
 
 [features]
 default = []
+audio = [
+    "dep:windows-core",
+    "windows/Win32_Media_Audio",
+    "windows/Win32_Security",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_Threading",
+    "windows/Win32_System_Variant",
+]
 hevc = [
     "windows/Win32_Media_MediaFoundation",
     "windows/Win32_System_Com",
@@ -17,6 +25,7 @@ hevc = [
 ]
 
 [target.'cfg(windows)'.dependencies]
+windows-core = { version = "0.62.2", optional = true }
 windows = { version = "0.62.2", features = [
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",

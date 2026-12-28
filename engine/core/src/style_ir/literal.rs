@@ -479,6 +479,10 @@ pub fn value_in(
         (P::ASPECT_RATIO, Literal::Str(s)) => aspect_ratio(s),
         (P::OVERFLOW_WRAP, Literal::Str(s)) => keyword(s, &["normal", "break-word", "anywhere"]),
         (P::HYPHENS, Literal::Str(s)) => keyword(s, &["none", "manual", "auto"]),
+        #[cfg(exact_numerals)]
+        (P::CONTENT_TRANSITION, Literal::Str(s)) => {
+            keyword(s, &["none", "numeric", "numeric-countdown"])
+        }
         (P::TEXT_BOX_TRIM, Literal::Str(s)) => {
             keyword(s, &["none", "trim-start", "trim-end", "trim-both"])
         }

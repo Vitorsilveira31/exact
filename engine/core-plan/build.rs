@@ -98,13 +98,14 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let [inline, grid_rows, order, text_fit, face_options, text_limit, decoration_ink] = product::style_readers();
+            let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink] = product::style_readers();
             StyleId::ALL.into_iter()
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| text_fit || *id != StyleId::Fit)
                 .filter(|id| face_options || !FACE_OPTIONS.contains(id))
                 .filter(|id| text_limit || *id != StyleId::MaxTextSize)
+                .filter(|id| numerals || *id != StyleId::ContentTransition)
                 .filter(|id| decoration_ink || *id != StyleId::TextDecorationColor)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
@@ -201,6 +202,7 @@ macro_rules! admission {
                 && (text_fit || $key != "style.fit")
                 && (face_options || !matches!($key, "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"))
                 && (text_limit || $key != "style.max_text_size")
+                && (styles.contains(&StyleId::ContentTransition) || $key != "style.content_transition")
                 && (decoration_ink || $key != "style.text_decoration_color")
                 && (image_nodes || $key != "node.Image")
                 && (vectors && !host_tool || $key != "style.transform")
@@ -415,6 +417,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_point_reads)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");

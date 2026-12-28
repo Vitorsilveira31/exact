@@ -69,7 +69,7 @@ pub struct DevelopmentLaunch {
 }
 
 /// Whether an action can read from the last layout at all, and whether it can read the
-/// language around an element or the numbers of a scroller.
+/// language around an element, the numbers of a scroller or the boxes under a point.
 #[cfg(not(exact_core_no_std))]
 #[derive(Clone, Copy, Default)]
 pub struct LayoutReads {
@@ -77,6 +77,8 @@ pub struct LayoutReads {
     pub langs: bool,
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
     pub scrollers: bool,
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub points: bool,
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -84,12 +86,17 @@ impl LayoutReads {
     pub(super) fn of(used: &crate::Counts) -> Self {
         let langs = used.contains_key("stdlib.langOf");
         let reads = ["frame", "measure", "rangeFrame", "scrollMetrics"];
+        let points = crate::support::POINT_KEYS
+            .iter()
+            .any(|key| used.contains_key(*key));
         let mut names = used.keys().filter_map(|key| key.strip_prefix("stdlib."));
         Self {
-            any: langs || names.any(|name| reads.contains(&name)),
+            any: langs || points || names.any(|name| reads.contains(&name)),
             langs,
             #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
             scrollers: used.contains_key("stdlib.scrollMetrics"),
+            #[cfg(any(exact_point_reads, not(exact_core_product)))]
+            points,
         }
     }
 }

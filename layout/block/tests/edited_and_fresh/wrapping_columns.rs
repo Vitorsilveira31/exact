@@ -675,3 +675,48 @@ fn an_item_wider_than_its_wrapping_column_keeps_its_width_under_a_maximum_height
     ];
     assert_widths(&page, &edits, 3, &[82.; 3]);
 }
+
+/// A percentage height is nothing until the wrapping column has its content height, 30 px or 50 px,
+/// and then breaks its line: the column around it is 78 px high and as wide as its content. The
+/// widths are Chromium's. Firefox gives the column of two lines the 50 px of its second one.
+#[test]
+fn a_percentage_height_breaks_a_column_at_its_content_height() {
+    let start = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..column()
+    };
+    let high = |s: BoxStyle| BoxStyle {
+        size: [LengthValue::Auto, px(78.)],
+        ..s
+    };
+    let wraps = as_wide_as_its_content(FlexWrap::Wrap);
+    let at_start = BoxStyle {
+        align_self: AlignSelf::FlexStart,
+        ..wraps.clone()
+    };
+    let flex = style(Display::Flex);
+    for (row, around, wraps, inside) in [
+        (high(flex.clone()), start.clone(), wraps.clone(), vec![]),
+        (
+            high(flex.clone()),
+            start.clone(),
+            wraps.clone(),
+            vec![rigid(20., 20.)],
+        ),
+        (high(flex.clone()), column(), at_start, vec![]),
+        (flex, high(start), wraps, vec![]),
+    ] {
+        let second = |height| BoxStyle {
+            size: [px(50.), height],
+            ..style(Display::Block)
+        };
+        let items = vec![
+            rigid(10., 30.),
+            node(second(LengthValue::Percent(0.5)), inside),
+        ];
+        let around = node(around, vec![rigid(120., 16.), node(wraps, items)]);
+        let page = node(row, vec![around]);
+        let edits = [px(30.), LengthValue::Percent(0.5)].map(|h| Edit::Style(5, second(h)));
+        assert_widths(&page, &edits, 3, &[60., 50., 60.]);
+    }
+}

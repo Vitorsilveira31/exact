@@ -45,7 +45,7 @@ routes nav:
       page-cover "/safe-areas/sheet-page/sheet" modal sizing="page" detents="large"
     sheet-detents "/safe-areas/sheet-detents":
       custom-cover "/safe-areas/sheet-detents/sheet" modal detents="300 large" undimmed="300" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true
-      medium-cover "/safe-areas/sheet-detents/medium" modal detents="medium large" edgeAttached=true
+      medium-cover "/safe-areas/sheet-detents/medium" modal detents="medium large" -exact-sheet-placement="trailing" edgeAttached=true
     sheet-fitted "/safe-areas/sheet-fitted":
       fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":

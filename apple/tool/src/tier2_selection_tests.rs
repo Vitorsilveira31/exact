@@ -547,6 +547,10 @@ fn paragraph_styles_follow_the_call_that_supplied_each_fill() {
     for (style, key) in [
         (r#"hyphens="auto""#, "hyphens"),
         (r#"text-box-trim="trim-start""#, "text_box_trim"),
+        (
+            r#"-exact-content-transition="numeric""#,
+            "content_transition",
+        ),
     ] {
         let mut plan = contract::compile(&format!(
             r#"component App:

@@ -89,6 +89,8 @@ int32_t exact_sdui_remote_get_island_number(const ExactSduiHost *host, uint32_t 
 
 int32_t exact_sdui_open_artifact_sheet(ExactSduiHost *host, const uint8_t *id_ptr, size_t id_len,
                                        bool large_detent);
+int32_t exact_sdui_receive_artifact_event(const ExactSduiHost *host, const uint8_t *text_ptr,
+                                          size_t text_len, bool user_gesture);
 int32_t exact_sdui_dismiss_artifact_sheet(ExactSduiHost *host);
 int32_t exact_sdui_copy_last_texts_json(const ExactSduiHost *host, uint8_t *out_ptr, size_t out_cap,
                                         size_t *out_len);

@@ -120,7 +120,7 @@ extension MacMenuHost {
         watchMacListMenu(self, menu, row.nodeId)
         changed = true
       }
-      if item.title != row.title { item.title = row.title }
+      row.applyLabel(item)
       let help = macAdvisoryTitle(snapshot, row.nodeId)
       if item.toolTip != help { item.toolTip = help }
       let enabled =

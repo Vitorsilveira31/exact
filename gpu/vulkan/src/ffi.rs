@@ -39,6 +39,7 @@ pub(crate) use pipelines::{Compiler, Dealt, Made};
 pub(crate) use present_draw::{PresentDrawer, PresentRotation, PresentTransient};
 #[cfg(test)]
 pub(crate) mod model;
+mod rate;
 mod render_pass;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
 mod reopen;
@@ -82,7 +83,8 @@ pub(super) type Result<T> = std::result::Result<T, vk::Result>;
 pub(super) type Diagnostics = Mutex<Vec<String>>;
 
 struct Instance {
-    program: Option<&'static crate::MeshProgram>,
+    rate_entry: Option<&'static str>,
+    program: Option<crate::mesh::MeshSelection>,
     #[cfg(feature = "runtime-creation")]
     external: bool,
     api: u32,
@@ -298,6 +300,7 @@ impl Instance {
             !m.contains("BestPractices-vkCreateInstance-specialuse-extension-debugging")
         });
         let mut instance = Self {
+            rate_entry: None,
             program: None,
             #[cfg(feature = "runtime-creation")]
             external: provider.is_some(),
@@ -356,6 +359,8 @@ pub(super) struct Context {
     instance: Rc<Instance>,
     idle_wait: RefCell<Option<std::sync::mpsc::Receiver<Result<()>>>>,
     pub native_loss: std::cell::Cell<bool>,
+    /// A sparse bind has no completion evidence or covering submission yet.
+    pub sparse_bind_pending: std::cell::Cell<bool>,
     physical: vk::PhysicalDevice,
     wsi: Option<swapchain::Wsi>,
     queue: vk::Queue,
@@ -369,7 +374,10 @@ pub(super) struct Context {
     counted: Option<khr::draw_indirect_count::Device>,
     pub(crate) mesh_api: Option<ext::mesh_shader::Device>,
     pub profile: Profile,
+    rate_2x2: bool,
+    pub visibility: crate::VisibilityReduction,
     pub sampled_indexing: bool,
+    pub sparse_depth: Option<exact_gpu_device::Size>,
     pub extended_storage: bool,
     pub properties: vk::PhysicalDeviceProperties,
     pub max_buffer_size: u64,
@@ -578,9 +586,13 @@ impl Context {
             extensions,
             idle_wait: Default::default(),
             native_loss: Default::default(),
+            sparse_bind_pending: Default::default(),
             physical: a.physical,
             profile: a.profile,
+            rate_2x2: a.rate_2x2,
+            visibility: a.visibility,
             sampled_indexing: a.sampled_indexing,
+            sparse_depth: a.sparse_depth,
             extended_storage: a.extended_storage,
             properties: a.properties,
             max_buffer_size: a.max_buffer_size,
@@ -741,16 +753,10 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
     /// types for the supplied IDs. The specialized module must remain valid.
     pub unsafe fn register_specialized(
         &mut self,
-        mut artifact: exact_gpu_manifest::vulkan::BakedVulkanShader,
+        artifact: exact_gpu_manifest::vulkan::BakedVulkanShader,
         constants: &exact_gpu_manifest::PipelineConstants,
     ) -> std::result::Result<(), String> {
-        artifact.verify()?;
-        artifact.reflection.key = constants.key(artifact.reflection.key);
-        artifact.manifest_sha256 = artifact.digest();
-        self.install(
-            vec![artifact],
-            crate::resources::Specialization::new(constants),
-        )
+        self.specialize(artifact, constants)
     }
 
     /// Registers the validated artifact identified by an independent build-time pin.

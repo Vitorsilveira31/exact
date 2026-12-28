@@ -224,6 +224,30 @@ fn three_present_contracts_validate_without_gpu_objects() {
         ResourceTable::new(1, Capabilities::default()).with_adapter(image.adapter.clone());
     table.attach(SurfaceId(0));
     assert!(validate(&frame, &table).is_ok());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut atomic = image.clone();
+        atomic.format = Format::R64Uint;
+        let frame = Frame {
+            bytes: vec![],
+            commands: vec![
+                Command::CreateTexture(
+                    h,
+                    TextureDesc {
+                        size: atomic.size,
+                        format: atomic.format,
+                        usage: TextureUsage::STORAGE_BINDING,
+                        samples: SampleCount::One,
+                        layers: 0,
+                    },
+                ),
+                Command::Present {
+                    target: PresentTarget::CompletedImage(atomic),
+                },
+            ],
+        };
+        refusal(&frame, &table, 1, "present format");
+    }
     let mut wrong_adapter = image.clone();
     wrong_adapter.adapter.vendor = 1;
     frame.commands[6] = Command::Present {

@@ -1147,6 +1147,28 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
 }
 
 #[test]
+fn shared_labels_need_both_a_name_and_a_layout_transition() {
+    for name in ["", r#"sharedElement="label""#] {
+        for timing in ["", r#"-exact-layout-transition="300ms ease""#] {
+            let plan = contract::compile(&format!(
+                "component Search:\n  view:\n    text \"Find\" {name} {timing}\n"
+            ))
+            .unwrap();
+            let mut hooks = super::super::SwiftHooks {
+                uses_transform: crate::selection::uses_box_transforms(&plan),
+                ..Default::default()
+            };
+            let mut sources = Vec::new();
+            attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
+                !name.is_empty() && !timing.is_empty()
+            );
+        }
+    }
+}
+
+#[test]
 fn only_an_accent_that_follows_a_dial_links_the_windows_accent() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");

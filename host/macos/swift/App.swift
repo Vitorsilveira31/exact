@@ -205,7 +205,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     refuseMacFlags()
     installSigtermHandler()
     guard launchParts.start() else { refuseLaunch() }
-    if !macAccessory {
+    if macAutomatic && !ExactWindow.headless { watchMacActivation() }
+    if !macAccessory || macAutomatic {
       installStandardMenuBar()
       installMacDocumentCommands()
     }
@@ -377,11 +378,17 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 }
 @inline(__always) private func addMacSidebarCommand<T>(to _: T) {}
 
+@MainActor func showMacDocument(_ document: NSDocument) {
+  document.showWindows()
+  if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
+}
+
 @MainActor func showMacWindow(_ window: ExactWindow) {
   clearMacReopen(window)
   guard !ExactWindow.headless else { return }
   if window.isMiniaturized { window.deminiaturize(nil) }
   window.makeKeyAndOrderFront(nil)
+  if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
 

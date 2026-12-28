@@ -1157,6 +1157,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScreenTurnStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PointersStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanonicalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))

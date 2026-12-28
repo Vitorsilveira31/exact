@@ -839,9 +839,15 @@ final class NavigationChecks {
     let medium = geometry[0]["container"] as! CGFloat
     let height = page.view.bounds.height
     let sizeMatches = large ? height > medium + 50 : abs(height - medium) < 0.5
+    let automatic: Bool
+    if #available(iOS 27.0, *) {
+      automatic = sheet.preferredPlacement == .automatic
+    } else {
+      automatic = true
+    }
     check(
-      sizeMatches && sheet.selectedDetentIdentifier == (large ? .large : .medium),
-      "sheet height \(height), medium \(medium), selected \(String(describing: sheet.selectedDetentIdentifier))"
+      automatic && sizeMatches && sheet.selectedDetentIdentifier == (large ? .large : .medium),
+      "automatic placement \(automatic), sheet height \(height), medium \(medium), selected \(String(describing: sheet.selectedDetentIdentifier))"
     )
   }
   private func sheetReading(_ host: SessionView, _ sample: String) {

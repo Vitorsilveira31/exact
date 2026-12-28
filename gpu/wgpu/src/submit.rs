@@ -59,26 +59,33 @@ impl WgpuDevice {
     pub(crate) fn check_limits(&self, frame: &Frame, limits: &wgpu::Limits) -> Result<(), Refusal> {
         let max_bytes = limits.max_buffer_size;
         let mut textures = BTreeMap::new();
-        let extended = || {
-            self.raw
-                .features()
-                .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-        };
         for (index, c) in frame.commands.iter().enumerate() {
             let refused = match c {
                 #[cfg(not(target_arch = "wasm32"))]
-                Command::CopyBlocks { .. } => Some("block copies require native Metal or Vulkan; fix: upload the blocks with WriteTexture".into()),
+                Command::CreateTexture(_, d) | Command::CreateMipTexture(_, d, _) if d.format.is_atomic_image() => Some("R64Uint requires native Vulkan; fix: keep the keys in a storage buffer".into()),
+                #[cfg(not(target_arch = "wasm32"))]
+                Command::CreateBindGroupLayout(_, entries) if entries.iter().any(|b| b.kind == BindingKind::StorageTextureAtomicR64Uint) =>
+                    Some("64-bit image atomics require native Vulkan; fix: keep the keys in a storage buffer".into()),
+                Command::CreateTexture(_,d) | Command::CreateMipTexture(_,d,_)
+                    if d.usage.contains(TextureUsage::STORAGE_BINDING) && !self.supports_storage_write(d.format) =>
+                    Some(outside_core(d.format)),
                 Command::CreateBindGroupLayout(_, entries) if entries.iter().any(|b| b.kind == BindingKind::TextureHeap) =>
                     Some("texture heaps require native Metal or Vulkan; fix: bind each texture array on its own".into()),
-                Command::CreateBindGroupLayout(_, entries) => entries
-                    .iter()
-                    .find_map(|b| match b.kind {
-                        BindingKind::StorageTextureWriteR8Unorm => Some(Format::R8Unorm),
-                        BindingKind::StorageTextureWriteRg16Float => Some(Format::Rg16Float),
-                        _ => None,
-                    })
-                    .filter(|_| !extended())
+                Command::CreateBindGroupLayout(_, entries) => entries.iter()
+                    .filter_map(|b| b.kind.storage_format())
+                    .find(|&f| !self.supports_storage_write(f))
                     .map(outside_core),
+                // Native storage grants enable adapter-specific format features globally.
+                // Keep color attachments within the browser contract.
+                Command::CreateRenderPipeline(_, d) if d.targets.iter().any(|t|
+                    t.blend.is_some() && matches!(t.format, Format::R32Float | Format::R32Uint)) =>
+                    Some("unsupported color blending; fix: disable blending or choose a blendable format".into()),
+                Command::CreateRenderPipeline(_, d) if d.samples == SampleCount::Four
+                    && d.targets.iter().any(|t| t.format == Format::R32Uint) =>
+                    Some("R32Uint multisampling; fix: use a single sample".into()),
+                Command::CreateTexture(_, d) | Command::CreateMipTexture(_, d, _)
+                    if d.format == Format::R32Uint && d.samples == SampleCount::Four =>
+                    Some("R32Uint multisampling; fix: use a single sample".into()),
                 Command::CreateBuffer(_, d) => (d.size > max_bytes).then(|| {
                     format!(
                         "{} of {} bytes exceeds the device's limit of {max_bytes} bytes; fix: put at most {max_bytes} bytes in one buffer, counting everything that shares it",
@@ -93,15 +100,6 @@ impl WgpuDevice {
                 }),
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
                     textures.insert(h.index, d);
-                    if d.usage.contains(TextureUsage::STORAGE_BINDING)
-                        && matches!(d.format, Format::R8Unorm | Format::Rg16Float)
-                        && !extended()
-                    {
-                        return Err(Refusal {
-                            command_index: index as u32,
-                            reason: outside_core(d.format),
-                        });
-                    }
                     let limit = limits.max_texture_array_layers;
                     if d.array_layers() > limit {
                         return Err(Refusal {
@@ -556,6 +554,29 @@ impl WgpuDevice {
                     .push((self.current, start as u32, Box::pin(scope.pop())));
                 self.park_pass_encoder(&mut encoder, batch_start, enc);
                 i += len + 1;
+            } else if matches!(
+                frame.commands[i],
+                Command::CopyBlocks { .. } | Command::CopyBlockRegion { .. }
+            ) {
+                // Buffer copies are ordered in the encoder. Queue writes still
+                // flush the batch before changing any source data.
+                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                let (batch_start, mut enc) = self.open_pass_encoder(&mut encoder, start as u32);
+                // One recording scope for the run, plus the existing scope around
+                // finish() for errors deferred by native encoders.
+                loop {
+                    self.copy_blocks(&mut enc, &frame.commands[i]);
+                    if !matches!(
+                        frame.commands.get(i + 1),
+                        Some(Command::CopyBlocks { .. } | Command::CopyBlockRegion { .. })
+                    ) {
+                        break;
+                    }
+                    i += 1;
+                }
+                self.errors
+                    .push((self.current, start as u32, Box::pin(scope.pop())));
+                self.park_pass_encoder(&mut encoder, batch_start, enc);
             } else if matches!(frame.commands[i], Command::Destroy(_, _)) {
                 // Resources::remove drops wgpu handles without calling Buffer::destroy or
                 // Texture::destroy; recorded passes retain references until submit. If remove

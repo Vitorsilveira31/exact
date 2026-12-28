@@ -1,0 +1,54 @@
+type Deck = { id: string, name: string }
+
+routes nav:
+  tab library "/":
+    deck "/deck/:id"
+    create "/new" modal
+  tab review "/review"
+
+component App:
+  state extra = false
+  state renamed = false
+  state actions = 0
+  derive birds = Deck(id="42", name=(renamed ? "Bird calls" : "Birds"))
+  derive decks = extra ? [Deck(id="21", name="Trees"), birds] : [birds]
+  action insert:
+    extra = true
+  action rename:
+    renamed = true
+  action newDeck:
+    actions = actions + 1
+    nav = push(nav, path("create"))
+  action cancel:
+    nav = back(nav)
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    let opened = open(nav, url)
+    nav = opened.tab == nav.tab ? go(nav, url) : opened
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0:
+                text e.url
+                if e.name == "create":
+                  text `New Deck ${actions}` testId="count"
+                  button "Cancel" press=cancel testId="cancel"
+                if e.name == "deck":
+                  button "Insert" press=insert testId="insert"
+                  button "Rename" press=rename testId="rename"
+      column toolbarPlacement="sidebar":
+        section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
+          for d in decks key=d.id:
+            link d.name href=path("deck", d.id) testId=`deck-${d.id}`
+          button "New Deck" press=newDeck testId="new"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review"):
+          image "symbol:checkmark"
+          text "Review"

@@ -1099,6 +1099,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 conditional_pan: false,
                 slider_limits: false,
                 keyboard_context: false,
+                shared_labels: false,
                 suggestions: false,
             },
             &Default::default(),

@@ -14,7 +14,7 @@ use crate::runtime::{
 use crate::scene_project::{push_json_str, ProjectedScene};
 use crate::slot_delta::RecordedScene;
 use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota};
-use exact_pkg_webview::artifact_jail::{ArtifactSessionController, SheetDetent};
+use exact_pkg_webview::artifact_jail::{ArtifactJailError, ArtifactSessionController, SheetDetent};
 use exact_sdui_wire::{encode_length_prefixed_event, ScalarValue, WireError, MAX_STRING_BYTES};
 use std::cell::OnceCell;
 use std::collections::btree_map::Entry;
@@ -1041,6 +1041,34 @@ pub unsafe extern "C" fn exact_sdui_open_artifact_sheet(
         };
         h.artifact_ctl.open_detent_sheet(id, detent);
         SDUI_OK
+    })
+}
+
+/// Whether the app may hear a text of the open artifact (`LLP 1020` §3).
+///
+/// # Safety
+/// `host` must be a valid `ExactSduiHost` pointer; `text_ptr..text_ptr+text_len` must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_receive_artifact_event(
+    host: *const ExactSduiHost,
+    text_ptr: *const u8,
+    text_len: usize,
+    user_gesture: bool,
+) -> i32 {
+    ffi_guard_i32(|| {
+        let Some(h) = (unsafe { host.as_ref() }) else {
+            return SDUI_ERR_INVALID_ARG;
+        };
+        let Some(text) = (unsafe { read_str(text_ptr, text_len) }) else {
+            return SDUI_ERR_INVALID_DATA;
+        };
+        match h.artifact_ctl.receive_widget_event(text, user_gesture) {
+            Ok(()) => SDUI_OK,
+            Err(ArtifactJailError::MissingUserGesture) => SDUI_ERR_PROFILE_MISMATCH,
+            Err(ArtifactJailError::DisallowedAction(_)) => SDUI_ERR_INVALID_ARG,
+            Err(ArtifactJailError::PayloadTooLarge) => SDUI_ERR_BUDGET_EXCEEDED,
+            Err(_) => SDUI_ERR_INVALID_DATA,
+        }
     })
 }
 

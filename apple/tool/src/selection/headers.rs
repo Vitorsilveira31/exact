@@ -72,6 +72,9 @@ pub(super) fn added_page(plan: &Plan, page: NodesId) -> bool {
 
 /// Whether UIKit presents a page with a header or a bottom toolbar, which its bars show.
 pub(crate) fn presented(plan: &Plan) -> bool {
+    if plan.router.is_none() {
+        return false;
+    }
     // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
     let root = |node: &NodesRow| has_prop(plan, node, PropId::NavigationBack);
     let mut cache = ComponentCache::default();

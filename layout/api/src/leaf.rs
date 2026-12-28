@@ -11,7 +11,9 @@ pub use memo::measure_leaf_over;
 mod metrics;
 use memo::*;
 pub use metrics::*;
-pub use simple::{is_absolute_image_of_given_size, is_simple_leaf, measure_simple_leaf};
+pub use simple::{
+    is_absolute_image_of_given_size, is_image_of_given_width, is_simple_leaf, measure_simple_leaf,
+};
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;

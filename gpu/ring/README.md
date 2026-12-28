@@ -76,6 +76,10 @@ cover shader repair, indexed strips, multisample resolve, depth-only rendering,
 upload views and WebGPU call counts. Hardware is required; fallback adapters are
 refused. Safari and Firefox are outside this check.
 
+The release build minifies the executor with the pinned Bun version. It keeps
+the command reader and reply schema as separate imports and ships the smaller
+gzip candidate. Development uses the original source.
+
 The thresholds are 43,500 gzip bytes, ring CPU no greater than wasm for
 steady and 2,000-draw frames, and zero binding-generator steps. The block
 measurement warms 100 frames and interleaves 40 blocks of 50 submissions in
@@ -104,7 +108,7 @@ status. Earlier measurements remain in their original files; the fixes are
 recorded in `measurement-fix1.json` and `measurement-fix2.json` beside them in `measurement-blocks.md`.
 
 The byte bar was 40,000 before the ring had compute passes, pass times, block
-textures and device capabilities. Its files now take 42,938 bytes, against
+textures and device capabilities. The earlier measurement recorded 42,938 bytes, against
 192,656 for the first wasm path. The sum counts loose files with every optional
 part: compute is 1,383 of them and pass times are 1,118. A game pays for neither
 unless it uses them, because `game/web/build.mjs` removes both. Bundled and

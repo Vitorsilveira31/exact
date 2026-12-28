@@ -33,6 +33,8 @@ mod grid_heights;
 mod grid_placement;
 #[path = "cold_and_general/grids_in_rows.rs"]
 mod grids_in_rows;
+#[path = "cold_and_general/image_cells.rs"]
+mod image_cells;
 #[path = "cold_and_general/image_widths.rs"]
 mod image_widths;
 #[path = "cold_and_general/implicit_column.rs"]

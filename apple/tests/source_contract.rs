@@ -44,6 +44,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "panes",
     "pointer",
     "press",
+    "quick-actions",
     "reader",
     "reveal",
     "scroll",

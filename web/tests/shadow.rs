@@ -497,6 +497,11 @@ fn live_clip_validates_each_shape_before_publication() {
 fn unsupported_paint_shapes_are_located_in_both_profiles() {
     for (attribute, value, reason) in [
         (
+            "-exact-content-transition",
+            "numeric",
+            "Use font-variant-numeric=\"tabular-nums\"",
+        ),
+        (
             "shape-outside",
             "circle(25%)",
             "cannot emit the shape_outside style",

@@ -9,18 +9,20 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
     let (header, swift) = exact_scene::ADMISSION_HEADERS[0];
     fs::write(dir.path().join("Scene.h"), header).unwrap();
     fs::write(dir.path().join("Scene.swift"), swift).unwrap();
-    let reader = fs::read_to_string(root().join("apple/gradient/BackgroundLayers.swift")).unwrap();
+    let sources = ["NativeGradient.swift", "BackgroundLayers.swift"];
+    let readers =
+        sources.map(|name| fs::read_to_string(root().join("apple/gradient").join(name)).unwrap());
     let cases = [
         ("", "", ""),
         (
-            "row.radial & 1 == 0",
+            "row.radial >> index & 1 == 0",
             "true",
             "100x60 colours, 160x60 colours",
         ),
         (
             "layer.frame = bottom.bounds",
             "",
-            "100x60 colours, 160x60 colours",
+            "100x60 colours, 160x60 colours, order",
         ),
         (
             "layer.aim(source.start_x, source.start_y, source.end_x, source.end_y)",
@@ -32,25 +34,45 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
             "",
             "100x60 corner, 160x60 corner",
         ),
-        ("layers.count > count", "layers.count > 1", "leftover"),
+        (
+            "dropFirst(count)",
+            "dropFirst(max(count, 1))",
+            "leftover, plain again",
+        ),
         (
             "min(Int(row.above_count), room)",
             "Int(row.above_count)",
             "count",
         ),
+        ("(start.x + end.x) / 2", "0.5", "border"),
+        (
+            "height: radius * 2)",
+            "height: radius)",
+            "100x60 conic, 160x60 conic, order",
+        ),
+        (
+            "whole * turns",
+            "whole * 0",
+            "100x60 short repeats, 160x60 short repeats, seam",
+        ),
+        (
+            "CATransform3DMakeRotation(atan2(dy, dx), 0, 0, 1)",
+            "CATransform3DIdentity",
+            "100x60 diagonal repeats, 160x60 diagonal repeats",
+        ),
+        ("old?.removeFromSuperlayer()", "", "plain again"),
     ];
     std::thread::scope(|scope| {
         for (i, (from, to, failures)) in cases.into_iter().enumerate() {
-            let (dir, reader) = (dir.path(), &reader);
+            let (dir, readers) = (dir.path(), &readers);
             scope.spawn(move || {
-                assert!(reader.contains(from));
+                let changed = readers.iter().rposition(|r| r.contains(from)).unwrap();
                 let case = dir.join(i.to_string());
                 fs::create_dir(&case).unwrap();
-                fs::write(
-                    case.join("BackgroundLayers.swift"),
-                    reader.replace(from, to),
-                )
-                .unwrap();
+                for (index, (name, reader)) in sources.iter().zip(readers).enumerate() {
+                    let to = if index == changed { to } else { from };
+                    fs::write(case.join(name), reader.replace(from, to)).unwrap();
+                }
                 fs::copy(
                     root().join("apple/tool/tests/BackgroundLayers.swift"),
                     case.join("main.swift"),
@@ -60,8 +82,8 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
                     .args(["swiftc", "-swift-version", "5", "-Xcc"])
                     .arg("-DEXACT_BACKGROUND_LAYERS")
                     .args(["-import-objc-header", "../Scene.h", "../Scene.swift"])
-                    .arg(root().join("apple/gradient/NativeGradient.swift"))
-                    .args(["BackgroundLayers.swift", "main.swift", "-o", "draw"])
+                    .args(sources)
+                    .args(["main.swift", "-o", "draw"])
                     .current_dir(&case)
                     .output()
                     .unwrap();

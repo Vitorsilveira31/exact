@@ -775,6 +775,8 @@ mod generated_frames;
 mod model_tests;
 #[path = "probe.rs"]
 mod probe;
+#[path = "recording.rs"]
+mod recording;
 #[path = "repair_tests.rs"]
 mod repair_tests;
 
@@ -1069,6 +1071,87 @@ fn compute_timestamps_and_transient_attachments_on_vulkan() {
     wgpu.register_shaders(vec![source(wgsl, &shader)]).unwrap();
     vk.register(vec![shader.clone()]).unwrap();
 
+    let (frame, buf_size) = compute_frame(wgsl, profile.transient_attachments);
+    let vk_frame = rewrite(&frame, &[(wgsl, shader)]);
+    let collect = |dev: &mut dyn Device, f: &Frame| {
+        let began = Instant::now();
+        dev.submit(SubmissionId(1), f);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut committed = false;
+        let mut readback = None;
+        let mut times = BTreeMap::new();
+        while !committed || readback.is_none() || (profile.timestamp_queries && times.len() < 3) {
+            for reply in dev.poll() {
+                assert_eq!((reply.submission, reply.generation), (SubmissionId(1), 1));
+                match reply.body {
+                    ReplyBody::Committed => committed = true,
+                    ReplyBody::BufferReadback { id: 42, bytes } => readback = Some(bytes),
+                    ReplyBody::PassTime { pass, nanos } => {
+                        times.insert(pass, nanos);
+                    }
+                    ReplyBody::PipelineReady(_)
+                    | ReplyBody::Presentation(exact_gpu_device::Presentation::NotReported) => {}
+                    other => panic!("unexpected reply: {other:?}"),
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for replies");
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        (began.elapsed(), readback.unwrap(), times)
+    };
+
+    let (vk_wall, vk_bytes, vk_times) = collect(&mut vk, &vk_frame);
+    let (wgpu_wall, wgpu_bytes, wgpu_times) = collect(&mut wgpu, &frame);
+    eprintln!(
+        "1232 hardware check: transient={} timestamps={} (valid_bits={}) vk_wall={:?} wgpu_wall={:?} vk_pass_ns={:?} wgpu_pass_ns={:?}",
+        profile.transient_attachments,
+        profile.timestamp_queries,
+        profile.timestamp_valid_bits,
+        vk_wall,
+        wgpu_wall,
+        vk_times,
+        wgpu_times,
+    );
+
+    assert_eq!(vk_bytes.len(), buf_size as usize);
+    assert_eq!(
+        vk_bytes, wgpu_bytes,
+        "Vulkan and wgpu compute outputs must match bit-for-bit"
+    );
+    let vals: Vec<u32> = vk_bytes[..20]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u32::from_le_bytes(*word))
+        .collect();
+    assert_eq!(&vals[..4], &[30, 61, 92, 123], "RW storage buffer math");
+    assert_eq!(
+        vals[4],
+        0.3_f32.to_bits(),
+        "mip0 -> mip1 storage texture min + cross-pass mip1 read"
+    );
+
+    if profile.timestamp_queries {
+        for pass in [7u32, 11, 12] {
+            let ns = vk_times.get(&pass).copied().flatten();
+            assert!(
+                ns.is_some(),
+                "Vulkan pass {pass} missing GPU timestamp: {vk_times:?}"
+            );
+        }
+        assert!(
+            vk_times[&11].unwrap() > 0,
+            "Vulkan 256-workgroup compute pass timestamp should be > 0 ns: {vk_times:?}"
+        );
+    }
+    assert_clean(vk, "compute timestamps and transient attachments");
+}
+
+fn h<K>(i: u32) -> Handle<K> {
+    Handle::new(i, 1)
+}
+
+fn compute_frame(wgsl: &str, transient: bool) -> (Frame, u64) {
     let push = |buf: &mut Vec<u8>, data: &[u8]| {
         let offset = buf.len() as u32;
         buf.extend_from_slice(data);
@@ -1077,9 +1160,6 @@ fn compute_timestamps_and_transient_attachments_on_vulkan() {
             length: data.len() as u32,
         }
     };
-    fn h<K>(i: u32) -> Handle<K> {
-        Handle::new(i, 1)
-    }
 
     let elem_count: u64 = 256 * 64;
     let buf_size: u64 = elem_count * 4;
@@ -1100,7 +1180,7 @@ fn compute_timestamps_and_transient_attachments_on_vulkan() {
     let indirect_args: Vec<u8> = [1u32, 1, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
     let indirect_range = push(&mut bytes, &indirect_args);
 
-    let depth_usage = if profile.transient_attachments {
+    let depth_usage = if transient {
         TextureUsage::RENDER_ATTACHMENT | TextureUsage::TRANSIENT
     } else {
         TextureUsage::RENDER_ATTACHMENT
@@ -1334,78 +1414,90 @@ fn compute_timestamps_and_transient_attachments_on_vulkan() {
         ],
         bytes,
     };
+    (frame, buf_size)
+}
 
-    let vk_frame = rewrite(&frame, &[(wgsl, shader)]);
-    let collect = |dev: &mut dyn Device, f: &Frame| {
-        let began = Instant::now();
-        dev.submit(SubmissionId(1), f);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut committed = false;
-        let mut readback = None;
-        let mut times = BTreeMap::new();
-        while !committed || readback.is_none() || (profile.timestamp_queries && times.len() < 3) {
-            for reply in dev.poll() {
-                assert_eq!((reply.submission, reply.generation), (SubmissionId(1), 1));
-                match reply.body {
-                    ReplyBody::Committed => committed = true,
-                    ReplyBody::BufferReadback { id: 42, bytes } => readback = Some(bytes),
-                    ReplyBody::PassTime { pass, nanos } => {
-                        times.insert(pass, nanos);
-                    }
-                    ReplyBody::PipelineReady(_)
-                    | ReplyBody::Presentation(exact_gpu_device::Presentation::NotReported) => {}
-                    other => panic!("unexpected reply: {other:?}"),
-                }
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for replies");
-            std::thread::sleep(Duration::from_micros(100));
+#[test]
+#[ignore = "requires a Vulkan driver"]
+fn compute_storage_barriers_follow_dispatches() {
+    use crate::hazards::{Access, Layout};
+    let mut d = native(Capabilities::default());
+    let (wgsl, shader) = baked_compute();
+    d.register(vec![shader.clone()]).unwrap();
+    let (mut frame, _) = compute_frame(wgsl, false);
+    let first_pass = |c: &Command| matches!(c, Command::BeginRenderPass(_));
+    frame
+        .commands
+        .truncate(frame.commands.iter().position(first_pass).unwrap());
+    // Keep the fixture's sampled mip 0. Write mip 1, then mip 2, then
+    // mip 1 through a distinct view using an indirect dispatch.
+    for c in &mut frame.commands {
+        if let Command::CreateMipTexture(_, desc, levels) = c {
+            desc.size = Size {
+                width: 4,
+                height: 4,
+            };
+            *levels = 3;
         }
-        (began.elapsed(), readback.unwrap(), times)
-    };
-
-    let (vk_wall, vk_bytes, vk_times) = collect(&mut vk, &vk_frame);
-    let (wgpu_wall, wgpu_bytes, wgpu_times) = collect(&mut wgpu, &frame);
-    eprintln!(
-        "1232 hardware check: transient={} timestamps={} (valid_bits={}) vk_wall={:?} wgpu_wall={:?} vk_pass_ns={:?} wgpu_pass_ns={:?}",
-        profile.transient_attachments,
-        profile.timestamp_queries,
-        profile.timestamp_valid_bits,
-        vk_wall,
-        wgpu_wall,
-        vk_times,
-        wgpu_times,
-    );
-
-    assert_eq!(vk_bytes.len(), buf_size as usize);
-    assert_eq!(
-        vk_bytes, wgpu_bytes,
-        "Vulkan and wgpu compute outputs must match bit-for-bit"
-    );
-    let vals: Vec<u32> = vk_bytes[..20]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|word| u32::from_le_bytes(*word))
-        .collect();
-    assert_eq!(&vals[..4], &[30, 61, 92, 123], "RW storage buffer math");
-    assert_eq!(
-        vals[4],
-        0.3_f32.to_bits(),
-        "mip0 -> mip1 storage texture min + cross-pass mip1 read"
-    );
-
-    if profile.timestamp_queries {
-        for pass in [7u32, 11, 12] {
-            let ns = vk_times.get(&pass).copied().flatten();
-            assert!(
-                ns.is_some(),
-                "Vulkan pass {pass} missing GPU timestamp: {vk_times:?}"
-            );
-        }
-        assert!(
-            vk_times[&11].unwrap() > 0,
-            "Vulkan 256-workgroup compute pass timestamp should be > 0 ns: {vk_times:?}"
-        );
     }
-    assert_clean(vk, "compute timestamps and transient attachments");
+    let mut bindings = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::CreateBindGroup(group, _, entries) if *group == h(0) => Some(entries.clone()),
+            _ => None,
+        })
+        .unwrap();
+    for (id, mip) in [(4, 2), (5, 1)] {
+        bindings[2].resource = BindingResource::Texture(h(id));
+        frame.commands.extend([
+            Command::CreateTextureViewMip {
+                handle: h(id),
+                texture: h(2),
+                base_mip: mip,
+                mip_count: 1,
+            },
+            Command::CreateBindGroup(h(id), h(0), bindings.clone()),
+        ]);
+    }
+    frame.commands.extend([
+        Command::BeginComputePass(ComputePassDesc {
+            reads: vec![],
+            writes: vec![h(3)],
+            pass: 1,
+        }),
+        Command::EndComputePass,
+        Command::BeginComputePass(ComputePassDesc {
+            reads: vec![h(2)],
+            writes: vec![h(3), h(4)],
+            pass: 2,
+        }),
+        Command::SetComputePipeline(h(0)),
+        Command::SetComputeBindGroup(0, h(0)),
+        Command::DispatchWorkgroups(1, 1, 1),
+        Command::SetComputeBindGroup(0, h(4)),
+        Command::DispatchWorkgroups(1, 1, 1),
+        Command::SetComputeBindGroup(0, h(5)),
+        Command::DispatchWorkgroupsIndirect(h(1), 0),
+        Command::EndComputePass,
+    ]);
+    replay(&mut d, SubmissionId(1), &rewrite(&frame, &[(wgsl, shader)]));
+    let writes = Access::SHADER_STORAGE_WRITE | Access::SHADER_WRITE;
+    let sources: Vec<_> =
+        d.cx.trace
+            .borrow()
+            .images
+            .iter()
+            .filter(|(_, new, _, dst)| *new == Layout::GENERAL && dst.1.intersects(writes))
+            .map(|(old, _, src, _)| (*old, src.1.intersects(writes)))
+            .collect();
+    assert_eq!(
+        sources,
+        [
+            (Layout::TRANSFER_DST_OPTIMAL, false),
+            (Layout::TRANSFER_DST_OPTIMAL, false),
+            (Layout::GENERAL, true),
+        ]
+    );
+    assert_clean(d, "compute storage barriers");
 }

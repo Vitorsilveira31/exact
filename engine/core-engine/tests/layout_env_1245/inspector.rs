@@ -724,6 +724,64 @@ fn compact_host_keeps_the_full_detail_without_overriding_authored_breakpoints() 
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn selected_sheet_stop_belongs_to_the_mounted_visit() {
+    use exact_engine_api::Event;
+    use exact_scene::{NativeEvent, Target};
+    let plan = compile(
+        &SOURCE
+            .replace(
+                "navigationInspector=true",
+                "-exact-detent-change=recordStop",
+            )
+            .replace(
+                "  action pop:",
+                "  action recordStop(stop: string):\n    segment = stop\n  action pop:",
+            )
+            .replace("text segment", r#"text segment testId="stop""#)
+            .replace(
+                r#"info "/info""#,
+                r#"info "/info" modal detents="large 300.50""#,
+            ),
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
+    engine.open("/info").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let root = node_id(&mut engine, "info");
+    let visit = scene
+        .entries()
+        .into_iter()
+        .find(|(r, _)| r.node == root)
+        .unwrap()
+        .0
+        .visit;
+    for (request, stale, index, expected) in [
+        (visit + 1, false, "0", None),
+        (visit, true, "1", None),
+        (visit, false, "2", None),
+        (visit, false, "1", Some("300.50")),
+        (visit, false, "0", Some("large")),
+    ] {
+        let generation = scene.item(root).unwrap().node.generation + u32::from(stale);
+        engine.post(Event::Native {
+            target: Target::new(scene.header.revision, root, generation),
+            kind: NativeEvent::DetentChange,
+            request,
+            value: index.into(),
+        });
+        if let Some(word) = expected {
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(node_text(&mut engine, &scene, "stop"), word);
+        } else {
+            assert_eq!(engine.run(), Verdict::Dropped);
+            assert!(engine.take_revision().unwrap().is_none());
+        }
+    }
+}
+
 #[test]
 fn undimmed_requires_the_live_root_and_an_authored_limit() {
     for limit in ["", r#" undimmed="300""#] {

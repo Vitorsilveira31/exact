@@ -9,7 +9,7 @@ mod support;
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
 use objc2_metal::{
-    MTLCommonCounterSetTimestamp, MTLCounterSamplingPoint, MTLCounterSet,
+    MTLArgumentBuffersTier, MTLCommonCounterSetTimestamp, MTLCounterSamplingPoint, MTLCounterSet,
     MTLCreateSystemDefaultDevice, MTLDevice, MTLGPUFamily,
 };
 
@@ -95,7 +95,11 @@ fn the_device_grants_what_it_reports() {
         });
     let expected = |caps: Capabilities| match caps {
         Capabilities::INDIRECT_FIRST_INSTANCE | Capabilities::BASE_INSTANCE => Some(base),
-        Capabilities::MULTI_DRAW_INDIRECT_COUNT => Some(has("Apple9") && !cfg!(target_env = "sim")),
+        Capabilities::MULTI_DRAW_INDIRECT_COUNT => Some(
+            has("Apple6")
+                && raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2
+                && !cfg!(target_env = "sim"),
+        ),
         Capabilities::SAMPLE_COUNT_TWO => Some(samples.contains(&2)),
         Capabilities::COMPUTE_SUBGROUPS => Some(has("Apple7") || has("Mac2") || has("Metal3")),
         Capabilities::SHADER_F16 => Some(has("Apple1") || has("Mac2")),
@@ -406,17 +410,106 @@ fn astc_4x4_hardware_sampling_matches_solid_cem8_and_cem12_blocks() {
         ],
     };
 
-    let baked = support::bake(&[frame]);
+    // Emit a solid red ASTC void-extent block at a nonzero buffer offset.
+    let source = b"@group(0) @binding(0) var<storage,read_write> blocks: array<vec4u>;
+        @compute @workgroup_size(1) fn emit() {
+            blocks[1] = vec4u(0xfffffdfcu, 0xffffffffu, 0x0000ffffu, 0xffff0000u);
+        }";
+    let buffer = Handle::new(11, g);
+    let group_layout = Handle::new(12, g);
+    let group = Handle::new(13, g);
+    let layout = Handle::new(14, g);
+    let module = Handle::new(15, g);
+    let compute = Handle::new(16, g);
+    let mut update = Frame {
+        bytes: [source.as_slice(), b"emit"].concat(),
+        commands: vec![
+            Command::CreateBuffer(
+                buffer,
+                BufferDesc {
+                    size: 32,
+                    usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+                },
+            ),
+            Command::CreateBindGroupLayout(
+                group_layout,
+                vec![BindingLayout {
+                    binding: 0,
+                    visibility: Stages::Compute,
+                    kind: BindingKind::StorageReadWrite,
+                }],
+            ),
+            Command::CreateBindGroup(
+                group,
+                group_layout,
+                vec![Binding {
+                    binding: 0,
+                    resource: BindingResource::Buffer(buffer, 0, 32),
+                }],
+            ),
+            Command::CreatePipelineLayout(layout, vec![group_layout]),
+            Command::CreateShaderModule(
+                module,
+                ByteRange {
+                    offset: 0,
+                    length: source.len() as u32,
+                },
+                Capabilities::default(),
+            ),
+            Command::CreateComputePipeline(
+                compute,
+                ComputePipelineDesc {
+                    layout,
+                    shader: module,
+                    entry: ByteRange {
+                        offset: source.len() as u32,
+                        length: 4,
+                    },
+                },
+            ),
+            Command::BeginComputePass(ComputePassDesc {
+                reads: vec![],
+                writes: vec![],
+                pass: 1,
+            }),
+            Command::SetComputePipeline(compute),
+            Command::SetComputeBindGroup(0, group),
+            Command::DispatchWorkgroups(1, 1, 1),
+            Command::EndComputePass,
+            Command::CopyBlockRegion {
+                source: buffer,
+                offset: 16,
+                bytes_per_row: 256,
+                target: src_tex,
+                region: Rect {
+                    x: 4,
+                    y: 4,
+                    width: 4,
+                    height: 4,
+                },
+                layer: 0,
+                mip: 0,
+            },
+        ],
+    };
+    update.commands.extend(
+        frame
+            .commands
+            .iter()
+            .skip_while(|c| !matches!(c, Command::BeginRenderPass(_)))
+            .cloned(),
+    );
+    let baked = support::bake(&[frame, update]);
     dev.register_shaders(baked.metal_variants)
         .expect("register Metal shaders");
-    let replies = support::replay(&mut dev, &baked.frames);
-    let pixels = replies
+    let mut images = support::replay(&mut dev, &baked.frames)
         .into_iter()
-        .find_map(|r| match r.body {
+        .filter_map(|r| match r.body {
             ReplyBody::Readback { id: 42, bytes, .. } => Some(bytes),
             _ => None,
-        })
-        .expect("ASTC readback reply");
+        });
+    let pixels = images.next().expect("original ASTC image");
+    let updated = images.next().expect("patched ASTC image");
     assert_eq!(pixels.len(), 8 * 8 * 4);
 
     // Assert exact solid void-extent pixels AND <= 1 LSB match between Apple Silicon
@@ -426,6 +519,16 @@ fn astc_4x4_hardware_sampling_matches_solid_cem8_and_cem12_blocks() {
         for x in 0..8usize {
             let off = (y * 8 + x) * 4;
             let got = &pixels[off..off + 4];
+            let expected_patch = if x >= 4 && y >= 4 {
+                &[255, 0, 0, 255][..]
+            } else {
+                got
+            };
+            assert_eq!(
+                &updated[off..off + 4],
+                expected_patch,
+                "GPU patch ({x},{y})"
+            );
             let want = &Z1_REF_RGBA[off..off + 4];
             if (x < 4 && y < 4) || (x >= 4 && y >= 4) {
                 assert_eq!(got, want, "void-extent solid ({x},{y})");

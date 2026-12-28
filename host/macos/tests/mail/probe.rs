@@ -18,7 +18,14 @@ pub(super) fn check_script(out: &Path, home: &Path) {
     assert_eq!(probe["script"]["steps"], 7);
     assert_eq!(
         probe["last_context_menu"],
-        serde_json::json!(["Archive 197", "Select thread"])
+        serde_json::json!([
+            "Archive 197",
+            "Select thread",
+            "Archive",
+            "Archive",
+            "Rename folder",
+            "Delete"
+        ])
     );
     let texts = probe_texts(&probe);
     for text in ["Updates", "Thread 50001", "later unread 50"] {

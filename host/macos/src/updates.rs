@@ -11,7 +11,7 @@ pub(crate) const DEFAULT_WORLD: &str = "world";
 /// stays in the list: it changes which provider answers a call. A flag that only corrects AppKit
 /// is left out too: an installed app without it runs the update as before.
 const BUILD_ONLY: &str =
-    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
+    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory automatic_activation launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
 
 /// The final selection's features that a delivered plan can need, the engine's native tables,
 /// which the core link emits only for a build with native hints, and the files that the plan's

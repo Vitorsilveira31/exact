@@ -268,3 +268,63 @@ fn form_width_is_a_positive_literal_on_supported_hosts() {
         assert!(contract::compile(&source.replace(r#"sizing="form""#, sizing)).is_err());
     }
 }
+
+#[test]
+fn reports_a_sheet_stop_as_a_string() {
+    let path = entry();
+    let mut session = CompileSession::new();
+    let source = SOURCE.replace("component App:", "component App:\n  state current = \"\"\n  action recordStop(stop: string):\n    current = stop").replace("column navigationKey=", "column -exact-detent-change=recordStop navigationKey=");
+    session.set_contract_overlay(&path, source.as_str());
+    let plan = build(&mut session, &path, Some("ios"));
+    assert!(plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::ExactDetentChange));
+    for host in ["android", "macos", "web", "linux", "windows"] {
+        let errors = contract::check_plan_target(&plan, host, None, &path).unwrap_err();
+        let mapped = session
+            .check_target(&path, Some(host), &mut Default::default())
+            .err()
+            .unwrap();
+        assert_eq!(mapped[0].message, errors[0].message);
+        assert_eq!(mapped[0].span.line, 15);
+        assert!(errors[0].message.contains("-exact-detent-change"));
+    }
+    assert!(contract::compile(&source.replace("stop: string", "stop: number")).is_err());
+}
+
+#[test]
+fn placement_is_a_logical_sheet_preference() {
+    let path = entry();
+    let mut session = CompileSession::new();
+    let source = SOURCE.replacen(
+        "modal detents",
+        r#"modal -exact-sheet-placement="trailing" detents"#,
+        1,
+    );
+    session.set_contract_overlay(&path, source.as_str());
+    let plan = build(&mut session, &path, Some("ios"));
+    let decoded = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(decoded.sheet_placement(1), Some("trailing"));
+    assert_eq!(decoded.sheet_placement(0), None);
+    for host in ["ios", "web", "macos", "android", "linux", "windows"] {
+        let checked = session.check_target(&path, Some(host), &mut Default::default());
+        let saved = contract::check_plan_target(&plan, host, None, &path);
+        if matches!(host, "ios" | "web") {
+            checked.unwrap();
+            saved.unwrap();
+        } else {
+            assert!(checked.err().unwrap()[0]
+                .message
+                .contains("-exact-sheet-placement"));
+            assert!(saved.unwrap_err()[0]
+                .message
+                .contains("-exact-sheet-placement"));
+        }
+    }
+    for word in ["automatic", "center", "leading"] {
+        assert!(contract::compile(&source.replace("trailing", word)).is_ok());
+    }
+    assert!(contract::compile(&source.replace("trailing", "right")).is_err());
+    assert!(contract::compile(&source.replace("modal -exact", "-exact")).is_err());
+}

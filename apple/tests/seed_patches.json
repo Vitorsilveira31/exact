@@ -1353,8 +1353,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    let target = presented.removeValue(forKey: id)\n    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)\n    if let target {\n",
-      "replace": "    let target = presented.removeValue(forKey: id)\n    dismiss(\n      id, controller,\n      throughPresenter: !directSeed && controller.presentedViewController != nil)\n    if let target {\n"
+      "find": "throughPresenter: controller.presentedViewController != nil",
+      "replace": "throughPresenter: !directSeed && controller.presentedViewController != nil"
     },
     {
       "file": "Dialogs.swift",

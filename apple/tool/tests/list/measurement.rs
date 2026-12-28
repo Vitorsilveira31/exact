@@ -88,6 +88,32 @@ exec /usr/bin/xcrun "$@"
 #[test]
 #[ignore = "compares UIKit's actual sizing in development and release simulator apps"]
 fn styled_measurement_agrees_with_uikit_and_only_sizes_changed_text() -> Result<()> {
+    probe(
+        "measurement::styled_measurement_agrees_with_uikit_and_only_sizes_changed_text",
+        exercise,
+    )
+}
+
+#[test]
+#[ignore = "samples the rendered digits of a simulator app after a press"]
+fn numeric_readout_rolls() -> Result<()> {
+    probe("measurement::numeric_readout_rolls", |device, _| {
+        let options = Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        let product = build::build_app_core(options, "apple-text")?;
+        let row = read(device, &product, "--numeric-readout")?;
+        eprintln!("{row}");
+        if row["failures"] != serde_json::json!([]) {
+            return Err(format!("numeric readout: {row}").into());
+        }
+        Ok(())
+    })
+}
+
+fn probe(name: &str, run: fn(&mut Simulator, &Path) -> Result<()>) -> Result<()> {
     let scratch =
         build::product_directory("text-measurement-probe").join(std::process::id().to_string());
     if std::env::var_os("EXACT_TEXT_MEASUREMENT_FIXTURES").is_none() {
@@ -108,12 +134,7 @@ fn styled_measurement_agrees_with_uikit_and_only_sizes_changed_text() -> Result<
             .unwrap_or_else(|| scratch.join("products"));
         let result = run_probe_child(
             Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "--nocapture",
-                    "measurement::styled_measurement_agrees_with_uikit_and_only_sizes_changed_text",
-                ])
+                .args(["--ignored", "--exact", "--nocapture", name])
                 .env("PATH", path)
                 .env("EXACT_TEXT_MEASUREMENT_TOOL_PATH", tool_path)
                 .env("EXACT_TEXT_MEASUREMENT_FIXTURES", root().join(FIXTURES))
@@ -126,9 +147,13 @@ fn styled_measurement_agrees_with_uikit_and_only_sizes_changed_text() -> Result<
         return Ok(());
     }
 
-    build::prebuild(true)?;
-    let mut device = Simulator::named(&format!("text-measurement-{}", std::process::id()))?;
-    let result = exercise(&mut device, &scratch);
+    let mut device = if name == "measurement::numeric_readout_rolls" {
+        Simulator::fresh_named("mo-numeric")?
+    } else {
+        build::prebuild(true)?;
+        Simulator::named(&format!("text-measurement-{}", std::process::id()))?
+    };
+    let result = run(&mut device, &scratch);
     let deleted = device.delete();
     result?;
     deleted

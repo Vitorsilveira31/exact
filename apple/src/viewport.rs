@@ -487,9 +487,19 @@ pub fn sheet_preferences(
     context: *mut c_void,
     size: SheetSize,
     options: SheetOptions,
+    place: extern "C" fn(*mut c_void, u32, i32),
 ) {
     for (route, form, width) in plan.sheet_sizes() {
         size(context, route.0 + 1, form, width.unwrap_or_default());
+    }
+    for row in &plan.route_sheet_placements {
+        let placement = match plan.str(row.placement) {
+            "leading" => 1,
+            "center" => 2,
+            "trailing" => 3,
+            _ => 0,
+        };
+        place(context, row.route.0 + 1, placement);
     }
     for row in &plan.route_sheet_options {
         let limit = plan.sheet_stop(&plan.routes[row.route.0 as usize], plan.str(row.undimmed));
@@ -657,9 +667,10 @@ macro_rules! viewport_entries {
             context: *mut c_void,
             size: $crate::SheetSize,
             options: $crate::SheetOptions,
+            place: extern "C" fn(*mut c_void, u32, i32),
         ) {
             if let Ok(e) = (*raw.cast::<$session>()).engine() {
-                $crate::sheet_preferences(e.engine.plan(), context, size, options);
+                $crate::sheet_preferences(e.engine.plan(), context, size, options, place);
             }
         }
 

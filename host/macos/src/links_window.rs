@@ -70,6 +70,14 @@ struct MacPickerFocus {
     // A constant lets a release drop the menu bar an accessory never installs.
     swift_sources!(swift; selected.accessory && selected.archive_plan.development => ["let macAccessory = Bundle.main.object(forInfoDictionaryKey: \"LSUIElement\") as? Bool == true\n"]
         else if selected.accessory { "let macAccessory = true\n" } else { "let macAccessory = false\n" });
+    swift_sources!(swift; selected.automatic_activation && selected.archive_plan.development => ["let macAutomatic = Bundle.main.object(forInfoDictionaryKey: \"ExactAutomaticActivation\") as? Bool == true\n"]
+        else if selected.automatic_activation { "let macAutomatic = true\n" } else { "let macAutomatic = false\n" });
+    swift_sources!(swift; selected.automatic_activation => [include_str!("../swift/AutomaticActivation.swift")]
+        else r#"extension ExactMacAppDelegate {
+  @inline(__always) func watchMacActivation() {}
+  @inline(__always) func updateMacActivation() {}
+}
+"#);
     swift_sources!(swift; retains_window => [include_str!("../swift/KeptWindow.swift")]
         else r#"struct MacKeptWindow {
   var active: Bool { false }

@@ -14,6 +14,8 @@ pub(crate) fn format(v: d::Format) -> wgpu::TextureFormat {
         d::Format::R8Unorm => wgpu::TextureFormat::R8Unorm,
         d::Format::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
         d::Format::Rg16Float => wgpu::TextureFormat::Rg16Float,
+        #[cfg(not(target_arch = "wasm32"))]
+        d::Format::R64Uint => wgpu::TextureFormat::R64Uint,
         d::Format::R32Uint => wgpu::TextureFormat::R32Uint,
         d::Format::R32Float => wgpu::TextureFormat::R32Float,
         d::Format::Astc4x4Unorm => wgpu::TextureFormat::Astc {
@@ -163,6 +165,10 @@ pub(crate) fn binding(b: &d::BindingLayout) -> wgpu::BindGroupLayoutEntry {
                 view_dimension: dimension(b.kind.texture_shape()),
                 multisampled: false,
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            d::BindingKind::StorageTextureAtomicR64Uint => {
+                unreachable!("atomic image refused by check_limits")
+            }
             d::BindingKind::StorageTexture3dWriteRgba16Float
             | d::BindingKind::StorageTexture3dWriteR32Float
             | d::BindingKind::StorageTexture3dWriteRgba8Unorm
@@ -212,6 +218,7 @@ pub(crate) fn features_inner(
     for cap in [
         d::Capability::MultiDrawIndirect,
         d::Capability::FramebufferFetch,
+        d::Capability::ComputeSubgroups,
     ] {
         if c.has(cap) {
             return Err(format!(

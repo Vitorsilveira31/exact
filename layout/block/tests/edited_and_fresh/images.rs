@@ -1003,7 +1003,12 @@ fn an_image_of_given_width_follows_its_source_and_the_box_around_it() {
         |s, _| s.min_size[1] = px(45.),
     ];
     let absolute: fn(&mut BoxStyle) = |s| (s.position, s.inset[0]) = (Position::Absolute, px(4.));
-    for around in [style(Display::Block), flex(FlexDirection::Column)] {
+    // A column as wide as its content, in the middle of the grid.
+    let cells = BoxStyle {
+        justify_content: JustifyContent::Center,
+        ..style(Display::Grid)
+    };
+    for around in [style(Display::Block), flex(FlexDirection::Column), cells] {
         // As wide as its column, or as its content.
         for align_self in [AlignSelf::Stretch, AlignSelf::FlexStart] {
             for size in [

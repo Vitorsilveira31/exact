@@ -119,3 +119,39 @@ fn variable_symbols_take_literals_and_live_values_only_on_apple_images() {
     let error = exact_core_link::emit_android(&live).unwrap_err();
     assert!(error.to_string().contains("style.symbol_value"), "{error}");
 }
+
+#[test]
+fn numeric_transition_selects_only_the_apple_text_reader() {
+    let page = |style: &str| {
+        contract::compile(&format!(
+            "component App:\n  view:\n    text \"99\" {style}\n"
+        ))
+        .unwrap()
+    };
+    let plan = page(r#"-exact-content-transition="numeric-countdown""#);
+    for (plan, expected) in [(&plan, true), (&page(""), false)] {
+        let archive = exact_core_link::archive_code(plan);
+        assert_eq!(
+            archive.links(exact_plan::code_links::NUMERALS),
+            expected,
+            "{archive}"
+        );
+        for product in [
+            exact_core_link::emit_uikit(plan, false, false, true, false),
+            exact_core_link::emit_appkit(plan, false, false, true, false),
+        ] {
+            assert_eq!(
+                product.unwrap().contains(exact_plan::code_links::NUMERALS),
+                expected
+            );
+        }
+    }
+    for refusal in [
+        exact_core_link::emit_android(&plan)
+            .unwrap_err()
+            .to_string(),
+        exact_core_link::emit(&plan).unwrap_err().to_string(),
+    ] {
+        assert!(refusal.contains("style.content_transition"), "{refusal}");
+    }
+}

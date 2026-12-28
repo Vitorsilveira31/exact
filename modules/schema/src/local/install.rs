@@ -227,6 +227,8 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("rust/session.rs".into(), include_str!("install/window-capture/session.rs").into()),
             ("rust/picker.rs".into(), include_str!("install/window-capture/picker.rs").into()),
             ("rust/frame.rs".into(), include_str!("install/window-capture/frame.rs").into()),
+            ("rust/audio.rs".into(), include_str!("install/window-capture/audio.rs").into()),
+            ("rust/packet.rs".into(), include_str!("install/window-capture/packet.rs").into()),
             ("rust/encoder.rs".into(), include_str!("install/window-capture/encoder.rs").into()),
             ("rust/encoding.rs".into(), include_str!("install/window-capture/encoding.rs").into()),
             ("rust/nv12.rs".into(), include_str!("install/window-capture/nv12.rs").into()),

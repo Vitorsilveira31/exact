@@ -172,16 +172,16 @@ impl<T: Field> Field for Option<T> {
 }
 
 macro_rules! tags {
-    ($ty:ty, $($tag:literal => $choice:path),+) => {
+    ($ty:ty, $($(#[$attr:meta])? $tag:literal => $choice:path),+) => {
         impl Field for $ty {
     const MIN: usize = 1;
             fn put(&self, w: &mut Writer) {
-                let tag: u8 = match self { $($choice => $tag,)+ };
+                let tag: u8 = match self { $($(#[$attr])? $choice => $tag,)+ };
                 tag.put(w);
             }
             fn get(r: &mut Reader<'_>) -> Read<Self> {
                 match u8::get(r)? {
-                    $($tag => Ok($choice),)+
+                    $($(#[$attr])? $tag => Ok($choice),)+
                     _ => Err(concat!("invalid Metal manifest ", stringify!($ty), " tag")),
                 }
             }
@@ -226,7 +226,8 @@ tags!(BindingKind, 0 => BindingKind::Uniform, 1 => BindingKind::StorageRead, 2 =
     21 => BindingKind::StorageTexture3dWriteRgba8Unorm,
     22 => BindingKind::StorageTextureArrayWriteRgba16Float,
     23 => BindingKind::StorageTextureArrayWriteR32Float,
-    24 => BindingKind::StorageTextureArrayWriteRgba8Unorm);
+    24 => BindingKind::StorageTextureArrayWriteRgba8Unorm,
+    #[cfg(not(target_arch = "wasm32"))] 25 => BindingKind::StorageTextureAtomicR64Uint);
 
 const fn width<S, T: Field>(_: fn(&S) -> &T) -> usize {
     T::MIN

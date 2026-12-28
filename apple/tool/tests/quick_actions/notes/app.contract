@@ -1,0 +1,20 @@
+type Note = {
+  id: string,
+  title: string,
+}
+
+collection notes: Note key id origin:
+  order (id)
+
+component Notes:
+  action add:
+    write notes.add(Note(title="Draft"))
+  action edit(note: Note):
+    write notes.put(Note(id=note.id, title=note.title + "!"))
+  view:
+    column:
+      button "New note" press=add -exact-menu="icon"
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            button note.title press=edit(note) -exact-menu="icon"

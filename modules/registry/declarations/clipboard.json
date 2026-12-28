@@ -92,6 +92,35 @@
       "slice": "core"
     },
     {
+      "activation": true,
+      "answers": "bool",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "clipboard.write"
+        }
+      ],
+      "name": "writeItems",
+      "options": {
+        "items": {
+          "optional": false,
+          "type": "ClipboardItem[]",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "ClipboardItem"
+            },
+            "kind": "list",
+            "max_len": 256
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "items"
+    },
+    {
       "answers": null,
       "grants": [
         {
@@ -198,6 +227,32 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "ClipboardItem": {
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 1048576
+        }
+      },
+      "text": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 1048576
+        }
+      },
+      "type": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 1048576
+        }
+      }
+    },
     "ClipboardKinds": {
       "html": {
         "optional": false,
@@ -284,6 +339,26 @@
         "linux": "hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds.",
         "web": "A page cannot see what the clipboard holds without asking to read it.",
         "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+      }
+    },
+    "items": {
+      "adapterSources": {
+        "ios": [
+          "swift/ClipboardItems.swift",
+          "swift/Write.swift"
+        ],
+        "macos": [
+          "swift/ClipboardItems.swift",
+          "swift/Write.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_clipboard_items",
+      "targetRefusals": {
+        "android": "`writeItems` works on iOS and macOS. On `android`, use `copyText` and paste plain text into a text field.",
+        "linux": "`writeItems` works on iOS and macOS. On `linux`, use `copyText` and paste plain text into a text field.",
+        "web": "`writeItems` works on iOS and macOS. On `web`, use `copyText` and paste plain text into a text field.",
+        "windows": "`writeItems` works on iOS and macOS. On `windows`, use `copyText` and paste plain text into a text field."
       }
     },
     "kinds": {

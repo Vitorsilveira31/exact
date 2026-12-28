@@ -10,6 +10,29 @@ pub(crate) fn texture(
     device.newTextureWithDescriptor(&*describe(d, levels)?)
 }
 
+pub(crate) fn placed_texture(
+    device: &ProtocolObject<dyn MTLDevice>,
+    d: &TextureDesc,
+    levels: u32,
+) -> Option<Obj<dyn MTLTexture>> {
+    if !device.supportsFamily(MTLGPUFamily::Apple6) && !device.supportsFamily(MTLGPUFamily::Mac2) {
+        return None;
+    }
+    let t = describe(d, levels)?;
+    let needs = device.heapTextureSizeAndAlignWithDescriptor(&t);
+    if needs.size == 0 || needs.align == 0 {
+        return None;
+    }
+    let heap = MTLHeapDescriptor::new();
+    heap.setType(MTLHeapType::Placement);
+    heap.setStorageMode(MTLStorageMode::Private);
+    heap.setHazardTrackingMode(MTLHazardTrackingMode::Tracked);
+    heap.setSize(needs.size.checked_next_multiple_of(needs.align)?);
+    let heap = device.newHeapWithDescriptor(&heap)?;
+    // SAFETY: Zero satisfies the queried alignment. The texture retains the heap.
+    unsafe { heap.newTextureWithDescriptor_offset(&t, 0) }
+}
+
 pub(crate) fn describe(d: &TextureDesc, levels: u32) -> Option<Retained<MTLTextureDescriptor>> {
     let t = texture_descriptor().ok()?;
     t.setPixelFormat(pixel_format(d.format));

@@ -333,6 +333,7 @@ pub fn enable_plan_updates(links: &mut String) {
         SAFE_ALIGNMENT,
         FIXED_BOXES,
         TEXT_FIT,
+        NUMERALS,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,

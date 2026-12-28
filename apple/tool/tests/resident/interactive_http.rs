@@ -246,31 +246,7 @@ let package = Package(name: "{name}", products: [.library(name: "{name}", target
         pack
     );
     let executable = module_pack::SimulatorLink::default();
-    let build = |out: &str| -> StampResult {
-        assemble(
-            &StampRequest {
-                app_dir: &app,
-                host_pack_dir: &pack,
-                out_dir: &dir.join(out),
-                sdk: SdkTarget::Simulator,
-                host_target: Target::MacArm64,
-                host_env: resident::simulator_environment(),
-                expected_commit: None,
-                allow_unpinned_host_pack: false,
-                bundle_id_override: None,
-                version_override: None,
-                build_number_override: None,
-                part_pin: None,
-            },
-            |_| {},
-            Tools {
-                link: Some(&|input| executable.link(input)),
-                prepare_signer: Some(&|_| sign::simulator(true)),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    };
+    let build = |out: &str| stamp(&app, &pack, &dir.join(out), &executable);
     let first = build("first");
     edit("app.ts", "${await read()}", "${word} ${await read()}");
     edit(version, "1", "2");
@@ -290,4 +266,79 @@ let package = Package(name: "{name}", products: [.library(name: "{name}", target
     let digest = |built: &StampResult| built.cohort.executable_sha256.clone();
     assert_eq!(digest(&first), digest(&second));
     assert_eq!(word, "tea 7 from the first lexicon 2");
+}
+
+fn stamp(
+    app: &Path,
+    pack: &Path,
+    out: &Path,
+    executable: &module_pack::SimulatorLink,
+) -> StampResult {
+    assemble(
+        &StampRequest {
+            app_dir: app,
+            host_pack_dir: pack,
+            out_dir: out,
+            sdk: SdkTarget::Simulator,
+            host_target: Target::MacArm64,
+            host_env: resident::simulator_environment(),
+            expected_commit: None,
+            allow_unpinned_host_pack: false,
+            bundle_id_override: None,
+            version_override: None,
+            build_number_override: None,
+            part_pin: None,
+        },
+        |_| {},
+        Tools {
+            link: Some(&|input| executable.link(input)),
+            prepare_signer: Some(&|_| sign::simulator(true)),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+#[ignore = "links the simulator SDK with and without a Swift provider"]
+fn module_sdk_runs_app_code_alone_and_adopts_a_launch_provider() {
+    let dir = root().join(format!("target/module-startup-{}", std::process::id()));
+    let app = dir.join("app");
+    let received = serve(&app, SHOUT);
+    let pack = dev_host::checkout_pack(&app, || Ok(())).unwrap();
+    let run = |name: &str, requests: &Receiver<_>| {
+        let product = stamp(&app, &pack, &dir.join(name), &Default::default()).product;
+        written(&product.bundle, &product.identifier, requests)
+    };
+    assert_eq!(run("plain", &received), "TEA");
+
+    let received = serve(&app, &format!("{METER}${{word}} ${{await read()}}`;\n"));
+    std::fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.startup","name":"Startup"},"packages":["local/meter"],"grants":["app.launch"]}"#).unwrap();
+    let module = app.join("modules/meter");
+    std::fs::create_dir_all(module.join("ios")).unwrap();
+    std::fs::write(
+        module.join("module.contract"),
+        "module:\n  requires app.launch\n  async read() -> string\n",
+    )
+    .unwrap();
+    std::fs::write(
+        module.join("ios/Meter.swift"),
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+import UIKit
+
+final class MeterModule: ExactModule {
+    private var starts = 0
+    func launch() {
+        starts += UIApplication.shared.connectedScenes.isEmpty ? 1 : 100
+    }
+    func read(context: CallContext, args: LocalMeter_ReadArgs) async throws -> String {
+        String(starts)
+    }
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(run("launched", &received), "tea 1");
+    std::fs::remove_dir_all(dir).unwrap();
 }

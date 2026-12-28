@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 mod keys;
 
-pub use keys::{language_keys, languages, write_info_keys};
+pub use keys::{ios_info_keys, language_keys, languages, write_info_keys};
 
 const PLIST_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -232,6 +232,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "CoreHaptics",
     "CoreImage",
     "CoreMedia",
+    "CoreSpotlight",
     "CoreText",
     "CryptoKit",
     "Darwin",
@@ -490,7 +491,7 @@ impl PlistOptions {
                 })
                 .collect::<Result<_, _>>()?,
         };
-        self.info_keys = info_keys(&manifest.json, Target::Ios).map_err(invalid_manifest)?;
+        self.info_keys = ios_info_keys(&manifest.json).map_err(invalid_manifest)?;
         let start = manifest.json["start_url"].as_str().unwrap_or("/");
         validate_plist_xml_string("start_url", start).map_err(invalid_manifest)?;
         self.start_location = (!matches!(start, "" | "/")).then(|| start.to_owned());

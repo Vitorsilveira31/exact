@@ -32,11 +32,12 @@ object ImageDiskCacheTest {
         test304AllowsExplicitPolicyReplacementAndNoStoreDeletion()
         test304PreservesOriginalPolicyMaxAgeAcrossPriorAgeAndReopen()
         testReopenOneEntryPerInstanceEnforcesDiskBudget()
+        testEvictionReadsEachTimestampOnce()
         testLargeCacheDurationsSaturateWithoutWrapping()
         testAgeConsumesFreshnessAndStaleWhileRevalidateIndependently()
         testExicRejectsNewlineAndNulInjectionInUrlAndValidators()
         testDiskCacheOperationsAfterShutdownNeverThrowRejectedExecution()
-        println("ImageDiskCacheTest: all 8 cases passed")
+        println("ImageDiskCacheTest: all 9 cases passed")
     }
 
     private fun withTempDir(block: (File) -> Unit) {
@@ -305,6 +306,27 @@ object ImageDiskCacheTest {
                 verifier.shutdown()
             }
         }
+    }
+
+    private fun testEvictionReadsEachTimestampOnce() {
+        val deleted = mutableListOf<String>()
+        class Entry(name: String, val time: Long) : File(name) {
+            var reads = 0
+            override fun length() = 20L
+            override fun lastModified(): Long {
+                reads++
+                return time
+            }
+            override fun delete() = deleted.add(name)
+        }
+
+        val entries = listOf(Entry("d", 2), Entry("a", 3), Entry("z", 1), Entry("b", 2), Entry("c", 2))
+        ImageDiskCache.evictIfNeeded(entries.toTypedArray(), maxBytes = 100)
+        requireTrue(entries.all { it.reads == 0 } && deleted.isEmpty()) { "sorted or evicted at budget" }
+
+        ImageDiskCache.evictIfNeeded(entries.toTypedArray(), maxBytes = 99)
+        requireEquals(listOf(1, 1, 1, 1, 1), entries.map { it.reads }, "timestamp reads")
+        requireEquals(listOf("z", "b"), deleted, "oldest first, then by name to meet the 79-byte target")
     }
 
     private fun testLargeCacheDurationsSaturateWithoutWrapping() {

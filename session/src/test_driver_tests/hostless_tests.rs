@@ -826,6 +826,134 @@ test "scroll after a drag":
     );
 }
 
+#[test]
+fn an_action_finds_what_shows_at_a_point_of_an_overlap_and_a_clip() {
+    let source = r#"component App:
+  state all = ""
+  action look(id: string, x: number, y: number):
+    let at = frame(id)
+    let one = (match elementFromPoint(at.x + x, at.y + y) { case some(id) => id, case none => "none" })
+    all = `${one}: ${elementsFromPoint(at.x + x, at.y + y).join(" ")}`
+  action ask:
+    showModal("ask")
+  view:
+    column:
+      view position="relative" height=40 id="pile":
+        view id="high" z-index=2 position="absolute" top=0 left=0 width=50 height=40
+        view id="low" position="absolute" top=0 left=0 width=50 height=40
+        view id="glass" pointer-events="none" z-index=3 position="absolute" top=0 left=0 width=50 height=40
+      column id="box" testId="box" overflow="auto" width=100 height=40:
+        column id="long" height=120 flex-shrink=0
+      button "Pile" testId="pile" press=look("pile", 5, 5)
+      button "Long" testId="long" press=look("box", 5, 35)
+      button "Past" testId="past" press=look("box", 5, 45)
+      button "Ask" testId="ask" press=ask
+      dialog id="ask" aria-label="Ask":
+        button "Behind" testId="behind" press=look("pile", 5, 5)
+"#;
+    passes(
+        source,
+        r#"test "points":
+  tap "pile"
+  expect state all == "high: high low pile"
+  tap "long"
+  expect state all == "long: long box"
+  tap "past"
+  expect state all == "none: "
+  tap "box" drag 0 -90
+  tap "pile"
+  expect state all == "high: high low pile"
+  tap "ask"
+  tap "behind"
+  expect state all == "ask: ask"
+"#,
+    );
+}
+
+/// A fixed box stands in the window and an open popover over the page.
+#[test]
+fn an_action_finds_a_fixed_box_and_an_open_popover_at_a_point() {
+    let source = r#"component App:
+  state all = ""
+  state shown = false
+  action look(id: string):
+    let at = frame(id)
+    all = elementsFromPoint(at.x + 5, at.y + 5).join(" ")
+  action turned(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column id="page" width="100%" height="100%" position="relative":
+      view id="mark" position="absolute" right=0 bottom=0 width=80 height=40
+      column id="box" testId="box" overflow="auto" width=100 height=100:
+        column id="long" height=500 flex-shrink=0 inert=true:
+          view position="fixed" z-index=-1 right=0 bottom=0 width=80 height=40 pointer-events="auto"
+        column id="around" height=100 flex-shrink=0:
+          view position="fixed" right=0 bottom=0 width=80 height=40
+      button "Mark" testId="mark" press=look("mark")
+      button "Tip" testId="tip" press=look("tip")
+      button "Turn" testId="turn" popovertarget="tip"
+      view id="tip" popover="auto" toggle=turned width=100 height=50 position="absolute" top=0 left=0:
+        text "Tip"
+"#;
+    passes(
+        source,
+        r#"test "fixed":
+  tap "mark"
+  expect state all == "around mark page"
+  tap "box" drag 0 -90
+  tap "mark"
+  expect state all == "around mark page"
+test "popover":
+  tap "turn"
+  expect state shown == true
+  tap "tip"
+  expect state all == "tip box page"
+"#,
+    );
+}
+
+/// The scrollers and the boxes around the declaration do not move what is in the top layer.
+#[test]
+fn an_action_finds_a_popover_and_a_dialog_where_they_stand_in_a_scrolled_box() {
+    let source = r#"component App:
+  state all = ""
+  action look(x: number, y: number):
+    all = elementsFromPoint(x, y).join(" ")
+  action turned(e: ToggleEvent):
+    all = e.newState
+  action ask:
+    showModal("ask")
+  view:
+    column id="page" width="100%" height="100%" padding=20:
+      column id="box" testId="box" overflow="auto" width=100 height=100:
+        column id="long" height=500 flex-shrink=0:
+          view id="tip" popover="manual" toggle=turned width=100 height=30 position="absolute" top=300 left=200:
+            view id="word" width=20 height=20
+          dialog id="ask" aria-label="Ask" width=200 height=100:
+            view id="first" height=20
+            button "Look" testId="inside" press=look(5, 5)
+      button "Look" testId="look" press=look(205, 305)
+      button "Turn" testId="turn" popovertarget="tip"
+      button "Ask" testId="ask" press=ask
+"#;
+    passes(
+        source,
+        r#"test "popover":
+  tap "turn"
+  tap "look"
+  expect state all == "word tip page"
+  tap "box" drag 0 -60
+  tap "look"
+  expect state all == "word tip page"
+test "dialog":
+  tap "box" drag 0 -60
+  tap "ask"
+  tap "inside"
+  expect state all == "first ask"
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {

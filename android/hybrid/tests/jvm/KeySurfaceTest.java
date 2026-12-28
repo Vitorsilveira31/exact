@@ -26,6 +26,7 @@ final class KeySurfaceTest {
     private final List<Integer> pressed = new ArrayList<>();
     private final SceneState scene = new SceneState();
     private final ExactCanvasView canvas;
+    private boolean kinds;
 
     private KeySurfaceTest() {
         var context = new Context();
@@ -41,7 +42,7 @@ final class KeySurfaceTest {
                     return Unit.INSTANCE;
                 }, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> {
-                    heard.add(id + " " + value.replace('\n', '|'));
+                    heard.add((kinds ? kind + ": " : "") + id + " " + value.replace('\n', '|'));
                     return Unit.INSTANCE;
                 }, () -> Unit.INSTANCE);
         canvas.setSizeForTest(400, 200);
@@ -153,6 +154,108 @@ final class KeySurfaceTest {
         KeySurfaceKt.commandKeys(test.canvas, 0, true);
         check(!test.manager.openForTest, "blur() left the keyboard open");
         check(!test.press(KEYCODE_A, 0, 0), "a key after blur()");
+        test.expect();
+    }
+
+    /** A canvas and a box that hear `focus` (4) and `blur` (5) beside their keys. */
+    private static KeySurfaceTest listening() {
+        var test = new KeySurfaceTest();
+        test.kinds = true;
+        for (int id : new int[]{2, 3}) {
+            var node = test.scene.getNodes().get(id);
+            node.setGeneration(id + 5);
+            node.setFlags(node.getFlags() | FLAG_FIELD_FOCUS | FLAG_FIELD_BLUR);
+        }
+        return test;
+    }
+
+    private static void touch(KeySurfaceTest test, float y) {
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            var touch = MotionEvent.obtain(1L, 1L, action, 50, y, 0);
+            test.canvas.dispatchTouchEvent(touch);
+            touch.recycle();
+        }
+    }
+
+    private static void eachMoveIsOneBlurAndOneFocus() {
+        var test = listening();
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.expect("4: 2 ");
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        touch(test, 50);
+        test.canvas.onSceneUpdated();
+        test.expect();
+        touch(test, 300);
+        test.expect("5: 2 3 8", "4: 3 2 7");
+        KeySurfaceKt.commandKeys(test.canvas, 2, true);
+        test.expect();
+        KeySurfaceKt.commandKeys(test.canvas, 3, true);
+        KeySurfaceKt.commandKeys(test.canvas, 0, true);
+        test.expect("5: 3 ");
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.canvas.setFocusedForTest(false);
+        test.expect("4: 2 ", "5: 2 ");
+        KeySurfaceKt.commandKeys(test.canvas, 3, false);
+        test.scene.getNodes().get(3).setInert(true);
+        test.update(2, 3);
+        test.expect("4: 3 ", "5: 3 ");
+    }
+
+    /** Shows node 3 as a new element with `autofocus`, whose generation was [previous]. */
+    private void arrives(Integer previous) {
+        var node = scene.getNodes().get(3);
+        node.scrollFlags = 16;
+        scene.noteKeys$main(node, previous);
+        canvas.onSceneUpdated();
+    }
+
+    private static void autofocusGivesANewElementTheKeysOnce() {
+        var test = listening();
+        test.arrives(null);
+        test.expect("4: 3 ");
+        test.arrives(8);
+        test.expect();
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.expect("5: 3 2 7", "4: 2 3 8");
+        // The person types in another element already.
+        test.arrives(7);
+        test.expect();
+        KeySurfaceKt.commandKeys(test.canvas, 0, true);
+        test.expect("5: 2 ");
+        KeySurfaceKt.autofocusKeys(test.canvas, 1);
+        test.expect("4: 3 ");
+    }
+
+    /** The view asks for the focus again after it lost it without a callback. */
+    private static void aRefusedFocusEndsTheOldOne() {
+        var test = listening();
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.expect("4: 2 ");
+        test.canvas.refusesFocusForTest = true;
+        test.canvas.requestFocus();
+        check(!KeySurfaceKt.focusKeys(test.canvas, 3), "a refused focus");
+        test.expect("5: 2 ");
+        check(!test.press(KEYCODE_A, 0, 0), "a key after a refused focus");
+        test.canvas.refusesFocusForTest = false;
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.expect("4: 2 ");
+    }
+
+    private static void autofocusWaitsForNoCoveredSurface() {
+        var test = listening();
+        boolean[] active = {false};
+        KeySurfaceKt.pairKeys(test.canvas, () -> active[0], (id, gen, focused, send) -> send.invoke(""));
+        test.scene.getNewKeys$main().add(2);
+        test.arrives(null);
+        test.expect();
+        check(test.scene.getNewKeys$main().equals(List.of(2, 3)), "a covered page took " + test.scene.getNewKeys$main());
+        // A dialog can open between the update and the focus.
+        active[0] = true;
+        test.canvas.postsForTest = new ArrayList<>();
+        test.canvas.onSceneUpdated();
+        check(test.scene.getNewKeys$main().equals(List.of(3)), "the page took " + test.scene.getNewKeys$main());
+        active[0] = false;
+        test.canvas.postsForTest.forEach(Runnable::run);
         test.expect();
     }
 
@@ -284,6 +387,10 @@ final class KeySurfaceTest {
         hardwareKeys();
         softwareKeys();
         focusAndBlur();
+        eachMoveIsOneBlurAndOneFocus();
+        autofocusGivesANewElementTheKeysOnce();
+        autofocusWaitsForNoCoveredSurface();
+        aRefusedFocusEndsTheOldOne();
         aGameKeepsItsTouches();
         System.out.println("KeySurfaceTest passed");
     }

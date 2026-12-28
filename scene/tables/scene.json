@@ -2312,9 +2312,9 @@
           "u32",
           [
             0,
-            37
+            165
           ],
-          "Bit 0 selects tabular figures, bits 1 and 2 select capitals, bit 3 requests a filled symbol and bits 4 and 5 select tightening."
+          "Bit 0 selects tabular figures, bits 1 and 2 select capitals, bit 3 requests a filled symbol and bits 4 and 5 select tightening. Bits 6 and 7 carry ContentTransition."
         ],
         [
           "decoration",
@@ -4583,6 +4583,9 @@
       ],
       "layer_fields": [
         ["radial", "u32", [0, 15]],
+        ["conic", "u32", [0, 15]],
+        ["repeating", "u32", [0, 15]],
+        ["stop_source", "u32", {"repeat": 4}],
         ["above_count", "u32", [0, 3]],
         ["above", "GradientLayer", {"repeat": 3}]
       ],
@@ -4595,6 +4598,9 @@
       "rules": {
         "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box.",
         "radial": "A set bit makes that layer radial, counting up from the bottom one: it starts at the centre and ends at the centre plus both radii.",
+        "conic": "A set bit makes that layer conic: it starts at the centre, and its turn starts toward its end and runs clockwise.",
+        "repeating": "A set bit repeats the ramp of that linear layer, which starts at the first stop and ends at the last one.",
+        "stop_source": "One plus the plan string index for each layer with size-dependent stop locations, a conic centre or a repeating origin. Only matching nonzero values let these follow a resize.",
         "above": "The first above_count layers paint over this one, in order. Only a build with `exact_background_layers` has these fields (LLP 1066)."
       }
     },
@@ -5151,9 +5157,9 @@
           "u32",
           [
             0,
-            255
+            511
           ],
-          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted, 7 destructive"
+          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted, 7 destructive, 8 a horizontal direction in a popover (Apple hosts)"
         ],
         [
           "image_padding",
@@ -5665,6 +5671,18 @@
         ["node", "u32"],
         ["role", "str", "The stable keyboard role of a UIKit editor."]
       ]
+    },
+    {
+      "name": "SharedLabel",
+      "rows": "shared_labels",
+      "feature": "shared_labels",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The sharedElement name on this screen (LLP 1013.000)."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5721,6 +5739,7 @@
       "font_weight",
       "text_align",
       "hyphens",
+      "content_transition",
       "text_box_trim",
       "text_box_edge",
       "line_height",
@@ -5748,6 +5767,7 @@
     ],
     "typography": [
       "hyphens",
+      "content_transition",
       "text_box_trim",
       "text_box_edge",
       "line_height",
@@ -6943,6 +6963,10 @@
     [
       "share-end",
       79
+    ],
+    [
+      "detent-change",
+      80
     ]
   ],
   "geometry_events": [

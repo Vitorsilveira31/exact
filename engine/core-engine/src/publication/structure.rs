@@ -1303,7 +1303,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .map(|&(_, id)| id)
                         .or_else(|| numbers.id(node))
                         .ok_or("a pane names no node")?;
-                    if !pane_matches(&core.reader(), slot, row, declared) {
+                    if !project::pane_matches(&core.reader(), slot, row, declared) {
                         continue;
                     }
                 }

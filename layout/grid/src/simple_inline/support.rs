@@ -1073,10 +1073,59 @@ fn own_minimum(style: &BoxStyle, calc: &CalcTable) -> Option<Option<LayoutUnit>>
     let (edges, min, max) = intrinsic_inline_bounds(style, calc)?;
     let preferred = resolve_length(style.size[0], None, calc).ok()?;
     if preferred.is_none() && style.automatic_content_minimum(0) {
-        return Some(None);
+        // An image whose width is a percentage can shrink (CSS Sizing 3 §5.2.2).
+        let is_image = style.leaf_sizing.is_replaced() && style.size[0].is_percentage();
+        return Some(is_image.then_some(min));
     }
-    let border = preferred.map(|v| style.specified_border_size(v, 0, edges));
+    let border = preferred
+        .filter(|_| !limit_lets_shrink(style))
+        .map(|v| style.specified_border_size(v, 0, edges));
     Some(Some(border.unwrap_or(min).min(max).max(min)))
+}
+
+/// Whether the fast path knows what the image contributes to the columns of its grid `parent`. The
+/// height of a row that stretches it would give it a width.
+#[cold]
+#[inline(never)]
+pub(super) fn knows_image_widths(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    parent: &BoxStyle,
+    style: &BoxStyle,
+) -> bool {
+    let stretches =
+        || style.size[1].is_auto() && item_alignment(parent, style, 1).0 == AlignSelf::Stretch;
+    let source = tree.leaf_source(node).flatten();
+    source.is_some_and(|src| is_image_of_given_width(style, src.as_ref())) && !stretches()
+}
+
+/// Whether the item is an image that a percentage as its greatest width lets shrink: its
+/// min-content contribution is its least width (CSS Sizing 3 §5.2.2).
+fn limit_lets_shrink(style: &BoxStyle) -> bool {
+    style.max_size[0].is_percentage() && style.leaf_sizing.is_replaced()
+}
+
+/// The content width of an image whose own width is a percentage without a basis: its natural
+/// width, or the width that its height gives.
+#[cold]
+#[inline(never)]
+fn natural_image_width(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    style: &BoxStyle,
+) -> Option<LayoutUnit> {
+    let calc = tree.calc_table();
+    let src = tree.leaf_source(node).flatten()?;
+    // A limit to the height would limit the width by the ratio.
+    if !is_image_of_given_width(style, src.as_ref())
+        || [style.min_size[1], style.max_size[1]] != [LengthValue::Auto; 2]
+    {
+        return None;
+    }
+    let edges = box_edges(style, None, calc).ok()?[1];
+    let height = resolve_length(style.size[1], None, calc).ok()?;
+    let height = height.map(|v| style.specified_border_size(v, 1, edges) - edges);
+    Some(measure_image(style, src.as_ref(), [None, height])?[0])
 }
 
 #[inline]
@@ -1131,7 +1180,11 @@ pub(super) fn item_widths(
     }
     let (edges, min, max) = intrinsic_inline_bounds(s, calc)?;
     let content = if let Some(v) = resolve_length(s.size[0], None, calc).ok()? {
-        MinMaxSizes::fixed(s.specified_border_size(v, 0, edges))
+        let width = s.specified_border_size(v, 0, edges);
+        MinMaxSizes {
+            min_content: if limit_lets_shrink(s) { min } else { width },
+            max_content: width,
+        }
     } else if !info.children.is_empty() {
         // A height around the grid can break a column's lines and widen it.
         if holds_wrapping_column(tree, ctx.arena, node) {
@@ -1151,6 +1204,12 @@ pub(super) fn item_widths(
         } else {
             sizes
         });
+    } else if s.leaf_sizing.is_replaced() {
+        let width = natural_image_width(tree, node, s)? + edges;
+        MinMaxSizes {
+            min_content: min,
+            max_content: width,
+        }
     } else if info.has_leaf {
         let enough = if max <= enough {
             LayoutUnit::MAX

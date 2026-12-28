@@ -27,7 +27,7 @@ use exact_apple_stamp::classify::{
     self, classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
 };
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
-use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
+use exact_apple_stamp::plist::{ios_info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
 use exact_apple_stamp::{SdkTarget, StepEvent};
 use exact_apple_tool::build::module_pack;
@@ -340,7 +340,7 @@ fn build_ios(
                 "native_reasons": classification.native_reasons,
                 "grants": classification.grants,
                 "entitlements": classification.entitlements,
-                "info_plist": info_keys(&manifest.json, plist::Target::Ios).unwrap_or_default(),
+                "info_plist": ios_info_keys(&manifest.json).unwrap_or_default(),
                 "privacy_manifest": classification.privacy_manifest,
                 "symbol_archive": classification.symbol_archive,
             }),
@@ -690,7 +690,7 @@ fn build_admitted(request: &Request) -> Outcome {
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
-                let keys = info_keys(&m.json, plist::Target::Ios).unwrap_or_default();
+                let keys = ios_info_keys(&m.json).unwrap_or_default();
                 result.result["info_plist"] = serde_json::json!(keys);
             }
             return result;

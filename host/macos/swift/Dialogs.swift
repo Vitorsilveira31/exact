@@ -723,6 +723,16 @@ final class MacDialogHost {
     }
   }
 
+  // AppKit also starts tracking when the app presents its own popover on the button.
+  func statusPopover(_ id: UInt32, from invoker: Int) -> MacDialogOpening? {
+    guard openPopovers[id]?.invoker == UInt32(exactly: invoker) else { return nil }
+    return stack.last { $0.node == id && !$0.hiding }
+  }
+
+  func allowStatusReopen(_ id: UInt32) {
+    if lastDismissal?.popover.dialog == id { lastDismissal = nil }
+  }
+
   func popoverClosedByPlatform(_ dialogId: UInt32) {
     guard let popover = openPopovers[dialogId] else { return }
     lastDismissal = (popover, ProcessInfo.processInfo.systemUptime)

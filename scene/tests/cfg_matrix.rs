@@ -309,6 +309,7 @@ fn fixed_products_refuse_unlinked_readers() {
         KINDS,
         ".with_page()",
         "lower: exact_core_eval::lower",
+        RESTORATION_STATE,
     ] {
         selection.push_str(marker);
     }

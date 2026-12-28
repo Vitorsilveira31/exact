@@ -7,6 +7,8 @@ pub const LINK: &str = "link";
 pub const KINDS: &str = "kinds";
 /// The slice of the call that finds an address without reading the clipboard.
 pub const DETECT: &str = "detect";
+pub const ITEMS: &str = "items";
+pub const WRITE_ITEMS: &str = "writeItems";
 pub const READ_TEXT: &str = "readText";
 pub const HAS_WEB_URL: &str = "hasProbableWebURL";
 pub const WRITE_TEXT: &str = "writeText";

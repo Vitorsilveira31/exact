@@ -132,8 +132,8 @@ fn c_header_rust_ffi_and_swift_bridge_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         header_syms.len(),
-        29,
-        "expected 29 exact_sdui_* C-ABI entry points"
+        30,
+        "expected 30 exact_sdui_* C-ABI entry points"
     );
     check_symbol_parity(&header_syms, &ffi_syms).expect("exact_sdui.h <-> ffi.rs");
     check_symbol_parity(&header_syms, &swift_syms).expect("exact_sdui.h <-> SduiBridge.swift");
@@ -164,8 +164,8 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         kotlin_natives.len(),
-        29,
-        "expected 29 ExactSduiBridge JNI methods"
+        30,
+        "expected 30 ExactSduiBridge JNI methods"
     );
     check_symbol_parity(&kotlin_natives, &jni_exports).expect("ExactSduiBridge.kt <-> jni.rs");
     check_symbol_parity(&kotlin_natives, &java_natives)

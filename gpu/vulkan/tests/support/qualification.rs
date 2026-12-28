@@ -269,6 +269,25 @@ fn settle(d: &mut VulkanDevice) {
 }
 
 #[cfg(debug_assertions)]
+#[test]
+fn recycled_chunk_needs_one_barrier_for_many_copy_runs() {
+    let mut d = native(Capabilities::default());
+    upload_setup(&mut d, 1);
+    let mut writes = upload(4);
+    // Overlapping destinations force distinct copy runs with one hazard each.
+    writes.commands.resize(64, writes.commands[0].clone());
+    replay(&mut d, SubmissionId(2), &writes);
+    settle(&mut d);
+    d.reset_counters();
+    replay(&mut d, SubmissionId(3), &writes);
+    settle(&mut d);
+    let c = d.counters();
+    assert_eq!((c.staging_allocations, c.buffer_copies), (0, 64));
+    assert_eq!(c.buffer_barriers, 65);
+    assert!(d.take_validation_messages().is_empty());
+}
+
+#[cfg(debug_assertions)]
 fn work_check(extra_submit: bool) {
     for retained in [128, 1024] {
         let mut d = native(Capabilities::default());

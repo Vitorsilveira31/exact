@@ -1151,6 +1151,8 @@ fn the_script_before_sign_in_knows_the_window_on_its_first_call() {
             dark: true,
             reduced: true,
             full: true,
+            pointers: 0,
+            page: [0.; 2],
         },
     };
     let open = opener(

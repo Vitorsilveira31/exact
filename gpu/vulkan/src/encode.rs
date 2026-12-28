@@ -42,6 +42,7 @@ impl<'a> Recording<'a> {
     pub fn run(
         &mut self,
         encoder: &ffi::Encoder,
+        work: &Work,
         frame: &Frame,
         r: &Resources<'_>,
         belt: &mut Belt,
@@ -55,6 +56,10 @@ impl<'a> Recording<'a> {
         count: &mut Counters,
     ) -> Result<(), (u32, ffi::Error)> {
         use Command::*;
+        if let Work::Atlas { clear, .. } = work {
+            self.clear_depth_tiles(encoder, r, belt, clear, count)
+                .map_err(|e| (0, e))?;
+        }
         let mut i = 0;
         while let Some(c) = frame.commands.get(i) {
             let fail = |e: ffi::Error| (i as u32, e);
@@ -71,8 +76,11 @@ impl<'a> Recording<'a> {
                     if texture.desc.usage.contains(TextureUsage::TRANSIENT) {
                         self.access.initialize_transient_image(h.index, texture);
                     } else {
-                        self.access
-                            .initialize_image(h.index, texture, TRANSFER_WRITE);
+                        if texture.raw.allocated().reused {
+                            self.access
+                                .take_over(encoder, count, texture, |id| r.texture(id));
+                        }
+                        self.access.initialize_image(h.index, texture);
                         self.access.flush(encoder, count);
                         if texture.desc.format.is_compressed() {
                             self.zero_compressed_image(encoder, texture, belt, count)
@@ -145,16 +153,39 @@ impl<'a> Recording<'a> {
                     );
                     count.upload_bytes(len as u64);
                 }
-                CopyBlocks { source, target } => {
+                CopyBlocks { source, target } | CopyBlockRegion { source, target, .. } => {
                     let src = r.buffer(source.index);
                     let dst = r.texture(target.index);
-                    let range = dst.range(0, 1, 0, 1);
-                    self.access.define(encoder, count, target.index, dst, range);
                     let format = dst.desc.format;
-                    let bytes = format.row_bytes(dst.desc.size.width)
-                        * u64::from(format.block_rows(dst.desc.size.height));
-                    self.access
-                        .buffer(source.index, src, 0..bytes, TRANSFER_READ, false);
+                    let Size { width, height } = dst.desc.size;
+                    let full = Rect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    };
+                    let (area, offset, pitch, layer, mip) = match c {
+                        CopyBlockRegion {
+                            region,
+                            offset,
+                            bytes_per_row,
+                            layer,
+                            mip,
+                            ..
+                        } => (region, *offset, u64::from(*bytes_per_row), *layer, *mip),
+                        _ => (&full, 0, format.row_bytes(width), 0, 0),
+                    };
+                    let range = dst.range(mip, 1, layer, 1);
+                    self.access.define(encoder, count, target.index, dst, range);
+                    let bytes = pitch * u64::from(format.block_rows(area.height) - 1)
+                        + format.row_bytes(area.width);
+                    self.access.buffer(
+                        source.index,
+                        src,
+                        offset..offset + bytes,
+                        TRANSFER_READ,
+                        false,
+                    );
                     self.access.image(
                         target.index,
                         dst,
@@ -164,14 +195,12 @@ impl<'a> Recording<'a> {
                         true,
                     );
                     self.access.flush(encoder, count);
-                    let Size { width, height } = dst.desc.size;
-                    let rect = Rect {
-                        x: 0,
-                        y: 0,
-                        width,
-                        height,
-                    };
-                    encoder.write_image(src, dst.raw.allocated(), copy(dst, 0, &rect, 0, 0));
+                    let row_length =
+                        pitch as u32 / format.bytes_per_block() * format.block_size().0;
+                    let region = copy(dst, 0, area, layer, mip)
+                        .buffer_offset(offset)
+                        .buffer_row_length(row_length);
+                    encoder.write_image(src, dst.raw.allocated(), region);
                 }
                 CopyTexture {
                     source,
@@ -513,6 +542,47 @@ impl<'a> Recording<'a> {
         Ok(())
     }
 
+    /// All new pages are disjoint rectangles of one depth subresource.
+    /// Transition it once and let every copy read the same span of zeros.
+    fn clear_depth_tiles(
+        &mut self,
+        encoder: &ffi::Encoder,
+        r: &Resources<'_>,
+        belt: &mut Belt,
+        clear: &sparse::DepthClear,
+        count: &mut Counters,
+    ) -> Result<(), ffi::Error> {
+        if clear.regions.is_empty() {
+            return Ok(());
+        }
+        let id = clear.texture;
+        let texture = r.texture(id);
+        let range = texture.range(0, 1, 0, 1);
+        self.access.define(encoder, count, id, texture, range);
+        let span = self
+            .transfers
+            .reserve(&encoder.cx, belt, clear.bytes, 4, count)?;
+        self.transfers.write(span).fill(0);
+        self.transfers.prepare(span, encoder, count);
+        self.access.image(
+            id,
+            texture,
+            range,
+            Layout::TRANSFER_DST_OPTIMAL,
+            TRANSFER_WRITE,
+            true,
+        );
+        self.access.flush(encoder, count);
+        for area in &clear.regions {
+            encoder.write_image(
+                self.transfers.buffer(span),
+                texture.raw.allocated(),
+                copy(texture, span.offset, area, 0, 0),
+            );
+        }
+        Ok(())
+    }
+
     /// Initializes every mip level and array layer of a block-compressed texture
     /// using valid block-buffer copies instead of `vkCmdClearColorImage`, which
     /// Vulkan forbids for compressed formats (LLP 1226.001 D1).
@@ -695,7 +765,15 @@ fn copy(
 pub(super) enum Work {
     None,
     Surfaces,
-    NativePresent { tail: usize },
+    NativePresent {
+        tail: usize,
+    },
+    /// A slot reserved before the sparse binding was submitted.
+    Atlas {
+        serial: u64,
+        wait: Option<vk::Semaphore>,
+        clear: sparse::DepthClear,
+    },
     Commands,
 }
 
@@ -703,7 +781,7 @@ impl Work {
     pub(super) fn records_after_skipped_acquires(&self, frame: &Frame) -> bool {
         match *self {
             Self::NativePresent { tail } => frame.commands[tail..].iter().any(records_commands),
-            Self::Commands => true,
+            Self::Atlas { .. } | Self::Commands => true,
             Self::Surfaces | Self::None => false,
         }
     }
@@ -748,6 +826,7 @@ fn records_commands(command: &Command) -> bool {
         | Command::ReadTexture { .. }
         | Command::ReadBuffer { .. }
         | Command::CopyBlocks { .. }
+        | Command::CopyBlockRegion { .. }
         | Command::CopyTexture { .. }
         | Command::Present { .. } => true,
         _ => false,

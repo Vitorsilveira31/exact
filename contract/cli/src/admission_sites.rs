@@ -807,6 +807,17 @@ impl SourceMap {
         {
             errors.push(Self::return_default_error(target, span));
         }
+        errors.extend(crate::module_targets::detent_change_refusal(
+            full,
+            target,
+            Some(map),
+        ));
+        if let Some(error) = sites
+            .sheet_placement
+            .and_then(|span| crate::module_targets::placement_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if let Some(error) = sites
             .form_width
             .and_then(|span| crate::module_targets::form_width_refusal(target, span))

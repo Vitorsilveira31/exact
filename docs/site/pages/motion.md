@@ -443,13 +443,13 @@ component App:
 
 | Attribute | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `sharedElement` | While pages slide | Between screens | Not yet | Yes | Refused |
+| `sharedElement` | While pages slide | Between screens and for labels on one screen | Labels on one screen | Yes | Refused |
 
-- On macOS `exact check` warns, and the element shows in its new place at once.
+- On macOS only [labels with layout transitions](#move-a-label-between-two-layouts) move. For other elements, `exact check` warns and the element appears in its new place at once.
 - iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet never pairs with the screen that presents it. Two screens in the same sheet can pair. If either element has a transform, it stays on its own screen.
 - In an app that is also for a host that refuses the attribute, write the element twice, with the attribute in the arm of `if page.platform == "android" || page.platform == "ios":`, where `page` comes from `exactPage()`.
 - A name must belong to one element on each screen. While two elements of a screen have it, neither moves, and `exact check` warns when two with the same literal name always show together. In a list, put the row's id in the name.
-- On Android the names can also be in the two arms of an `if` on one screen. iOS shows the new arm at once.
+- On Android the names can also be in the two arms of an `if` on one screen. On iOS this works for a label with a layout transition.
 - On Android the element moves above both screens while they [slide and fade](navigation.md#going-back). The element, its corners and its background change over 250 ms with the `ease` curve, and what is inside grows with it. An `-exact-layout-transition` on the element in the new place sets another time and curve. A new tap or Back turns it around from where it is. If the action that closes a screen also gives the thumbnail its shared name, the previous screen appears immediately behind the moving picture.
 - During a Back swipe on Android the element goes toward its other place as far as the finger moves the screen, which fades over the one beneath. Let go early and both return. A screen with a text field moves without fading.
 - An image shows the last picture of its name until its own is decoded. On the way it is cropped to the box that it has at that moment, so it is never stretched.
@@ -599,7 +599,7 @@ component App:
 
 ### Move a label between two layouts
 
-On Android, a `text` with a `sharedElement` name and an `-exact-layout-transition` moves without growing. Below, the centered label of a search bar moves to the start of the row when editing starts, and back. Give both texts the same name and a transition: the one that appears sets the time.
+On iOS, macOS and Android, a `text` with a `sharedElement` name and an `-exact-layout-transition` moves without growing. Below, the centered label of a search bar moves to the start of the row when editing starts, and back. Give both texts the same name and a transition: the one that appears sets the time.
 
 ```contract
 style Move:
@@ -628,7 +628,7 @@ component Search:
 - The label has its new font size and color from the start. The middle of its left edge travels, or of its right edge in a right-to-left layout.
 - The row places the label. In a `text` as wide as its row, `text-align="center"` moves the letters inside the box, and they jump.
 - The field is in its place at once and can take the focus while the label moves.
-- For an app on iOS, macOS or the web, keep one `text` with `-exact-layout-transition` in one `row justify-content="center"`, and put only the `input flex=1` in the `if`. That also works on Android.
+- On the web, keep one `text` with `-exact-layout-transition` in one `row justify-content="center"`, and put only the `input flex=1` in the `if`. That also works on the three native hosts.
 
 ### Shrink a departing box
 

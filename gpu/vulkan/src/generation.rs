@@ -104,7 +104,8 @@ impl<M: Mode> GraphicsQueue<M> {
             self.cx.observe(vk::Result::ERROR_DEVICE_LOST);
         }
         let idle = self.cx.finish_idle_wait(until)?;
-        let used = !self.flight.is_empty()
+        let used = self.cx.sparse_bind_pending.get()
+            || !self.flight.is_empty()
             || !self.retired.is_empty()
             || self.surfaces.values().any(present::Surface::touched);
         let rule = if self.cx.native_loss.get() {
@@ -115,6 +116,7 @@ impl<M: Mode> GraphicsQueue<M> {
                     present::left(until)?;
                     self.cx.idle_until(until)?;
                 }
+                self.cx.sparse_bind_pending.set(false);
                 // Queue idle proves rendering complete. Present fences still own their chains.
                 if close == Close::Recover {
                     while !self.flight.is_empty() {

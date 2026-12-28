@@ -1,0 +1,202 @@
+//! Images of a given width in the cells of a grid. The boxes are those of Chromium and Firefox.
+use super::implicit_column::assert_cold_with_flex;
+use super::unread_ratios::host_image;
+use super::*;
+
+/// In a container of the width, a grid as wide as its content: a column for the image, 40 by 20 by
+/// nature, and one for a box of 10 by 50, which makes their row higher than the image.
+fn beside_a_box(width: f32, image: &BoxStyle) -> Node {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Length(px(10.))];
+    let mut beside = style(Display::Block);
+    beside.size = [px(10.), px(50.)];
+    let grid = node(grid, vec![host_image(image.clone()), node(beside, vec![])]);
+    let mut around = style(Display::Flex);
+    around.size[0] = px(width);
+    node(around, vec![grid])
+}
+
+#[track_caller]
+fn assert_cells(change: fn(&mut BoxStyle), is_cold: bool, in_100_and_30: [[f32; 5]; 2]) {
+    let mut image = style(Display::Block);
+    change(&mut image);
+    for (width, [column, x, y, w, h]) in [100., 30.].into_iter().zip(in_100_and_30) {
+        let root = beside_a_box(width, &image);
+        assert_boxes(
+            beside_a_box(width, &image),
+            &[
+                [0., 0., width, 50.],
+                [0., 0., column + 10., 50.],
+                [x, y, w, h],
+                [column, 0., 10., 50.],
+            ],
+        );
+        if is_cold {
+            assert_cold_with_flex(&root);
+        }
+    }
+}
+
+/// An image of a percentage asks for its natural width, or for the one that its height gives, and
+/// shrinks to its least width (CSS Sizing 3 §5.2.2).
+#[test]
+fn a_column_is_as_wide_as_an_image_of_a_given_width() {
+    const ALL: LengthValue = LengthValue::Percent(1.);
+    const HALF: LengthValue = LengthValue::Percent(0.5);
+    for (change, boxes) in [
+        (
+            (|s| s.size[0] = ALL) as fn(&mut BoxStyle),
+            [[40., 0., 0., 40., 20.], [20., 0., 0., 20., 10.]],
+        ),
+        (
+            |s| s.size[0] = HALF,
+            [[40., 0., 0., 20., 10.], [20., 0., 0., 10., 5.]],
+        ),
+        (
+            |s| s.size = [ALL, px(30.)],
+            [[60., 0., 0., 60., 30.], [20., 0., 0., 20., 30.]],
+        ),
+        (
+            |s| (s.size[0], s.max_size[0]) = (ALL, px(30.)),
+            [[30., 0., 0., 30., 15.], [20., 0., 0., 20., 10.]],
+        ),
+        (
+            |s| (s.size[0], s.min_size[0]) = (ALL, px(50.)),
+            [[50., 0., 0., 50., 25.]; 2],
+        ),
+        (|s| s.size[0] = px(80.), [[80., 0., 0., 80., 40.]; 2]),
+        (
+            |s| (s.size[0], s.max_size[0]) = (px(80.), HALF),
+            [[80., 0., 0., 40., 20.], [20., 0., 0., 10., 5.]],
+        ),
+        (
+            |s| {
+                (s.size[0], s.max_size[0]) = (px(80.), ALL);
+                s.min_size[0] = px(28.);
+            },
+            [[80., 0., 0., 80., 40.], [28., 0., 0., 28., 14.]],
+        ),
+        (
+            |s| {
+                (s.size[0], s.box_sizing) = (ALL, BoxSizing::BorderBox);
+                (s.padding[1], s.padding[3]) = (px(4.), px(6.));
+            },
+            [[50., 0., 0., 50., 20.], [20., 0., 0., 20., 5.]],
+        ),
+        (
+            |s| {
+                s.size[0] = ALL;
+                s.margin = [px(3.), px(5.), px(0.), px(2.)];
+            },
+            [[47., 2., 3., 47., 23.5], [20., 2., 3., 20., 10.]],
+        ),
+    ] {
+        assert_cells(change, true, boxes);
+    }
+}
+
+/// So the min-content size of a column is the least width of such an image.
+#[test]
+fn a_column_keeps_no_more_than_the_least_width_of_an_image_that_can_shrink() {
+    let (half, auto) = (LengthValue::Percent(0.5), LengthValue::Auto);
+    for ([size, least, most], column, [width, height]) in [
+        ([half, auto, auto], 20., [10., 5.]),
+        ([half, px(28.), auto], 28., [28., 14.]),
+        ([px(80.), auto, half], 20., [10., 5.]),
+        ([px(80.), auto, auto], 80., [80., 40.]),
+    ] {
+        let mut image = style(Display::Block);
+        (image.size[0], image.min_size[0], image.max_size[0]) = (size, least, most);
+        let mut root = beside_a_box(30., &image);
+        root.2[0].0.grid.columns[0] =
+            GridTrackSize::MinMax(Box::new((GridTrackSize::MinContent, GridTrackSize::Auto)));
+        assert_cold_with_flex(&root);
+        let grid = f32::max(column + 10., 30.);
+        assert_boxes(
+            root,
+            &[
+                [0., 0., 30., 50.],
+                [0., 0., grid, 50.],
+                [0., 0., width, height],
+                [column, 0., 10., 50.],
+            ],
+        );
+    }
+}
+
+/// In a row that is higher, an image keeps its height unless it says `stretch`.
+#[test]
+fn an_image_keeps_its_height_in_a_higher_row() {
+    assert_cells(
+        |s| (s.size[0], s.align_self) = (LengthValue::Percent(1.), AlignSelf::FlexEnd),
+        true,
+        [[40., 0., 30., 40., 20.], [20., 0., 40., 20., 10.]],
+    );
+    assert_cells(
+        |s| (s.size, s.align_self) = ([px(80.), px(30.)], AlignSelf::Stretch),
+        true,
+        [[80., 0., 0., 80., 30.]; 2],
+    );
+    // Its height and its ratio give the column its width; Firefox leaves it at 40.
+    let stretched = |s: &mut BoxStyle| {
+        (s.size[0], s.align_self) = (LengthValue::Percent(1.), AlignSelf::Stretch);
+    };
+    assert_cells(
+        stretched,
+        false,
+        [[90., 0., 0., 90., 50.], [20., 0., 0., 20., 50.]],
+    );
+    let mut image = style(Display::Block);
+    stretched(&mut image);
+    let mut root = beside_a_box(200., &image);
+    root.0.display = Display::Block;
+    root.2[0].0.justify_content = JustifyContent::Start;
+    assert_boxes(
+        root,
+        &[
+            [0., 0., 200., 50.],
+            [0., 0., 200., 50.],
+            [0., 0., 100., 50.],
+            [100., 0., 10., 50.],
+        ],
+    );
+}
+
+/// A limit to the height limits the natural width of an image too, by the ratio.
+#[test]
+fn a_column_is_as_wide_as_an_image_of_a_limited_height() {
+    assert_cells(
+        |s| (s.size[0], s.max_size[1]) = (LengthValue::Percent(1.), px(15.)),
+        false,
+        [[30., 0., 0., 30., 15.], [20., 0., 0., 20., 10.]],
+    );
+    assert_cells(
+        |s| (s.size[0], s.max_size[1]) = (px(80.), px(15.)),
+        true,
+        [[80., 0., 0., 80., 15.]; 2],
+    );
+}
+
+/// The ratio in the style of an image, not the natural one, gives it a width from its height.
+#[test]
+fn a_column_is_as_wide_as_the_ratio_of_a_style_makes_an_image() {
+    let image = BoxStyle {
+        size: [LengthValue::Percent(1.), px(30.)],
+        ..style(Display::Block)
+    };
+    let mut root = beside_a_box(100., &image);
+    let image = &mut root.2[0].2[0].0;
+    image.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: false,
+    };
+    assert_boxes(
+        root,
+        &[
+            [0., 0., 100., 50.],
+            [0., 0., 40., 50.],
+            [0., 0., 30., 30.],
+            [30., 0., 10., 50.],
+        ],
+    );
+}

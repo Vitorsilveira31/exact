@@ -1269,9 +1269,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "    column -exact-max-text-size=\"xxx-large\"",
         )
     };
+    let labels = ORIGIN.replace(
+        "    column:",
+        "    column:\n      text \"Find\" sharedElement=\"label\" -exact-layout-transition=\"300ms ease\"",
+    );
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
+        (App::new("labels-origin", &labels), &["-shared-labels"]),
         (App::new("edge-origin", &extend(ORIGIN)), &["-box-edges"]),
         (
             App::new("edge-language", &extend(&tagged)),
@@ -1400,6 +1405,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 "-text-size",
                 "-conditional-pan",
                 "-slider-limits",
+                "-shared-labels",
                 "-version",
                 "-spacing",
                 "-list-selection",
@@ -1419,6 +1425,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_text_size_limit", selects.contains(&"-text-size")),
                 ("exact_layout_pan", selects.contains(&"-conditional-pan")),
                 ("exact_slider_limits", selects.contains(&"-slider-limits")),
+                ("exact_shared_labels", selects.contains(&"-shared-labels")),
                 ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),

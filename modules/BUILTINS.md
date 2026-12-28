@@ -142,10 +142,10 @@ account. Changes to those settings take effect on the next mount.
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web, macOS, Linux and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android |
 | `fullscreen` | `bool` | Web, macOS, Linux, Windows | `false` |
-| `pointer` | `string` | Web | `"fine"` |
-| `hover` | `string` | Web | `"hover"` |
-| `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
-| `anyHover` | `string` | Web | `"none"` on iOS and Android, `"hover"` elsewhere |
+| `pointer` | `string` | Web, Android, Linux | `"coarse"` on iOS, `"fine"` elsewhere |
+| `hover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
+| `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
+| `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
 | `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
 | `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
@@ -181,10 +181,11 @@ makes the page shorter instead.
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is
 `"hover"` when any of them can hover. A laptop with a touch screen gives
 `"fine"` and `["coarse", "fine"]`, so a control that must suit a finger tests
-`viewport.anyPointer.includes("coarse")`. The web follows
+`viewport.anyPointer.includes("coarse")`. On a phone or tablet with a mouse the
+finger stays the main input. The web follows
 [`any-pointer` and `any-hover`](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/any-pointer)
-as devices come and go. Native hosts do not report an attached mouse or touch
-screen.
+as devices come and go, and so do Android and the GTK windows of Linux. Other
+native hosts do not report an attached mouse or touch screen.
 
 `visualViewport` is the part of the page that the person sees while they zoom
 with two fingers, in the page's CSS pixels, as in the web's

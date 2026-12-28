@@ -13,7 +13,7 @@ pub(super) struct Menus {
     pub actions: BTreeMap<u32, u32>,
     /// Rows that open a dialog.
     pub dialogs: BTreeSet<u32>,
-    /// Buttons that act on a tap and open their menu on a hold.
+    /// Buttons and rows that open a menu on a hold.
     holds: BTreeMap<u32, u32>,
     /// The menus of a navigation entry.
     entries: Named,
@@ -292,6 +292,17 @@ impl Dialogs {
             add(&mut result.entries, route(reader, node));
         }
         for (&id, (props, press)) in &self.parts {
+            // A row aims its shared menu on a hold, whether or not it handles a tap.
+            if let Some(name) = context_id(props) {
+                let row = &item_at(id)?.node;
+                if row.kind == Kind::Box as u32
+                    && row.flags & exact_scene::flag::NATIVECONTEXTMENU != 0
+                {
+                    let target = result.nearest(reader, id, &name)?.ok_or(POPOVER_ERR)?;
+                    result.holds.insert(id, target);
+                    continue;
+                }
+            }
             // A button with an action keeps its menu for a hold.
             let key = if *press {
                 PropId::ContextPopover

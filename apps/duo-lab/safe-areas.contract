@@ -1,3 +1,6 @@
+use Surface from "./surface.contract"
+use DetentRoot from "./detent-root.contract" by platform
+
 type Frame = { x: number, y: number, width: number, height: number }
 type Insets = { top: number, right: number, bottom: number, left: number }
 type Band = { relation: string?, insets: Insets?, frame: Frame? }
@@ -20,15 +23,6 @@ fn distances(box: Reading) -> Insets? = match box.frame { case some(f) => match 
 fn available(i: Insets?) -> bool = match i { case some(v) => true, case none => false }
 fn values(i: Insets?) -> Insets = match i { case some(v) => v, case none => Insets(top=0, right=0, bottom=0, left=0) }
 fn reading(i: Insets?) -> string = match i { case some(v) => describe(v), case none => "Unavailable" }
-
-style Surface:
-  position="absolute"
-  inset=0
-  box-sizing="border-box"
-  padding-top="var(--exact-safe-area-inset-top)"
-  padding-right="var(--exact-safe-area-inset-right)"
-  padding-bottom="var(--exact-safe-area-inset-bottom)"
-  padding-left="var(--exact-safe-area-inset-left)"
 
 component EdgeChecks:
   props:
@@ -537,6 +531,9 @@ component DetentSheet:
   state hideGrabber = false
   action toggleGrabber:
     hideGrabber = !hideGrabber
+  state current = ""
+  action recordStop(stop: string):
+    current = stop
   state request = ""
   state serial = 0
   action choose(stop: string):
@@ -557,7 +554,7 @@ component DetentSheet:
   derive stop = page - values(window).bottom
   derive height = match box.frame { case some(f) => f.height, case none => 0 }
   view:
-    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationGrabber=(hideGrabber ? "hidden" : "auto") navigationScroll=name class=Surface:
+    DetentRoot(routeKey=routeKey, selected=selected, serial=serial, recordStop=recordStop, hideGrabber=hideGrabber, name=name):
       scroll id=`sheet-detents-${variant}` testId=`${name}-scroll` flex=1 min-height=0:
         column padding=16 gap=10:
           row gap=8 align-items="center":
@@ -577,6 +574,8 @@ component DetentSheet:
             row gap=6:
               text "Requested stop"
               text selected testId=(custom ? "sheet-detents-selected" : "sheet-detents-medium-selected")
+            if current != "":
+              text `Current stop ${current}` testId=`${name}-current`
             text `Controller height ${round(page * 10) / 10}`
             if available(window):
               text `Window bottom inset ${round(values(window).bottom * 10) / 10}`

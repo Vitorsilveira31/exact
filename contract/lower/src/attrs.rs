@@ -437,6 +437,29 @@ impl Lowerer<'_> {
                 self.sizing_titles = Some((a.clone(), false));
                 return Ok(());
             }
+            "toolbarPlacement"
+                if tag == "column"
+                    && self.cx.shortcut_platform == Some("ios")
+                    && !siblings.iter().any(|attr| attr.name == "position")
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
+            {
+                // The sidebar occupies no space in the tab outlet.
+                let mut position = a.clone();
+                position.name = "position".into();
+                position.value = Expr::Str("absolute".into(), a.span);
+                self.attr(
+                    tag,
+                    control,
+                    (&position, siblings),
+                    scope,
+                    locals,
+                    bindings,
+                    handlers,
+                    surface,
+                    surface_instance,
+                    font,
+                )?;
+            }
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
                 // `ToolbarPlacement` string prop (`"tab-accessory"` vs `""`) without altering the

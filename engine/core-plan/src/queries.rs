@@ -106,6 +106,11 @@ pub fn uses_scroll_metrics(plan: &Plan) -> bool {
     calls(plan, Stdlib::ScrollMetrics)
 }
 
+/// Whether an action asks which elements are under a point.
+pub fn reads_points(plan: &Plan) -> bool {
+    calls(plan, Stdlib::ElementFromPoint) || calls(plan, Stdlib::ElementsFromPoint)
+}
+
 fn calls(plan: &Plan, function: Stdlib) -> bool {
     any_instruction(plan, |ins| {
         ins.op == Opcode::Call && ins.args[0] == function as u64

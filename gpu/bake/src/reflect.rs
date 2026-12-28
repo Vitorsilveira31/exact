@@ -37,7 +37,12 @@ impl Shader {
         }
         Self::reflect(wgsl, module, info)
     }
-    pub(crate) fn reflect(wgsl: &str, module: Module, info: ModuleInfo) -> Result<Self, String> {
+    pub(crate) fn reflect(
+        wgsl: &str,
+        mut module: Module,
+        mut info: ModuleInfo,
+    ) -> Result<Self, String> {
+        crate::passes::fold(&mut module, &mut info);
         let mut layout = Layouter::default();
         layout.update(module.to_ctx()).map_err(|e| e.to_string())?;
         let mut entries = Vec::with_capacity(module.entry_points.len());
@@ -202,6 +207,16 @@ pub(crate) fn binding_kind(
                     },
                 ) if !volume => TextureUint,
                 (false, ImageClass::Depth { multi: false }) if !volume => DepthTexture,
+                #[cfg(not(target_arch = "wasm32"))]
+                (
+                    false,
+                    ImageClass::Storage {
+                        format: StorageFormat::R64Uint,
+                        access,
+                    },
+                ) if !volume && access.contains(StorageAccess::ATOMIC) => {
+                    StorageTextureAtomicR64Uint
+                }
                 (array, ImageClass::Storage { format, access }) => {
                     if access.contains(StorageAccess::LOAD) {
                         return Err(Some(

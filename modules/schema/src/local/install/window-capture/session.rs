@@ -29,6 +29,8 @@ use windows::{
     },
 };
 
+#[cfg(feature = "audio")]
+mod audio;
 #[cfg(feature = "hevc")]
 mod encoder;
 mod frame;
@@ -47,6 +49,15 @@ pub struct Provider {
 }
 
 impl Operations for Provider {
+    #[cfg(feature = "audio")]
+    fn window_audio_scope(
+        &mut self,
+        _: &Context,
+        _: super::api::WindowAudioScopeArgs,
+    ) -> Result<super::api::WindowAudioScope, String> {
+        Ok(super::api::WindowAudioScope::ProcessTree)
+    }
+
     fn window_capture(
         &mut self,
         context: &Context,
@@ -90,34 +101,40 @@ fn report(sender: &State, state: &str, reason: &str, skipped: u64) -> Result<(),
     })
 }
 
-fn run(owner: HWND, sender: &State, inbox: &Arc<Inbox>) -> Result<(), &'static str> {
-    struct Apartment;
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            unsafe { RoUninitialize() }
-        }
+struct Apartment;
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() }
     }
-    // SAFETY: the picker and the capture objects live on this new thread.
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|_| "unsupported")?;
-    let _apartment = Apartment;
+}
+
+fn apartment() -> WinResult<Apartment> {
+    // SAFETY: each new worker drops its capture objects before its apartment.
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
+    Ok(Apartment)
+}
+
+fn run(owner: HWND, sender: &State, inbox: &Arc<Inbox>) -> Result<(), &'static str> {
+    let _apartment = apartment().map_err(|_| "unsupported")?;
     if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
         return Err("unsupported");
     }
     let interop =
         factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(|_| "unsupported")?;
     report(sender, "choosing", "", 0).map_err(|_| "stopped")?;
-    let hwnd = picker::choose(owner, sender)?;
+    let window = picker::choose(owner, sender)?;
     if inbox.stopped() {
         return Err("stopped");
     }
     // Bind the selection once. Never look up a replacement by title or process.
     let item: GraphicsCaptureItem =
-        unsafe { interop.CreateForWindow(hwnd) }.map_err(|_| "invalid-selection")?;
+        unsafe { interop.CreateForWindow(window.hwnd) }.map_err(|_| "invalid-selection")?;
     let size = item.Size().map_err(|_| "invalid-selection")?;
     if size.Width <= 0 || size.Height <= 0 {
         return Err("invalid-selection");
     }
-    capture(hwnd, item, size, inbox, sender).map_err(|_| "failed")
+    capture(window, item, size, inbox, sender).map_err(|_| "failed")
 }
 
 struct Picture(Direct3D11CaptureFrame);
@@ -176,7 +193,7 @@ const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const BUFFERS: i32 = 3;
 
 fn capture(
-    hwnd: HWND,
+    window: picker::Selection,
     item: GraphicsCaptureItem,
     size: SizeInt32,
     inbox: &Arc<Inbox>,
@@ -185,7 +202,7 @@ fn capture(
     let (native, device) = device()?;
     let mut consumer = FrameProbe::default();
     // A lost device can stop notifications without closing the window.
-    let handle = hwnd.0 as isize;
+    let handle = window.hwnd.0 as isize;
     let interruption = move || unsafe {
         source::interruption(
             IsWindow(Some(HWND(handle as _))).as_bool(),
@@ -237,6 +254,11 @@ fn capture(
             return Ok(());
         }
         session.StartCapture()?;
+        #[cfg(feature = "audio")]
+        let Ok(_audio) = audio::start(&window, inbox, audio::probe()) else {
+            inbox.stop(audio::failure(window.hwnd));
+            return Ok(());
+        };
         let mut slots = Slots::default();
         let mut last = None;
         loop {

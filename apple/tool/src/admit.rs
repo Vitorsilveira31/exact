@@ -84,7 +84,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
         ("value.style.fit", TEXT_FIT_HINT),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
-        ("value.style.background_image", r#"Use one to four literal linear or radial gradients on a view, with percentage stops, as in background-image="linear-gradient(white, black)"."#),
+        ("value.style.background_image", r#"Use one to four literal gradients on a view, as in background-image="linear-gradient(white, black)". Keep stops within 16777216px of the start. On Android, use only linear and radial gradients with percentage stops."#),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
@@ -679,12 +679,19 @@ pub fn unplaced_tabs(
         .collect()
 }
 
-/// The names of row images that a menu does not read.
-pub fn unread_menu_images(plan: &Plan) -> Vec<(AdmissionSite, String)> {
-    let text = "An iOS menu names a row by its text and does not read the `alt` or `aria-label` of the row's image. Write `alt=\"\"` on the image, or put the whole name in an `aria-label` on the row.";
-    popovers::unread_image_names(plan, inactive_site)
+/// The parts of an authored menu that UIKit cannot display.
+pub fn menu_warnings(plan: &Plan) -> Vec<(AdmissionSite, String)> {
+    popovers::unread_menu_bindings(plan, inactive_site)
         .into_iter()
-        .map(|(image, name)| (NodeBinding(image, name), text.to_owned()))
+        .map(|(node, binding)| {
+            let value = plan.binding(binding);
+            let warning = if value.is_prop(PropId::PositionAnchor) {
+                "On iOS only a page button can open a menu at its `position-anchor`. Open this menu with `popovertarget` on a page button or omit `position-anchor`."
+            } else {
+                "UIKit chooses the side of a menu. Omit `position-area` or use a popover without `role=\"menu\"` to request a side on iOS."
+            };
+            (NodeBinding(node, binding), warning.to_owned())
+        })
         .collect()
 }
 

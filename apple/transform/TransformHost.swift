@@ -16,6 +16,7 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
   false
 }
 
+@inline(__always) private func stopLabel<T>(_: T) {}
 @inline(__always) private func skipsTransitions(_: some UIView) -> Bool { false }
 
 /// Session-owned model transforms.
@@ -218,6 +219,7 @@ extension SessionView {
   }
 
   func resetRecycledTransformView(_ id: UInt32, _ view: UIView) {
+    stopLabel(view.layer)
     TransformHost.attached(to: self)?.resetRecycled(id, view)
   }
 

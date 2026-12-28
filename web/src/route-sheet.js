@@ -21,7 +21,8 @@ function routeSheet(visit,row){
   attrs.role='dialog';
   attrs['aria-modal']='true';
   attrs['aria-label']??=visit[1];
-  if(width)attrs['data-sheet-width']=width;
+  /*placement{*/if(spec[2])attrs['data-sheet-placement']=spec[2];
+  /*}else{*//*}placement*/  if(width)attrs['data-sheet-width']=width;
   /*resize{*/if(stops.length>1){
     if(row.text!==undefined){
       row.children=[{tag:'span',key:'text',attrs:{},text:row.text}];

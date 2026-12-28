@@ -404,19 +404,22 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
         ("linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 50%)", true,true),
         ("linear-gradient(30deg, light-dark(red, blue), white, black)",true,true),
         ("none",true,false),
-        ("linear-gradient(red 5px, green)",false,false),
+        ("linear-gradient(red 5px, green)",true,true),
+        ("linear-gradient(AccentColor, green)",false,false),
         ("linear-gradient(red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue)",false,false),
-        ("conic-gradient(red, green)",false,false),
+        ("conic-gradient(red, green)",true,true),
         ("radial-gradient(red, green)",true,true),
         ("linear-gradient(red, green), linear-gradient(red, blue)",true,true),
-        ("radial-gradient(red, green), conic-gradient(red, blue)",false,false),
+        ("radial-gradient(red, green), repeating-linear-gradient(red, blue 9%)",true,true),
     ] {
         let source = format!("component App:\n  view:\n    view width=120 height=60 background-image=\"{css}\"\n");
         let plan = contract::compile(&source).unwrap();
         let report = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web).admit_appkit(&plan).unwrap();
         assert_eq!(report.missing.is_empty(),accepted,"{css}: {:?}",report.missing);
         if !accepted { continue; }
-        let layers = css.starts_with("radial") || css.matches("-gradient(").count() > 1;
+        let layers = selected && !css.starts_with("linear")
+            || css.contains("px")
+            || css.matches("-gradient(").count() > 1;
         for release in [false,true] {
             let features = select_for_plan(&plan,&config,release);
             let (_,links) = emit_links(&features);

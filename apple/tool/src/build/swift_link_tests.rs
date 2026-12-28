@@ -1152,6 +1152,10 @@ component App:
             linked("tabs/TabBarHost.swift")
         );
         assert_eq!(
+            linked("tabs/SidebarSections.swift"),
+            dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
+        );
+        assert_eq!(
             linked("tabs/SeparateTab.swift"),
             dynamic_core || source.contains("tabPlacement")
         );
@@ -1170,6 +1174,8 @@ component App:
                 ),
         )
     };
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    assert!(selects(favorites, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
     assert_eq!(selects(&page(""), true), (true, true, true));
     let plain = page("");
