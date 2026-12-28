@@ -134,6 +134,12 @@ make -s -C c23 compare-engine-web WASM_OPT=-O0
 make -s -C c23 compare-host-web WASM_OPT=-O0
 ~~~
 
+For a [compiler comparison](COVERAGE.md#nested-compiler-comparison)
+across Web, Linux and Android on the same 63 nested apps, run
+`make -C c23 build/contract` and
+`python3 c23/tests/nested_targets.py c23/build/contract --rust "$RUST_EXACT"`.
+This check needs the upstream TypeScript tools for the Linux data example.
+
 After [setting up Robolectric](android/tests/README.md), run
 `make -C c23 test-android` to test all 39 apps with C23 through JNI.
 Tests use controlled responses for sample

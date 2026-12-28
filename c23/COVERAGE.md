@@ -180,7 +180,7 @@ page renders, whether a package works or whether a service responds.
 | Target | Both accept | Rust only | C23 only | Both refuse |
 | --- | ---: | ---: | ---: | ---: |
 | Web | 59 | 0 | 1 | 3 |
-| Linux | 51 | 2 | 7 | 3 |
+| Linux | 52 | 2 | 6 | 3 |
 | Android | 59 | 0 | 1 | 3 |
 
 On Linux both Notes collection examples (`notes/fixtures/local` and
@@ -189,11 +189,20 @@ release example also depends on account authentication and storage
 partitioned by account.
 
 Only C23 accepts the standalone Sheet Editor on all three targets.
-On Linux it also accepts six Web fixtures that Rust refuses for this
-target (`data`, `long-list`, `package-call`, `reach`, `requests`, `shadow`).
+On Linux it also accepts five Web fixtures that Rust refuses for this
+target (`long-list`, `package-call`, `reach`, `requests`, `shadow`).
 These differences need contract and host checks before counting any
-of them as compatible. Repeat the survey from `c23` with
+of them as compatible. The Rust Linux check for `web-fixture/data`
+requires the upstream TypeScript tools. A missing tool now stops the
+survey. Set `EXACT_TS_TOOLS_DIR` if the tools are outside the default
+cache. Repeat the survey from `c23` with
 `python3 tests/nested_targets.py build/contract --rust "$RUST_EXACT"`.
+
+The Android packaging check built and verified four signed ARM64
+debug APKs with the SDK and NDK. It covered `web-fixture/expr`,
+`web-fixture/nodes`, `web-fixture/wprops` and the original editor
+Contract extracted from the Linux tests. Widget checks ran separately
+in Robolectric on the host JVM.
 
 ### Image sources on Android
 
@@ -248,13 +257,27 @@ Both native C models reproduced the direct and bubbling order, skipped
 a retired listener and matched all nine moves between fields, buttons
 and the outside of a group. The [model checks](tests/input-events.c)
 also reject an invalid key payload, nonfinite offsets and scrolling
-on an unrelated field. These checks exercise events and state.
-Combined input and change listeners on one field, full IME behavior,
-physical devices and visual equivalence of these extra fixtures still
-need separate validation.
+on an unrelated field.
+
+The [editor tests](tests/native_editor.py) reuse the first Contract
+from that same Linux suite. Both native models report live edits through
+`input` and one `change` for an altered value before `blur`. The tests
+reverse the listener order, omit focus listeners and use a multiline
+variant with explicit submit. Returning to the initial value suppresses
+`change`. After Enter, the next edit starts from the last confirmed value.
+
+[GTK](tests/editor-gtk.c) also checks that a delayed blur from an earlier
+session cannot dismiss a newly focused editor. The GTK test includes
+the platform effects adapter used by normal builds. The
+[Android test](android/tests/EditorFixture.java) covers repeated keyboard
+confirmation and a second variant where Enter adds a newline in a
+`textarea` without a submit handler. Neither host duplicates `change`
+on a subsequent blur. These comparisons check event order and displayed
+state against expected values in the source tests. Full IME composition,
+physical devices and pixel comparisons of the editor remain unverified.
 
 ~~~sh
-xvfb-run -a make -C c23 test-linux-events
+xvfb-run -a make -C c23 test-linux-events test-linux-editor
 make -C c23 test-android APPS="apple-fields notes apple-list"
 ~~~
 

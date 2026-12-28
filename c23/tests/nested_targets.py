@@ -14,6 +14,9 @@ def accepts(command, app, rust=False):
     if not result.returncode:
         return True
     log = (result.stdout or '') + result.stderr
+    if rust and 'contract-ts-tools-missing' in log:
+        raise RuntimeError(f'Cannot compare {app} without the Rust CLI TypeScript tools. '
+                           f'Set EXACT_TS_TOOLS_DIR to the installed tool cache.\n{log[:480]}')
     diagnostic = 'error[' in log if rust else '.contract:' in log
     if result.returncode == 1 and diagnostic:
         return False
