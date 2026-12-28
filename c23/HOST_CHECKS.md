@@ -66,19 +66,36 @@ decisions regardless of which diagnostic a compiler returned.
 
 | Target | Both rejected | Only Rust rejected |
 | --- | ---: | ---: |
-| Web | 519 | 59 |
-| Linux | 520 | 58 |
-| Android | 510 | 68 |
+| Web | 578 | 0 |
+| Linux | 578 | 0 |
+| Android | 578 | 0 |
 
-Both compilers rejected 508 programs on all three targets.
-The remaining **70 distinct programs** passed on one or more C23 targets.
-Examples include invalid slot declarations, references in unreachable
-branches, tasks that read a clock in a delay and unsupported style values.
-Keep the Rust compiler available to validate new inputs.
+The regular `make test-compiler` suite runs all **1,734 rejection checks**
+without invoking Rust. Supply `RUST_EXACT` to repeat the comparison with
+the reference CLI. A platform can reject a program before reaching the
+invalid expression. The following tests also check individual diagnostics
+and nearby valid inputs to catch overly broad refusals.
 
-The regular compiler suite checks 55 invalid programs on each target.
-They cover duplicate declarations, record constructors, route declarations
-and locations, layout reads, action cycles and animations. A file with
+* [Views](tests/view_checks.py) exercise component arguments, names in
+  inactive branches, slots, accessible names, menus, lists, tables and
+  horizontal scrolling. The same source can have different outcomes by
+  host. For instance, Linux refuses `scroll-start` on a horizontal scroll.
+* [Styles and gestures](tests/style_check.py) include invalid style values,
+  design tokens, literal gesture clauses and handler compatibility.
+  A gesture computed at runtime still needs separate validation.
+* [Commands](tests/commands_check.py) and [tasks](tests/tasks_check.py)
+  cover repeated sends, command arguments, delays, gates and change cycles.
+  Send analysis handles unconditional calls and nested blocks. Independent
+  conditional blocks may still issue more than one send.
+* [Collections](tests/collection_checks.py) and [providers](tests/providers_check.py)
+  check list bounds, reorder keys, geometry inputs and worker fields.
+  The resource identity check covers GET arguments and conditions.
+  POST bodies and account partitions need more coverage.
+* [Assertions](tests/asserts_check.py) exercise closed scalar expressions
+  and single-expression functions. Use `--test-asserts` to execute
+  assertions outside the static evaluator's subset.
+
+The short smoke test also covers declarations and layout reads. A file with
 routes reserves the record names `Router`, `Tab`, `Entry`, `Params` and
 `SharedFiles`. The [cycle tests](tests/action_cycles.py) exercise direct
 and indirect calls, including callbacks with the same action name in
@@ -88,9 +105,9 @@ locations supplied at runtime and keyframes declared after their use.
 Android rejects step easing in animation shorthands during `--check`.
 Ordinary C23 generation keeps the experimental behavior.
 
-For the full list, run the following from `c23/`. The survey prints each
-unexpected acceptance with the one-based fixture number and exits with
-failure while differences remain. Omit `--rust "$RUST_EXACT"` to test
+To repeat the full survey, run the following from `c23/`. The survey prints
+each unexpected acceptance with the one-based fixture number and exits
+with failure on a difference. Omit `--rust "$RUST_EXACT"` to test
 against the rejection corpus without invoking Rust.
 
 ```sh
@@ -152,7 +169,14 @@ via `EXACT_WEB_MOTION_WASM`. The default C23 tests require no Rust tools.
 make build/contract
 make check-contract-web RUST_EXACT="$RUST_EXACT"
 python3 -B tests/check_targets.py build/contract --rust "$RUST_EXACT"
-python3 -B tests/rejections.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/rejections.py build/contract --all --rust "$RUST_EXACT"
+python3 -B tests/view_checks.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/style_check.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/commands_check.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/tasks_check.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/asserts_check.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/providers_check.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/collection_checks.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/action_cycles.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/check_apps.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT"

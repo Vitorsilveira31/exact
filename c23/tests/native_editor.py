@@ -51,6 +51,9 @@ with TemporaryDirectory() as tmp:
             case = case.replace('input id="editor"', 'textarea id="editor" submit=dismiss')
         app.write_text(case)
         for host in ['linux', 'android']:
+            if mode == 'submit':
+                check = subprocess.run([args.compiler, '--check', host, app], capture_output=True)
+                assert check.returncode == 1 and b'lower-handler-tag' in check.stderr, check
             header = subprocess.check_output([args.compiler, '--target', host, app])
             (work / 'app.h').write_bytes(header)
             subprocess.run([*cc, '-I', work, '-I', root, root / 'exact.c', root / 'tests/native-editor.c',

@@ -653,7 +653,7 @@ static char *request_fields(SourceDecl *s,const char *headers) {
     if (s->graphql) options=format("%s,.query=%s",options,s->graphql);
     return format("(RequestFields){.values=%s%s}",object_call(fields,s->count),options);
 }
-static Expr source_argument(SourceDecl *source,int index) {
+static Expr source_input(SourceDecl *source,int index,int *reads) {
     if (source->local) {
         space();
         if (alpha(*p)) {
@@ -665,9 +665,13 @@ static Expr source_argument(SourceDecl *source,int index) {
             } else p=at;
         }
     }
-    if (web_target && source->in_address[index]) return look_expression(&address_reads,true);
-    return expression(0);
+    return reads ? look_expression(reads,true) : expression(0);
 }
+static Expr source_argument(SourceDecl *source,int index) {
+    return source_input(source,index,web_target && source->in_address[index] ? &address_reads : NULL);
+}
+static void add_address_reads(int head);
+static bool launch_dependency(int head);
 #include "compile-providers.h"
 static void checked_provider(char *binding,char *id);
 // read(id) for id in ids: reserve one host slot per distinct, live key.
@@ -759,6 +763,7 @@ static void resource_decl(void) {
     }
     char *args = s->post ? request_fields(s,format("&query_bodies[%d].staged_headers",post_reads)) : "";
     char *context=NULL;
+    int inputs[MAX_ARGS]={0}, gate_reads=0;
     for (int k = 0; !s->post && k < s->count; ++k) {
         bool with=web_target && k==s->count-1 && take(")");
         if (with) {
@@ -767,7 +772,7 @@ static void resource_decl(void) {
                 (s->types[k]!=NUMBER && s->types[k]!=BOOL && s->types[k]!=STRING))
                 fail("expected a scalar context outside the request address");
         } else if (k) need(",");
-        char *value = as(source_argument(s,k), s->types[k]);
+        char *value = as(source_input(s,k,&inputs[k]), s->types[k]);
         if (s->types[k] == NUMBER) value = format("decimal(%s,%s)", buffer(), value);
         if (s->types[k] == BOOL) value = format("(%s?\"true\":\"false\")", value);
         if (with) context=context_read(i,value);
@@ -775,7 +780,7 @@ static void resource_decl(void) {
     }
     if (!context) need(")");
     r->conditional=take("when");
-    char *active = r->conditional ? as(expression(0), BOOL) : "1";
+    char *active = r->conditional ? as(look_expression(&gate_reads,true), BOOL) : "1";
     if (take("as")) {
         need("shape");
         Type result = type();
@@ -792,7 +797,16 @@ static void resource_decl(void) {
             value=format("(%s?%s:%s)",value,value,fallback);
         }
     }
-    if (take("keep") && r->events) fail("event streams cannot use keep");
+    if (take("keep")) {
+        if (r->events) fail("event streams cannot use keep");
+        if (launch_dependency(gate_reads))
+            fail("[lower-resource-keep-identity] %s gate depends on runtime state",r->name);
+        for (int k=0;k<s->count;++k)
+            if (launch_dependency(inputs[k]))
+                fail("[lower-resource-keep-identity] %s argument %d depends on runtime state",r->name,k);
+    }
+    if (web_target) for (int k=0;k<s->count;++k)
+        if (s->in_address[k]) add_address_reads(inputs[k]);
     if (s->post)
         r->prepare=format("source_post(&resources[%d],&query_bodies[%d],(%s)?%s:\"\",%s,model.refresh[%d]);",
                           i,post_reads++,active,s->url,args,i);

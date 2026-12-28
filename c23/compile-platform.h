@@ -69,6 +69,7 @@ static void sound_decl(void) {
     declared_sounds[sound_count++]=src;
     next();
 }
+#include "compile-command-args.h"
 static char *timed_command(const char *kind) {
     bool play=eq(kind,"playSound"), midi=eq(kind,"sendMIDI");
     const char *keys[]={"at","gain","group","playbackRate","pan","loop"};
@@ -77,10 +78,14 @@ static char *timed_command(const char *kind) {
     int count=0, first=play || midi ? 0 : 2, end=play ? 6 : midi ? 1 : 3;
     need("(");
     if (play || midi) {
+        if (play) check_sound_source();
         entries=field_init(midi?"output":"src",STRING);
         ++count;
         if (midi) {
             need(",");
+            char *start=p;
+            check_midi_literal();
+            p=start;
             entries=format("%s%s",entries,field_init("data",NUMBERS));
             ++count;
         }
@@ -93,6 +98,7 @@ static char *timed_command(const char *kind) {
         while (i<end && !eq(key,keys[i])) ++i;
         if (i==end || args[i]) fail("unexpected or duplicate %s argument",kind);
         need("=");
+        if (play) check_sound_range(key);
         args[i]=field_init(keys[i],types[i]);
         comma=true;
     }
@@ -307,8 +313,8 @@ static char *platform_action(int action) {
             need("=");
             fields = format("%s%s", fields, field_init(keys[j], STRING));
         }
-    } else
-        fields = field_init(eq(kind, "haptic") ? "kind" : eq(kind, "copyText") ? "text" : "url", STRING);
+    } else if (eq(kind,"haptic")) fields=haptic_field();
+    else fields = field_init(eq(kind,"copyText") ? "text" : "url", STRING);
     need(")");
     return format("emit_effect(&pending.effects,\"%s\",%s);", kind, object_call(fields, count));
 }

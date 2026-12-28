@@ -92,3 +92,42 @@ static void check_android_node(const Node *n) {
     if (n->tag && (eq(n->tag,"audio") || eq(n->tag,"video"))) check_android_media(n);
     check_android_control(n);
 }
+
+static int worker_owner(void) { return instance; }
+
+// Row key types are available only once the view has been lowered.
+static void check_visible_keys(void) {
+    for (int i=0;i<geometry_count;++i) {
+        const GeometryReader *r=&geometry_readers[i];
+        bool found=false;
+        for (int j=0;j<count;++j) {
+            const Node *list=&nodes[j];
+            if (list->instance!=r->owner || !list->virtualized || !list->tag ||
+                !eq(list->tag,"list") || !list->dom_id) continue;
+            // A runtime id can match. Its key type is only compared when
+            // both ends are statically known (contract/lower/src/visible_keys.rs).
+            char id[CAP];
+            if (!decoded_bytes(list->dom_id,id)) {
+                found=true;
+                continue;
+            }
+            if (!eq(id,r->id)) continue;
+            found=true;
+            for (int k=j+1;k<count;++k) {
+                const Node *row=&nodes[k];
+                if (row->parent!=j || !row->row_key) continue;
+                Type key=row->row_key_type;
+                bool number=key==NUMBER || numeric_id(key);
+                if (!(key&OPTIONAL) && (r->keys==NUMBERS ? number : !number && stored_text(key))) break;
+                path=r->file;
+                line=r->line;
+                fail("[lower-visible-keys] visibleKeys does not match the row key of %s",r->id);
+            }
+        }
+        if (!found) {
+            path=r->file;
+            line=r->line;
+            fail("[lower-visible-keys] expected virtualized list with id %s",r->id);
+        }
+    }
+}

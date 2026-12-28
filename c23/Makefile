@@ -31,6 +31,10 @@ RUNTIME += elapsed.h logical-box.h
 build/contract: compile-hints.h compile-dialog-names.h
 build/contract: compile-web-styles.h compile-template.h
 build/contract: compile-pagination.h compile-timeouts.h
+build/contract: compile-structure.h compile-style-check.h compile-worker-check.h
+build/contract: compile-command-args.h compile-command-checks.h
+build/contract: compile-collections-check.h
+build/contract: compile-gesture-check.h compile-operators.h compile-assert-check.h compile-task-checks.h
 RUNTIME += pagination.h
 RUNTIME += grapheme.h grapheme-data.h grapheme-rows.h accent.h accent-data.h
 RUNTIME += normalize.h normalize-data.h compose-data.h
@@ -260,7 +264,14 @@ audit-contract-native: build/contract
 test-compiler: build/contract test-android-images test-account-model test-native-corpus
 	python3 -B tests/local_resource.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
-	python3 -B tests/rejections.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/rejections.py build/contract --all $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/view_checks.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/style_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/commands_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/tasks_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/asserts_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/providers_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/collection_checks.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/action_cycles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

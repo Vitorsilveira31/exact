@@ -150,11 +150,14 @@ static void emit_assets(void) {
 // A task reads its delay only when its gate opens or its key changes.
 typedef struct {
     char *name, *when, *call, *key, *delay;
+    int reads, action, forward, line;
+    const char *file;
     bool once, change, frame, tolerant;
     enum { NO_WAIT, WAIT_FRAME, WAIT_UPDATE, WAIT_SCROLL, WAIT_IDLE } wait;
 } Task;
 static Task tasks[64];
 static int task_count;
+#include "compile-task-checks.h"
 
 static unsigned timer_literal(bool zero_allowed) {
     space();
@@ -193,15 +196,17 @@ static void task_decl(int level) {
     if (task_count == 64) fail("too many timers");
     Task *t = &tasks[task_count];
     t->name = name();
+    t->line=line;
+    t->file=path;
     for (int i = 0; i < task_count; ++i)
         if (eq(tasks[i].name, t->name)) fail("duplicate task");
     ++task_count;
     bool mount = take("mount"), gated = !mount && take("when");
-    t->when = gated ? as(expression(0), BOOL) : "1";
+    t->when = gated ? as(task_input(t,false), BOOL) : "1";
     if (take("key")) {
         if (!modern && !live_list) fail("unsupported keyed timer");
         need("=");
-        Expr key = expression(0);
+        Expr key = task_input(t,false);
         if (key.type == NUMBER) t->key = format("decimal(%s,slot_number(%s))", buffer(), key.code);
         else if (key.type == BOOL) t->key = format("((%s)?\"true\":\"false\")", key.code);
         else t->key = as(key, STRING);
@@ -212,7 +217,9 @@ static void task_decl(int level) {
         t->change = t->once = true;
         t->delay = "1";
         need("(");
+        t->forward=forward_count;
         t->call = handler(PRESS);
+        t->action=press_action;
         need(")");
         next();
         return;
@@ -236,7 +243,7 @@ static void task_decl(int level) {
         }
         if (!t->delay) {
             p = start;
-            t->delay = format("timer_period(%s,%d)", as(expression(0), NUMBER), t->once);
+            t->delay = format("timer_period(%s,%d)", as(task_input(t,true), NUMBER), t->once);
         }
     }
     need(",");
@@ -247,6 +254,7 @@ static void task_decl(int level) {
 }
 static void emit_timer_actions(void) {
     if (!task_count) return;
+    check_change_cycles();
     // Let the Web host select the scheduler per task, including when
     // a single document has both frame callbacks and ordinary delays.
     if (web_target) {

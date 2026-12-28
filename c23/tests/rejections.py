@@ -54,6 +54,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('compiler', type=Path)
     parser.add_argument('--rust', type=Path, help='verify each refusal with the Exact CLI')
-    parser.add_argument('--all', action='store_true', help='include unresolved cases in the full survey')
+    parser.add_argument('--all', action='store_true', help='run the entire corpus instead of the short smoke test')
     with TemporaryDirectory() as tmp:
         run(parser.parse_args(), Path(tmp) / 'app.contract')

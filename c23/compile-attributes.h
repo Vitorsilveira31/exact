@@ -170,6 +170,8 @@ static Expr length_atom(Node *n,char *key) {
     return value;
 }
 #include "compile-box.h"
+static char *style_value(const Node *n,const char *key);
+#include "compile-style-check.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
         "lang","field-sizing","anchor-name","position-anchor","user-select",
@@ -286,7 +288,7 @@ static bool style_attr(Node *n, char *key) {
         optional_style = web_target && eq(key,"color-scheme");
         Expr x = eq(key,"href") ? look_expression(&address_reads,false) :
                  web_target && eq(key,"-exact-mode") ? mode_expression() :
-                 n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
+                 style_atom(n,key);
         optional_style = false;
         if (web_target && eq(key,"orientationlock"))
             fail("web.static-required: orientationlock needs host support");
@@ -302,6 +304,11 @@ static bool style_attr(Node *n, char *key) {
         }
         if (web_target && eq(key,"transition")) n->paint_transition=paint_transition(x.code);
         if (eq(key,"virtualized")) n->virtualized=x.type==BOOL && eq(x.code,"1");
+        if (eq(key,"a11y-merge")) {
+            if (x.type!=BOOL || (!eq(x.code,"0") && !eq(x.code,"1")))
+                fail("lower-attr-value: a11y-merge needs a boolean literal");
+            n->merge=eq(x.code,"1");
+        }
         if (string_type(x.type)) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,false);
         else if (x.type==BOOL) n->styles[j].value=format("(%s?\"true\":\"false\")",x.code);
@@ -364,11 +371,11 @@ static int class_branch(void) {
     --depth;
     return index;
 }
-static char *style_value(const Node *n,const char *key);
 #include "compile-atoms.h"
 #include "compile-control-input.h"
 static int split_width, split_index;
 static void remember_alert_layout(Node *n,const char *key);
+static void remember_numeric_flex(const Node *n);
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
@@ -843,6 +850,9 @@ static void attrs(Node *n) {
                     first,top?"20px 0 0":"0 0 20px 0",second,top?"-20px 0 0":"0 0 -20px 0"));
             } else if (take("(")) {
                 n->class_choice=class_branch();
+                // A binary choice with N leaves has 2*N-1 entries, including none.
+                if (branch_count-n->class_choice+1>31)
+                    fail("type-class-limit: a class can have at most 16 alternatives");
                 need(")");
             } else n->class_name=name();
         } else if (eq(k, "message")) {
@@ -856,7 +866,7 @@ static void attrs(Node *n) {
         else if (eq(k, "font"))
             n->font = as(atom(), STRING);
         else if (eq(k, "color"))
-            n->color = as(n->kind == EX_BUTTON ? look_expression(&n->paint_reads, false) : atom(), STRING);
+            n->color = as(style_atom(n,k), STRING);
         else if (eq(k, "font-variant-numeric")) {
             need("\"tabular-nums\"");
             n->tabular = true;
@@ -942,12 +952,14 @@ static void attrs(Node *n) {
             }
             n->min_zero |= eq(k, "min-width") ? 1 : 2;
         } else if (eq(k, "height")) {
+            n->declared_height=true;
             if (take("\"100%\""))
                 n->full_height = 1;
             else
                 dimension(n,1,&n->height);
         } else if (eq(k, "appearance")) {
             if(n->kind==EX_BUTTON && take("\"auto\"")) {
+                n->native_button=true;
                 if (web_target) put_style(n,k,"\"auto\"");
                 continue;
             }
@@ -997,6 +1009,7 @@ static void attrs(Node *n) {
             else dimension(n,3,&n->padding);
         }
         else if (eq(k, "flex")) {
+            if (digit(*p)) remember_numeric_flex(n);
             if (*p=='"') {
                 if (n->style_count>=64) fail("too many styles");
                 int j=n->style_count++;
@@ -1224,7 +1237,7 @@ static void style_decl(void) {
             d->styles[j].key=key;d->styles[j].value=string();
         } else if (eq(key,"color")) {
             need("=");
-            d->color=as(atom(),STRING);
+            d->color=as(style_atom(d,key),STRING);
         } else if (eq(key,"gap")) {
             need("=");d->gap=length();
         } else if (eq(key,"padding")) {
@@ -1270,7 +1283,7 @@ static char *style_value(const Node *n,const char *key) {
 }
 // Preserve a literal shared by both classes. List admission is decided
 // before the first render, not from the currently active branch.
-static void choose_class(Node *out,int index) {
+static void choose_class(Node *out,int index,const Node *node) {
     ClassBranch branch=class_branches[index];
     if (branch.key) {
         if (eq(branch.key,"none")) { *out=(Node){0}; return; }
@@ -1279,10 +1292,11 @@ static void choose_class(Node *out,int index) {
         *out=style->defaults;
         return;
     }
-    choose_class(out,branch.yes);
+    choose_class(out,branch.yes,node);
     Node other;
-    choose_class(&other,branch.no);
+    choose_class(&other,branch.no,node);
     const Node *b=&other;
+    check_class_props(node,out,b);
     out->box_edges |= b->box_edges;
     out->lays_out_children |= b->lays_out_children;
     out->places_itself |= b->places_itself;
@@ -1318,7 +1332,7 @@ static void apply_class(Node *n) {
     const Node *base;
     Node choice;
     if (n->class_choice) {
-        choose_class(&choice,n->class_choice);
+        choose_class(&choice,n->class_choice,n);
         base=&choice;
     } else {
         StyleClass *style = style_class(resolve_local(n->class_name));

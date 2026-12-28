@@ -136,7 +136,7 @@ static Json *oracle_generate(Oracle *o, const OracleType *t, uint64_t *rng, int 
                              strings[oracle_below(rng,sizeof strings/sizeof *strings)];
     else if (t->kind==J_ARRAY || t->kind==J_OBJECT) {
         bool list=t->kind==J_ARRAY;
-        v->count=list ? (rng && depth<4 ? oracle_below(rng,5) : 0) : t->count;
+        v->count=list ? (rng && depth<4 ? (int)oracle_below(rng,5) : 0) : t->count;
         Json **next=&v->first;
         for (int i=0;i<v->count;++i) {
             const OracleType *field=t->fields+(list ? 0 : i);

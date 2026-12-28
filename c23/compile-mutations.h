@@ -167,10 +167,12 @@ static void mutation_decl(void) {
     if (advance) next();
 }
 static void check_target_service(const char *operation);
+static void record_send(int index);
 static char *send_stmt(void) {
     char *key = name();
     int i=mutation_index(key);
     if (i == mutation_count) fail("unknown mutation '%s'", key);
+    record_send(i);
     Type t = mutations[i].type;
     need("=");
     char *op = source_name();
@@ -348,7 +350,7 @@ static char *send_stmt(void) {
             fail("unsupported worker mutation modifier");
         worker_sends=true;
         return format("worker_stage(&pending.worker[%d],\"%s\",%s,%s);",
-                      i,op,worker_shape(t),worker_args(""));
+                      i,op,worker_shape(t),worker_send_args(op,t));
     } else
         fail("unsupported mutation provider '%s'", op);
     need(")");

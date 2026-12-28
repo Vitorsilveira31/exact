@@ -43,7 +43,7 @@ static void app_module_import(const char *alias) {
     app_module_names[app_module_count++]=alias;
 }
 
-static void app_worker_use(const char *id) {
+static bool host_source(const char *id) {
     // plan/src/sources.rs: runner-owned and account sources.
     static const char *const host[]={
         "exactDelivery","exactViewport","exactGeometry","exactNativeChain","exactPage",
@@ -51,7 +51,12 @@ static void app_worker_use(const char *id) {
         "exactActivities","startActivity","updateActivity","endActivity","commitTextRange",
         "@share","exactAccount","exactSignIn","exactSignOut",NULL
     };
-    for (int i=0;host[i];++i) if (eq(id,host[i])) return;
+    for (int i=0;host[i];++i) if (eq(id,host[i])) return true;
+    return false;
+}
+
+static void app_worker_use(const char *id) {
+    if (host_source(id)) return;
     for (int i=0;i<source_count;++i) if (eq(id,sources[i].name)) return;
     for (int i=0;i<app_module_count;++i) if (eq(id,app_module_names[i])) return;
     // Multiple resources or actions can use one operation.
@@ -628,7 +633,7 @@ static void provider_decl(char *binding, char *id) {
             result=provider_result();
             provider_reads[i]=as(payload,result);
         } else if (android_worker() && payload.type>=RECORD && payload.type<ARRAY) {
-            result=worker_decl(i,id,worker_arg(payload));
+            result=worker_decl(i,id,&payload);
         } else {
             if (listen_used) fail("only one local listener supported");
             char *path = as(payload, STRING);
@@ -657,7 +662,7 @@ static void provider_decl(char *binding, char *id) {
     } else if (test_oracle)
         result=oracle_decl(i,id);
     else if (android_worker())
-        result=worker_decl(i,id,"");
+        result=worker_decl(i,id,NULL);
     else
         fail("unsupported data provider '%s'", id);
     Expr reading=project(result,format("provider%d",i));
@@ -666,6 +671,7 @@ static void provider_decl(char *binding, char *id) {
     next();
 }
 static void emit_providers(void) {
+    check_visible_keys();
     if (reporter) {
         if (!clock_used) fail("reporter requires a clock");
         puts("#define EX_SENTRY 1");

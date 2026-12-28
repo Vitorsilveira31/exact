@@ -31,6 +31,9 @@ static void retain_rows(int parent, int root, int first, int count, char **keys)
 }
 typedef struct {
     int alternate, instance, press_action;
+    const char *source_tag;
+    int source_line;
+    bool merge, native_button, declared_height, outlet_route, collapsed_caption;
     int parent, kind, padding, gap, flex, heading, event, start, width, toggle, commit, full_width, top;
     char *button_style, *label_id, *role, *name, *icon, *pressed, *aria_checked;
     bool radio, repeated;
@@ -139,6 +142,7 @@ typedef struct {
     Position at;
 } Component;
 static Component components[256];
+static bool expanded_component[256];
 static int component_count, instance, instances;
 static void skip_line(void) {
     p += strlen(p);
@@ -183,6 +187,10 @@ static void slot_bindings(Slot *call,int level) {
     int outer=active_provider;
     active_provider=call->context;
     provide(level);
+    for (int j=active_provider;j!=call->context;j=provided[j].outer)
+        for (int i=call->context;i>=0;i=provided[i].outer)
+            if (eq(provided[i].key,provided[j].key))
+                fail("syntax-slot-name-taken: caller already provides '%s'",provided[i].key);
     call->context=active_provider;
     active_provider=outer;
 }
@@ -243,6 +251,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     for (int i = 0; i < component_count; ++i)
         if (components[i].at.path == ref.owner && eq(ref.name, components[i].id)) def = &components[i];
     if (!def) fail("unknown component '%s'", id);
+    expanded_component[def-components]=true;
     id = ref.name;
     char *keys[64];
     Expr args[64];
@@ -266,7 +275,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                 char *id=name();
                 Binding *b=lookup(id);
                 if (find_action(id) || (b && b->value.type==CALLBACK))
-                    callback=action_parameter(def,keys[argc]);
+                    callback=parameter_kind(def,keys[argc])==ACTION_PARAMETER;
             }
             restore(at);
             args[argc++] = callback ? (Expr){CALLBACK,action_invocation(PRESS,false)} : expression(0);
@@ -487,6 +496,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     int outer_instance=instance;
     instance=++instances;
     view(parent, block(member), visible);
+    if (outlet && count>before) nodes[before].outlet_route=true;
     instance=outer_instance;
     provided_count=provided_start;
     provided_start=outer_provided;
@@ -625,6 +635,8 @@ static bool native_caption(Node *n,int child) {
 }
 
 #include "compile-fragments.h"
+#include "compile-structure.h"
+#include "compile-gesture-check.h"
 static void view(int parent, int level, char *visible) {
     enter();
     for (int swipe=-1, outer_row=in_row; indent == level; finish_swipe(swipe),swipe=-1,in_row=outer_row) {
@@ -1116,11 +1128,12 @@ static void view(int parent, int level, char *visible) {
             continue;
         }
         if (take("if")) {
+            if (check_only && parent<0) fail("lower-root-region: wrap the root condition in a container");
             char *remaining = visible;
             for (;;) {
                 char *cond = as(expression(0), BOOL);
                 int arm=block(level);
-                if (eq(cond,"0") || eq(remaining,"0")) {
+                if ((!check_only || parent<0) && (eq(cond,"0") || eq(remaining,"0"))) {
                     while(indent>=arm) skip_line();
                 } else view(parent,arm,eq(cond,"1")?remaining:format("(%s&&%s)", remaining, cond));
                 if (indent != level) break;
@@ -1128,9 +1141,11 @@ static void view(int parent, int level, char *visible) {
                 if (!elif && !take("else")) break;
                 if (eq(cond,"1"))remaining="0";
                 else if(!eq(remaining,"0") && !eq(cond,"0")) remaining = format("(%s&&!%s)", remaining, cond);
-                if (!elif && !take("if")) {
+                bool legacy=!elif && take("if");
+                if (legacy && check_only) fail("syntax-legacy-else-if: use elif");
+                if (!elif && !legacy) {
                     int fallback=block(level);
-                    if(eq(remaining,"0")){while(indent>=fallback)skip_line();}
+                    if(eq(remaining,"0") && (!check_only || parent<0)){while(indent>=fallback)skip_line();}
                     else view(parent,fallback,remaining);
                     break;
                 }
@@ -1160,6 +1175,8 @@ static void view(int parent, int level, char *visible) {
         if (parent == -1 && count) fail("expected a single view root");
         int index = count++;
         Node *n = &nodes[index];
+        n->source_tag=tag;
+        n->source_line=line;
         n->parent = parent;
         n->visible = visible;
         n->instance=instance; n->repeated=in_row;
@@ -1300,39 +1317,7 @@ static void view(int parent, int level, char *visible) {
         } else
             fail("unsupported tag '%s'", tag);
         int node_line=line;
-        attrs(n);
-        next();
-        // An indented attribute line continues the opening tag. Leave actual
-        // child lines for recursive view parsing.
-        while (indent > level && (alpha(*p) || *p == '-' || *p == ':')) {
-            if (web_target && take(":disabled")) {
-                disabled_style(n);
-                continue;
-            }
-            if (take(":active")) {
-                int nested=block(indent);
-                while (indent==nested) {
-                    char *key=name();
-                    if (!(eq(key,"scale") || eq(key,"opacity") || eq(key,"translate") ||
-                          eq(key,"rotate"))) fail("unsupported :active property '%s'",key);
-                    need("=");
-                    Expr x=atom();
-                    char *value=x.type==NUMBER ? style_number(x.code,false) : as(x,STRING);
-                    put_style(n,format("active-%s",key),value);
-                    next();
-                }
-                continue;
-            }
-            if (*p==':') break;
-            char *save = p;
-            take("-");
-            name();
-            bool continuation = take("=");
-            p = save;
-            if (!continuation) break;
-            attrs(n);
-            next();
-        }
+        view_attributes(n,level);
         if (eq(tag,"datalist")) {
             char id[CAP];
             if (!decoded_bytes(n->dom_id,id) || !*id) fail("a datalist needs a literal id");
@@ -1346,6 +1331,7 @@ static void view(int parent, int level, char *visible) {
                 char *line=as(expression(0),STRING);
                 if (!end()) fail("expected plain option text");
                 if (k && suggestion) fail("a datalist option has one line");
+                if (k && !n->option) fail("lower-option-value: a two-line option needs a value");
                 if (k && web_target) {
                     Node *menu=&nodes[eq(container,"optgroup") ? nodes[parent].parent : parent];
                     if (!style_value(menu,"option-lines")) put_style(menu,"option-lines","\"true\"");
@@ -1395,6 +1381,7 @@ static void view(int parent, int level, char *visible) {
         // A bound dialog remains mounted while the browser delivers close.
         if (n->dialog_binding) n->visible=visible;
         check_attrs(n);
+        check_gesture_spec(n);
         if (check_only) check_target_node(n,node_line);
         if (n->delete_call && delete_row(n)) {
             swipe=index;
@@ -1439,8 +1426,10 @@ static void view(int parent, int level, char *visible) {
             Position title=position();
             need("text");
             n->text = scalar_text(expression(0));
+            n->collapsed_caption=true;
             if (!end() && strncmp(p,"testId",6)) {
                 n->text=NULL;
+                n->collapsed_caption=false;
                 n->rich=true;
                 restore(title);
                 view(index,child,"1");
@@ -1453,6 +1442,7 @@ static void view(int parent, int level, char *visible) {
             next();
             if (indent == child || ((!target || web_target) && n->label_id)) {
                 n->text=NULL;
+                n->collapsed_caption=false;
                 n->label_id=NULL;
                 // Keep separately identified and multi-node labels as child nodes. A plain button keeps
                 // browser chrome and centers all visible parts of its title.

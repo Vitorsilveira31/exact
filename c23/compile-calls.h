@@ -50,6 +50,16 @@ static void action_arguments(ActionCall *call, bool direct) {
 }
 
 static Action *current_action;
+// Store declaration identities, which survive leaving a component's scope.
+static struct TaskWrite { const char *name; int owner; } task_writes[MAX_LINES];
+static int task_write_count;
+static void task_write(const Binding *binding) {
+    if (!current_action || !binding) return;
+    if (task_write_count==MAX_LINES) fail("too many task inputs written");
+    task_writes[task_write_count++]=(struct TaskWrite){binding->name,(int)(current_action-actions)};
+}
+static unsigned long long changes[MAX_LINES];
+static void collect_change_inputs(void);
 static bool geometry_action(void) {
     // A pure function stays outside the action even when inlined into it.
     for (int i = 0; i < function_count; ++i) if (functions[i].active) return false;
@@ -57,7 +67,34 @@ static bool geometry_action(void) {
 }
 // Call edges also tell Web which commands are reachable through callbacks.
 // Keep source locations after the declaring component goes out of scope.
-typedef struct { const char *file; char *name; int line; } CallSite;
+typedef struct { const char *file; char *name; int line, block; } CallSite;
+// Each if or match arm starts a separate block. A send overlaps the sends
+// in its own block, its ancestors and its descendants. Sibling blocks may
+// have mutually exclusive conditions. Only propagate an unconditional
+// send across a call, where the caller's guards can differ from the callee's.
+static struct SendBlock { int parent; unsigned direct, below; } send_blocks[MAX_LINES+1];
+static int send_block, send_block_count, action_block[MAX_LINES];
+static void merge_sends(CallSite site,unsigned slots) {
+    if (!slots || !site.block) return;
+    unsigned overlap=send_blocks[site.block].below;
+    for (int i=site.block;i;i=send_blocks[i].parent) {
+        overlap|=send_blocks[i].direct;
+        send_blocks[i].below|=slots;
+    }
+    if (overlap & slots) {
+        int index=0;
+        while (!(overlap & slots & (1u<<index))) ++index;
+        path=site.file;
+        line=site.line;
+        fail("[analyze-send-twice] mutation '%s' receives two sends in one action",mutations[index].name);
+    }
+    send_blocks[site.block].direct|=slots;
+}
+static void record_send(int i) {
+    task_write(lookup(mutations[i].name));
+    if (!mutations[i].queue && !mutations[i].parallel)
+        merge_sends((CallSite){path,mutations[i].name,line,send_block},1u<<i);
+}
 static struct ActionLink {
     Action *target;
     CallSite site;
@@ -75,12 +112,12 @@ static void link_call(Action *from,Action *to,CallSite site) {
     from->calls=&action_links[link_count++];
 }
 static void action_link(Action *from,Action *to) {
-    link_call(from,to,(CallSite){path,to->name,line});
+    link_call(from,to,(CallSite){path,to->name,line,send_block});
 }
 
 // Check even actions with no event binding. Use resolved identities because
 // different component instances can have actions with the same name.
-static void check_call_cycles(void) {
+static void check_action_graph(void) {
     enum { NEW, ACTIVE, DONE };
     unsigned char visit[MAX_LINES]={0};
     struct Frame { int index; struct ActionLink *next; } stack[MAX_LINES];
@@ -97,14 +134,18 @@ static void check_call_cycles(void) {
                 --depth;
                 continue;
             }
-            top->next=call->next;
             int next=(int)(call->target-actions);
             if (visit[next]==ACTIVE) {
                 path=call->site.file;
                 line=call->site.line;
                 fail("[syntax-call-cycle] calling '%s' returns to an active action",call->site.name);
             }
-            if (visit[next]==DONE) continue;
+            if (visit[next]==DONE) {
+                merge_sends(call->site,send_blocks[action_block[next]].direct);
+                changes[top->index]|=changes[next];
+                top->next=call->next;
+                continue;
+            }
             visit[next]=ACTIVE;
             stack[depth++]=(struct Frame){next,call->target->calls};
         }
@@ -123,7 +164,7 @@ static int forward_count;
 static char *forward(char *id, bool arguments) {
     int n = forward_count++;
     if (n >= MAX_LINES) fail("too many action references");
-    forwards[n].site = (CallSite){path,id,line};
+    forwards[n].site = (CallSite){path,id,line,send_block};
     forwards[n].caller = current_action;
     if (origin.name && current_action) origin_step(WRITE_CALL,n);
     char *args = "";
@@ -195,9 +236,10 @@ static void check_web_actions(void) {
     }
 }
 static void emit_calls(void) {
-    if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
     resolve_calls(0);
-    if (link_count) check_call_cycles();
+    collect_change_inputs();
+    if (link_count) check_action_graph();
+    if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
     for (int j = 0; j < action_count; ++j) {
         Action *a = &actions[j];
         printf("static void act%d(", j);

@@ -133,8 +133,13 @@ static void check_action_read(const Binding *b) {
                  w.state->name,w.line);
     }
 }
+#include "compile-command-checks.h"
 static void body(int parent) {
     enter();
+    if (send_block_count==MAX_LINES) fail("too many action blocks");
+    send_blocks[++send_block_count].parent=send_block;
+    if (!send_block) action_block[current_action-actions]=send_block_count;
+    send_block=send_block_count;
     int prior_writes=write_count;
     int level = block(parent), saved = bound;
     while (indent == level) {
@@ -160,6 +165,7 @@ static void body(int parent) {
             continue;
         }
         if(take("match")){match_statement(level);continue;}
+        check_host_call();
         char *platform=platform_action(action_count-1);
         if(platform) emit(platform);
         else if (local_chat && take("setRangeText")) {
@@ -239,16 +245,21 @@ static void body(int parent) {
         } else if (take("setMode")) {
             emit(set_mode());
         } else if (web_target && resource_verb("more")) {
-            int slot=resource_index(name());
+            char *key=name();
+            task_write(lookup(key));
+            int slot=resource_index(key);
             if (!resources[slot].pages) fail("more requires a paginated resource");
             emit(format("pending.refresh[%d]|=PAGE_MORE;",slot));
         } else if (web_target && resource_verb("retry")) {
-            int slot=resource_index(name());
+            char *key=name();
+            task_write(lookup(key));
+            int slot=resource_index(key);
             if (resources[slot].pages) emit(format("pending.refresh[%d]|=PAGE_RETRY;",slot));
             else emit(format("if(source_failed(&resources[%d])) pending.refresh[%d]=1;",slot,slot));
         } else if (take("refresh")) {
             if (current_action) current_action->refreshes=true;
             char *which=name();
+            task_write(lookup(which));
             // Device facts already sample the current host state on every commit.
             if (wall_binding(which)) emit("request_wall_sample();");
             else if (device_binding(which)) emit(";");
@@ -318,6 +329,7 @@ static void body(int parent) {
             }
             int m=mutation_index(id);
             if(m<mutation_count) {
+                task_write(lookup(id));
                 need("=");
                 bool buffered=(mutations[m].queue || mutations[m].parallel) && source_count;
                 if (buffered && take("some")) {
@@ -345,6 +357,7 @@ static void body(int parent) {
             }
             Binding *b = lookup(id);
             if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
+            task_write(b);
             need("=");
             if (web_target && b->value.type==STRING) {
                 space();
@@ -389,6 +402,7 @@ static void body(int parent) {
     }
     bound = saved;
     write_count=prior_writes;
+    send_block=send_blocks[send_block].parent;
     --depth;
 }
 
@@ -462,6 +476,7 @@ static Type reorder_type;
 static void action(int level) {
     origin.path=0;
     char *id = name();
+    check_host_declaration(id);
     if (find_action(id) || lookup(id)) fail("duplicate action '%s'", id);
     int saved = bound;
     if(action_count==MAX_LINES) fail("too many actions");

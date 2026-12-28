@@ -17,14 +17,14 @@ static int axis_count, token_count, override_count;
 
 // Validate only literal outputs of a mode expression. A comparison inside
 // the condition can use ordinary strings and computed pins belong to the host.
-typedef struct { const char *result, *yes, *no; } ModeChoice;
+typedef struct { const char *result, *yes, *no, *condition; } ModeChoice;
 static ModeChoice mode_choices[MAX_LINES];
 static int mode_count;
 static bool reading_mode, checking_choices;
 static void check_match_choices(const char *result,const char *yes,const char *no) {
     if (!checking_choices) return;
     if (mode_count==MAX_LINES) fail("too many image choices");
-    mode_choices[mode_count++]=(ModeChoice){result,yes,no};
+    mode_choices[mode_count++]=(ModeChoice){result,yes,no,NULL};
 }
 static void check_mode(const char *code) {
     for (int j=mode_count-1; j>=0; --j) {
@@ -78,7 +78,7 @@ static char *data_string(const char *s, int len) {
 // The nine built-in lengths from kernel/tables/schema.json (scale).
 // Only register referenced defaults, after reading every override. Web,
 // Linux and Windows use the neutral column, which matches Material here.
-static bool base_length(const char *key) {
+static const char *base_length_value(const char *key) {
     static const struct { const char *name, *neutral, *ios, *mac; } rows[]={
         {"space.xs","4","5","6"}, {"space.sm","8","8","8"},
         {"space.md","16","16","10"}, {"space.lg","24","20","20"},
@@ -88,14 +88,18 @@ static bool base_length(const char *key) {
     };
     for (size_t i=0;i<sizeof rows/sizeof *rows;++i) {
         if (!eq(key,rows[i].name)) continue;
-        if (token_count==TOKENS) fail("too many design tokens");
-        const char *px=target && eq(target,"ios") ? rows[i].ios :
-                       target && eq(target,"macos") ? rows[i].mac : rows[i].neutral;
-        char *value=format("\"%spx\"",px);
-        tokens[token_count++]=(Paint){.key=format("%s",key),.light=value,.dark=value,.checked=true};
-        return true;
+        return target && eq(target,"ios") ? rows[i].ios :
+               target && eq(target,"macos") ? rows[i].mac : rows[i].neutral;
     }
-    return false;
+    return NULL;
+}
+static bool base_length(const char *key) {
+    const char *px=base_length_value(key);
+    if (!px) return false;
+    if (token_count==TOKENS) fail("too many design tokens");
+    char *value=format("\"%spx\"",px);
+    tokens[token_count++]=(Paint){.key=format("%s",key),.light=value,.dark=value,.length=true,.checked=true};
+    return true;
 }
 
 static void check_length_token(int i);

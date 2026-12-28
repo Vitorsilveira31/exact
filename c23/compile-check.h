@@ -301,6 +301,18 @@ static void check_target_node(const Node *n, int node_line) {
     if (eq(target,"linux")) {
         if (n->tag && eq(n->tag,"video")) fail("The Linux host has no video player");
         if (style_value(n,"box-shadow")) fail("unsupported Linux style BoxShadow");
+        if (style_value(n,"active-scale")) fail("unsupported Linux style PressScale");
+        if (style_value(n,"active-opacity")) fail("unsupported Linux style PressOpacityTo");
+        if (style_value(n,"scroll-start")) fail("unsupported Linux property ScrollStart");
+        const char *popover=style_value(n,"popover"), *trigger=style_value(n,"popovertarget");
+        const char *action=style_value(n,"popovertargetaction"), *popup=style_value(n,"aria-haspopup");
+        bool hint=view_literal(popover,"hint") || (view_literal(popover,"manual") &&
+                                                  view_literal(n->role,"tooltip"));
+        if ((popover && !hint && (!view_literal(popover,"auto") || !view_literal(n->role,"menu") || !n->dom_id)) ||
+            (trigger && (n->kind!=EX_BUTTON || style_value(n,"href") || style_value(n,"command"))) ||
+            (action && (!trigger || !view_literal(action,"hide"))) ||
+            (popup && (!trigger || !view_literal(popup,"menu"))))
+            fail("Linux needs automatic menus with a button target and toggle or hide action");
         if (style_value(n,"-exact-layout-transition")) fail("linux does not admit style.layout_transition");
         if (style_value(n,"aria-orientation")) fail("unsupported Linux property AccessibilityOrientation");
         if (n->mask & EX_PAN) fail("linux does not admit handlers.event.pan");

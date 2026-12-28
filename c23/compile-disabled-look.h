@@ -8,6 +8,7 @@ typedef struct {
     int through, next;
     unsigned visited, field_visit;
     ReadKind kind;
+    bool clock;
 } LookRead;
 static LookRead *look_reads;
 static int look_capacity, look_count;
@@ -16,6 +17,9 @@ static int root_look_reads[MAX_LINES];
 static int *record_look, look_scope;
 
 static int function_reads[sizeof functions / sizeof *functions];
+static bool reads_clock(int head) {
+    return head && look_reads[head].clock;
+}
 static void add_read(const char *name, int through, ReadKind kind) {
     if (!record_look) return;
     if (look_count + 1 >= look_capacity) {
@@ -24,7 +28,8 @@ static void add_read(const char *name, int through, ReadKind kind) {
         if (!look_reads) fail("out of memory tracking binding reads");
     }
     int head = ++look_count;
-    look_reads[head] = (LookRead){name, through, *record_look, 0, 0, kind};
+    bool clock=kind==CLOCK_READ || reads_clock(through) || reads_clock(*record_look);
+    look_reads[head] = (LookRead){name, through, *record_look, 0, 0, kind, clock};
     *record_look = head;
 }
 static void read_look(const Binding *b) {
@@ -41,7 +46,8 @@ static bool tracks_disabled_look(void) {
 }
 static Expr look_expression(int *out, bool full) {
     int *saved = record_look, outer = look_scope;
-    record_look = tracks_disabled_look() || property_path ? out : NULL;
+    // Derives can become task inputs on every host.
+    record_look = out;
     look_scope = bound;
     Expr e = full ? expression(0) : atom();
     record_look = saved;
@@ -66,6 +72,30 @@ static bool reads_name(int head,const char *name) {
     static unsigned pass;
     return reaches_name(head,name,++pass);
 }
+// A kept request needs its own read set before its URL inputs join the
+// web credential checks spanning all requests. Each chain is consumed once.
+static void add_address_reads(int head) {
+    if (!head) return;
+    int tail=head;
+    while (look_reads[tail].next) tail=look_reads[tail].next;
+    look_reads[tail].next=address_reads;
+    address_reads=head;
+}
+
+static bool launch_dependency(int head) {
+    if (!head) return false;
+    if (reads_clock(head)) return true;
+    for (int i=0;i<bound;++i)
+        if (bindings[i].writable && reads_name(head,bindings[i].name)) return true;
+    for (int i=0;i<provider_count;++i)
+        if (reads_name(head,provider_names[i])) return true;
+    for (int i=0;i<resource_count;++i)
+        if (reads_name(head,resources[i].name)) return true;
+    for (int i=0;i<mutation_count;++i)
+        if (reads_name(head,mutations[i].name)) return true;
+    return false;
+}
+
 static bool shares_read(int direct, int other) {
     for (int j = direct; j; j = look_reads[j].next)
         if (reads_name(other, look_reads[j].name)) return true;

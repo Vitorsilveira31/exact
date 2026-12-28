@@ -38,25 +38,48 @@ static char *worker_arg(Expr a) {
     fail("unsupported worker argument");
 }
 
-static char *worker_args(char *values) {
-    int n=*values ? 1 : 0;
+#include "compile-worker-check.h"
+
+static char *worker_args(WorkerCall *call, const Expr *first) {
+    char *values="";
+    if (first) {
+        values=worker_arg(*first);
+        call->params[call->count++]=first->type;
+    }
     if (!take(")")) {
         do {
-            if (n++==MAX_ARGS) fail("too many worker arguments");
-            values=format("%s%s",values,worker_arg(expression(0)));
+            if (call->count==MAX_ARGS) fail("too many worker arguments");
+            if (call->count && eq(call->id,"exactGeometry")) geometry_threshold(call->count);
+            space();
+            bool literal=*p=='"';
+            Expr arg=expression(0);
+            if (!call->count && literal) call->target=arg.code;
+            call->params[call->count++]=arg.type;
+            values=format("%s%s",values,worker_arg(arg));
         } while (take(","));
         need(")");
     }
-    return format("(const Json[]){%s{0}},%d",values,n);
+    return format("(const Json[]){%s{0}},%d",values,call->count);
 }
 
-static Type worker_decl(int i, const char *id, char *first) {
-    char *args=worker_args(first);
+static char *worker_send_args(const char *id, Type result) {
+    WorkerCall call={.id=id};
+    char *args=worker_args(&call,NULL);
+    worker_signature(call,result);
+    return args;
+}
+
+static Type worker_decl(int i, const char *id, const Expr *first) {
+    WorkerCall call={.id=id};
+    char *args=worker_args(&call,first);
     char *gate=take("when") ? as(expression(0),BOOL) : "1";
     need("as"); need("shape");
     Type result=type();
     if (take("?")) result|=OPTIONAL;
     if (take("else")) { need("empty"); need("("); need(")"); }
+    worker_signature(call,result);
+    if (eq(id,"exactGeometry")) geometry_reader(&call,result);
+    if (eq(id,"exactMIDI") || eq(id,"exactTransport")) music_shape(id,result);
     int slot=worker_slots++;
     worker_read_slot[i]=slot+1;
     provider_reads[i]=format("(%s)?worker_read(%d,\"%s\",%s,%s):worker_close(%d)",

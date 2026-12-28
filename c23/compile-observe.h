@@ -111,9 +111,11 @@ static char *test_sound_check(void) {
 // Compile inline corpus steps only into the headless test binary.
 static char *tests[MAX_LINES];
 static int steps, cases;
+#include "compile-assert-check.h"
 // Assertions in a file or its local dependencies are compiled only in
 // the separate test invocation. They cannot add buffers to a shipped app.
 static void pure_assertion(void) {
+    if (check_only) check_scalar_assertion();
     if (!test_asserts) {
         skip_line();
         return;

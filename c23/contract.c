@@ -598,7 +598,9 @@ static Expr primary(void) {
     }
     if (take("true")) return (Expr){BOOL, "1"};
     if (take("false")) return (Expr){BOOL, "0"};
-    if (take("not") || take("!")) return (Expr){BOOL, format("(!%s)", as(atom(), BOOL))};
+    bool legacy_not=take("not");
+    if (legacy_not && check_only) fail("syntax-legacy-boolean-op: use !");
+    if (legacy_not || take("!")) return (Expr){BOOL, format("(!%s)", as(atom(), BOOL))};
     if (take("-")) return (Expr){NUMBER, format("(-(double)%s)", as(atom(), NUMBER))};
     if (take("`")) return template_string();
     if (*p == '"') {
@@ -654,6 +656,7 @@ static Expr atom(void) {
         // Keyed visit filters bind against each live entry in the view.
         if (x.type==STACK && !strncmp(p,".filter",7)) break;
         if (!take(".")) break;
+        if (check_only && function_count) check_method_name();
         if (id_type(x.type)) fail("type-id-op: format the ID before using string methods");
         if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) {
@@ -952,12 +955,8 @@ static Expr parse_expression(int prec, const char *slot, bool *patch);
 static Expr expression(int prec) {
     return parse_expression(prec, NULL, NULL);
 }
+#include "compile-operators.h"
 static Expr parse_expression(int prec, const char *slot, bool *patch) {
-    static const struct {
-        char *token;
-        int rank;
-    } ops[] = {{"or", 1}, {"and", 2}, {"==", 3}, {"!=", 3}, {"<=", 4}, {">=", 4}, {"<", 4},
-               {">", 4},  {"+", 5},   {"-", 5},  {"*", 6},  {"%", 6}, {"/",6}, {"&&",2}, {"||",1}, {NULL, 0}};
     enter();
     Expr x = atom();
     if (take("with")) {
@@ -986,17 +985,10 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         x.code=format("update_record(&objects[%d],%s,(Json[]){%s{0}},%d)",builder_count++,x.code,entries,count);
     }
     for (;;) {
-        int i = 0;
-        // Vendor properties can follow an expression on the same line.
-        // Treat the leading dash as subtraction only outside a property.
-        space();
-        if (in_assert && !strncmp(p,"===",3)) break;
-        if (!strncmp(p,"-exact-",7) && p[7+strspn(p+7,"abcdefghijklmnopqrstuvwxyz-")]=='=') break;
-        while (ops[i].token && !(ops[i].rank > prec && !end() && take(ops[i].token)))
-            ++i;
-        if (!ops[i].token) break;
-        char *op = ops[i].token;
-        int rank = ops[i].rank;
+        const BinaryOp *operation=binary_op(prec,in_assert);
+        if (!operation) break;
+        char *op=operation->token;
+        int rank=operation->rank;
         if (rank == 3 && x.type == RANGE)
             x = (Expr){NUMBERS, format("number_range(%s)", x.code)};
         Expr y;
@@ -1095,11 +1087,12 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
         if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
         Type result=joined_id(yes.type,no.type);
-        x = (Expr){result, format("(%s?%s:%s)", x.code, yes.code, as(no,result))};
+        const char *condition=x.code;
+        x = (Expr){result, format("(%s?%s:%s)", condition, yes.code, as(no,result))};
         if (empty_literal(yes) && empty_literal(no)) track_list(x,NULL,0,true);
         if (reading_mode && x.type==STRING) {
             if (mode_count==MAX_LINES) fail("too many mode choices");
-            mode_choices[mode_count++]=(ModeChoice){x.code,yes.code,no.code};
+            mode_choices[mode_count++]=(ModeChoice){x.code,yes.code,no.code,condition};
         }
     }
     --depth;
@@ -1234,15 +1227,7 @@ static void parse(void) {
         else if (take("font")) font_decl();
         else if (!router && take("routes")) parse_routes();
         else if (take("theme")) {
-            int level=block(0);
-            while(indent==level){
-                if(token_count==TOKENS)fail("too many tokens");
-                Paint *t=&tokens[token_count++];
-                t->key=design_name();
-                need("=");
-                t->light=t->dark=string();
-                next();
-            }
+            theme_tokens();
         } else if (take("style")) style_decl();
         else if (take("keyframes")) keyframes_decl();
         else if (take("data")) {
@@ -1314,6 +1299,8 @@ static void parse(void) {
     index_components();
     need("component");
     char *component_name=name();
+    for (int j=0;j<component_count;++j)
+        if (components[j].at.path==path && components[j].at.line==line) expanded_component[j]=true;
     sheet_app=eq(component_name,"SheetApp");
     tour_used=eq(component_name,"TypeTour");
     space();
@@ -1473,6 +1460,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    check_structure();
     check_record_names(router ? entry_path : NULL);
     if (check_only) check_target_modules();
     check_list_types();

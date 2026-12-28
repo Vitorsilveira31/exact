@@ -234,13 +234,14 @@ static void index_defaults(Position header) {
 // A call-shaped prop can be a function result or a partially applied
 // action. Use the callee's declared parameter, even when both namespaces
 // contain the same name. The caller restores the argument position.
-static bool action_parameter(Component *def, char *key) {
+enum ParameterKind { NO_PARAMETER, VALUE_PARAMETER, ACTION_PARAMETER };
+static enum ParameterKind parameter_kind(Component *def, char *key) {
     restore(def->at);
     if (take("(") && !take(")")) {
         do {
             char *param=name();
             need(":");
-            if (eq(param,key)) return take("action");
+            if (eq(param,key)) return take("action") ? ACTION_PARAMETER : VALUE_PARAMETER;
             Type t;
             prop_type(&t);
         } while (take(","));
@@ -254,11 +255,11 @@ static bool action_parameter(Component *def, char *key) {
     if (take("props")) {
         int row=block(member);
         while (indent==row) {
-            if (take(key)) { need(":"); return take("action"); }
+            if (take(key)) { need(":"); return take("action") ? ACTION_PARAMETER : VALUE_PARAMETER; }
             skip_line();
         }
     }
-    return false;
+    return NO_PARAMETER;
 }
 
 // Expand bind= into the callee's named value and action props before

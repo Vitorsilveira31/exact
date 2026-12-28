@@ -332,6 +332,17 @@ static char *lookup_item(Expr value, Type item) {
     if (id_type(item) && value.type!=item) fail("type-argument: expected %s",id_label(item));
     return as(value,item);
 }
+// A member read is still legal when a record field and function share a
+// name. Only method calls and the built-in length property are ambiguous.
+static void check_method_name(void) {
+    char *start=p;
+    for (int i=0;i<function_count;++i) {
+        Function *f=&functions[i];
+        if (f->owner==path && take(f->name) && (eq(f->name,"length") || take("(")))
+            fail("syntax-method-shadowed: rename function '%s'",f->name);
+        p=start;
+    }
+}
 static bool scalar_method(Expr *x) {
     if (!text_list(x->type) && x->type!=NUMBERS && x->type!=BOOLS) return false;
     Type item=text_list(x->type) ? list_item(x->type) : x->type==NUMBERS ? NUMBER : BOOL;
@@ -693,7 +704,7 @@ static Expr call(char *id) {
     }
     if (eq(id,"performanceNow")) {
         need(")");
-        if (property_path) add_read(id, 0, CLOCK_READ);
+        add_read(id, 0, CLOCK_READ);
         performance_used = true;
         return (Expr){NUMBER,"clock_ms"};
     }
@@ -870,7 +881,7 @@ static Expr call(char *id) {
             actual = format("%s%s%s", actual, i ? "," : "", args[i].code);
         invoke = format("numeric%td(%s)", f - functions, actual);
         if (f->emitted) {
-            if (property_path) add_read(id, function_reads[f-functions], CALL_READ);
+            if (property_path || function_reads[f-functions]) add_read(id, function_reads[f-functions], CALL_READ);
             return (Expr){NUMBER, invoke};
         }
         for (int i = 0; i < f->count; ++i) {
@@ -882,7 +893,9 @@ static Expr call(char *id) {
     // Function bodies have their own dependencies. Arguments were read in the caller.
     int *caller_reads = record_look;
     int reads = 0;
-    if (property_path) record_look = &reads;
+    // A numeric helper is emitted only once. Save its clock dependency
+    // even if its first use was outside a derive or task.
+    if (property_path || numeric) record_look = &reads;
     // Expand a pure function with only its parameters in scope.
     const char *caller = path;
     path = f->owner;
@@ -906,10 +919,10 @@ static Expr call(char *id) {
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
     if (vocabulary(f->result) || id_value(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);
-    if (property_path) {
+    if (property_path || numeric) {
         record_look = caller_reads;
         function_reads[f-functions] = reads;
-        add_read(id, reads, CALL_READ);
+        if (property_path || reads) add_read(id, reads, CALL_READ);
     }
     f->active = false;
     path = caller;
