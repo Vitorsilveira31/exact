@@ -29,7 +29,7 @@ Linux interaction test matched 154 of 160 frames with normal redraws.
 Both hosts matched all 160 when asked to repaint the whole window.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 64 states from eight apps matched in Robolectric.
+On Android, 77 states from eight apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. [Linux gaps](desktop/README.md#remaining-linux-comparisons) include six differing apps.
 
@@ -1422,18 +1422,18 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
 | notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
-| apple-gestures | 11/11 | Opening, three deletions, drawer open and close, swipe directions, resting position and remount |
+| apple-gestures | 24/24 | Swipe, drawer, reorder, cross-list drag, reset, photo pan, double tap, hold, height changes, sheet and remount |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 23,669,760 pixels, label counts and test ID counts matched.
+All 28,477,680 pixels, label counts and test ID counts matched.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
-The latest run rendered Apple Gestures on both hosts and checked fresh
-C23 captures against the previous 53 Rust references. The Reorder tab
-mounts different offscreen rows and remains outside the eleven
-[gesture comparisons](android/compare/README.md).
+The latest run rendered all 24 [gesture states](android/compare/README.md)
+on both hosts and checked fresh C23 captures against the previous 53 Rust
+references. The Reorder tab keeps the original offscreen rows mounted
+and accepts a drop into the empty Done list.
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.
 The Java host now preserves those colors and caption sizes and aligns

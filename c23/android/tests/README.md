@@ -38,7 +38,8 @@ visibility, scrolling and both adjustable sheets without opening an external URL
 Studio injects a local socket substitute before startup. It checks board
 refreshes, delayed polling, HTTP 409, card selection and the JSON edit body.
 Apple Gestures dispatches synthetic touch and multitouch events, including
-hold cancellation, the inner scroll handoff and a drag to an empty list.
+the photo pan origin, hold cancellation, the inner scroll handoff and a drag
+to an empty list.
 Stocktake uses the pinned ZXing JAR described in the [Android setup](../README.md).
 It reads and writes a temporary inventory and decodes a synthetic QR image.
 Camera permission, preview and clipboard are simulated. Set `ZXING` to the

@@ -84,9 +84,13 @@ public final class C23Render {
                 swipe(root, 80, 138, 175);
                 capture("reversed", "Swipes: 3 (right)");
                 tap(root, "tab-reorder");
-                settleGestures();
+                capture("reorder", "Drops: 0 · none");
                 assertNull(root.findViewWithTag("swipe-card"));
+                reorder(root, this::capture);
+                tap(root, "reset-reorder"); capture("reset", "Drops: 0 · none");
                 tap(root, "tab-gestures"); capture("remounted", "Swipes: 3 (right)");
+                gesturesAfterRemount(root, this::capture);
+                tap(root, "close-sheet"); capture("sheet-closed", "Detent: 0px");
             } else if ("apple-fields".equals(APP)) {
                 capture("initial","Next");
                 tap(root,"advance"); capture("full-name","Next");

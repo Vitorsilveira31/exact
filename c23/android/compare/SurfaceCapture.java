@@ -58,17 +58,54 @@ public final class SurfaceCapture {
     }
 
     public static void swipe(View target, int x, int y, int dx) {
+        drag(target, x, y, dx, 0, 0);
+    }
+
+    public interface Checkpoint {
+        void capture(String phase, String label) throws Exception;
+    }
+
+    public static void reorder(View target, Checkpoint check) throws Exception {
+        // Move t1 before t4. Transfer c1 to an empty list, then back before c2.
+        drag(target, 43, 158, 0, 110, 0);
+        check.capture("moved", "Drops: 1 · t1->t4");
+        drag(target, 47, 430, 235, 0, 0);
+        check.capture("transferred", "Drops: 2 · c1:col-todo->col-done@end");
+        drag(target, 237, 430, -190, -6, 0);
+        check.capture("returned", "Drops: 3 · c1:col-done->col-todo@c2");
+    }
+
+    public static void gesturesAfterRemount(View target, Checkpoint check) throws Exception {
+        // The contract rejects the first small photo offset and keeps the second.
+        swipe(target, 100, 214, 46);
+        check.capture("photo-rest", "Photo commits: 1");
+        swipe(target, 100, 214, 128);
+        check.capture("photo", "Photo commits: 2");
+        swipe(target, 220, 214, 0);
+        swipe(target, 220, 214, 0);
+        check.capture("double-tap", "Photo commits: 2");
+        drag(target, 80, 280, 130, 0, 400);
+        check.capture("hold-drop", "Holds: 1 · Drops: 1");
+        drag(target, 80, 346, 0, -90, 0);
+        check.capture("height-up", "Drawer: 124px");
+        drag(target, 80, 346, 0, 90, 0);
+        check.capture("height-down", "Drawer: 64px");
+        drag(target, 80, 490, 0, -260, 0);
+        check.capture("sheet", "Detent: -220px");
+    }
+
+    private static void drag(View target, int x, int y, int dx, int dy, int holdMs) {
         long time = SystemClock.uptimeMillis();
         for (int n = 0; n <= 6; ++n) {
             int action = n == 0 ? MotionEvent.ACTION_DOWN : n == 6 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
             MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
-                    x + dx * Math.min(n, 5) / 5f, y, 0);
+                    x + dx * Math.min(n, 5) / 5f, y + dy * Math.min(n, 5) / 5f, 0);
             try {
                 if (!target.dispatchTouchEvent(event)) throw new AssertionError("Missed gesture at step " + n);
             } finally {
                 event.recycle();
             }
-            ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
+            ShadowLooper.idleMainLooper(n == 0 && holdMs > 0 ? holdMs : 16, TimeUnit.MILLISECONDS);
         }
     }
 

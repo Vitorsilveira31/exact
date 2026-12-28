@@ -38,10 +38,28 @@ final class Gestures {
         this.style = style;
         this.refresh = refresh;
         tracks = new Track[views.length];
+        // Discover reorder destinations before Main chooses each list's view.
+        // Unrelated virtual lists still use their windowed adapter.
+        for (int i = 0; i < views.length; i++) {
+            if (style.has(i, "reorderGroup") && Native.listRows(i) != 0 && !lists.contains(i)) lists.add(i);
+            if (style.has(i, "reorderFor")) {
+                int list = source(i);
+                if (list >= 0 && !lists.contains(list)) lists.add(list);
+            }
+        }
         density = page.getResources().getDisplayMetrics().density;
         ViewConfiguration cfg = ViewConfiguration.get(page.getContext());
         slop = cfg.getScaledTouchSlop() / density;
         doubleTapSlop = cfg.getScaledDoubleTapSlop() / density;
+    }
+
+    boolean reorders(int node) { return lists.contains(node); }
+
+    private int source(int grip) {
+        int row = Native.parent(grip);
+        int list = row < 0 ? -1 : Native.parent(row);
+        return list >= 0 && Native.listRows(list) != 0
+                && style.prop(grip, "reorderFor").equals(decode(Native.domId(list))) ? list : -1;
     }
 
     void attach(int i, View view) {
@@ -49,11 +67,8 @@ final class Gestures {
             Track track = tracks[i] = new Track(i, view, style.prop(i, "gesture"));
             view.setOnTouchListener(track);
         } else if (style.has(i, "reorderFor")) {
-            int row = Native.parent(i), src = Native.parent(row);
-            if (src >= 0 && style.prop(i, "reorderFor").equals(decode(Native.domId(src))))
-                view.setOnTouchListener(new Grip(row, src));
-        } else if ("list".equals(decode(Native.tag(i)))) {
-            lists.add(i);
+            int src = source(i);
+            if (src >= 0) view.setOnTouchListener(new Grip(Native.parent(i), src));
         } else if (view instanceof ScrollView) {
             for (int p = Native.parent(i); p >= 0; p = Native.parent(p)) {
                 Track ancestor = tracks[p];
@@ -228,6 +243,12 @@ final class Gestures {
             previousTime = e.getEventTime();
             if (reset) {
                 span = nextSpan;
+                return;
+            }
+            // Android starts a one-finger transform at the first contact past
+            // touch slop. The first pinch sample already changes the span.
+            if (!moved && handles(PHOTO) && nextSpan == 0) {
+                moved = Math.hypot(cx - downX, cy - downY) >= slop;
                 return;
             }
             if (Math.hypot(cx - downX, cy - downY) >= slop || nextSpan > 0) moved = true;

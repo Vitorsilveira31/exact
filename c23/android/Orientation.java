@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
+import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.Display;
@@ -208,6 +210,25 @@ final class Orientation {
     // root once, allowing a page's header to stay outside this inner scroll.
     static final class Scroller extends ScrollView {
         final LinearLayout content;
+
+        private Path viewport;
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            float radius = getBackground() instanceof Forma.Surface
+                    ? ((Forma.Surface)getBackground()).getCornerRadius() : 0;
+            if (radius <= 0) {
+                super.dispatchDraw(canvas);
+                return;
+            }
+            if (viewport == null) viewport = new Path();
+            viewport.rewind();
+            int x = getScrollX(), y = getScrollY();
+            viewport.addRoundRect(x, y, x + getWidth(), y + getHeight(), radius, radius, Path.Direction.CW);
+            int save = canvas.save();
+            canvas.clipPath(viewport);
+            super.dispatchDraw(canvas);
+            canvas.restoreToCount(save);
+        }
 
         Scroller(Context context) {
             this(context, -1, false, null);

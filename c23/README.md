@@ -23,7 +23,7 @@ some examples that the upstream host rejects.
 | --- | ---: | ---: |
 | [Web in Chromium](COVERAGE.md#web-pixel-comparison) | 22 | 138/138 |
 | [Linux opening and resize](COVERAGE.md#linux) | 20 | 160/160 |
-| [Android in Robolectric](android/compare/README.md) | 8 | 64/64 |
+| [Android in Robolectric](android/compare/README.md) | 8 | 77/77 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
 matched 154 of 160 frames. Six Tier2 Text frames differed on text edges
@@ -184,7 +184,7 @@ provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
 Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple Gestures, Apple List,
 Notes and Studio against the original Kotlin renderer and Rust JNI.
-All eight matched in 64 states on Robolectric.
+All eight matched in 77 states on Robolectric.
 
 The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only

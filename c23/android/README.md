@@ -71,9 +71,12 @@ supply a simulated peer and cover a refused request, edit JSON and polling.
 Apple Gestures tracks swipe resistance and thresholds, pinch and drag,
 the hold sequence, height stops and nested sheet scrolling in Android.
 The C actions receive the release values in logical pixels and own the
-next positions. The example's small reorder lists mount one view per
-compiled row and use a drag preview over the page. C validates the keys
-and the destination group before changing either list.
+next positions. A one-finger photo transform starts at the first move
+that reaches Android's touch slop. The example's small reorder lists
+mount all compiled rows in a clipped scroll view so a drag can target
+a row outside the initial viewport. The preview draws over the page.
+C validates the keys and the destination group before changing either
+list. Template-backed lists retain their window of mounted rows.
 
 Stocktake requires the original [ZXing Core 3.5.3 JAR](../../apps/stocktake/README.md).
 Set `ZXING` to its absolute path or place it in the labels provider directory

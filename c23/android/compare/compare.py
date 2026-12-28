@@ -20,7 +20,9 @@ PHASES = {
     "apple-fields": ("initial", "full-name", "empty"),
     "apple-gestures": (
         "initial", "deleted", "single", "empty", "open", "closed",
-        "right", "left", "rest", "reversed", "remounted",
+        "right", "left", "rest", "reversed", "reorder", "moved", "transferred",
+        "returned", "reset", "remounted", "photo-rest", "photo", "double-tap",
+        "hold-drop", "height-up", "height-down", "sheet", "sheet-closed",
     ),
     "apple-list": (
         "initial", "search", "changed", "closed", "loaded", "loading-2", "loaded-2", "loading-3", "loaded-3",

@@ -43,11 +43,17 @@ class RustRender {
         check(handle != 0L) { "JNI boot rejected" }
         var fields: ExactFieldHost? = null
         try {
-            val canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
+            lateinit var canvas: ExactCanvasView
+            val settlements = ArrayDeque<() -> Unit>()
+            canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
                 { rev, id, gen -> check(Native.press(handle, rev, id, gen, SystemClock.uptimeMillis())) },
                 { _, _ -> }, { rev, id, gen, kind, value ->
                     check(APP == "apple-gestures")
+                    // Match OwnerDispatch. A release can restore the same authored
+                    // transform without sending another style delta.
+                    val settled = canvas.releaseSettlement(id, kind)
                     check(Native.nativeEvent(handle, rev, id, gen, kind, value, SystemClock.uptimeMillis()))
+                    if (settled != null) settlements.addLast(settled)
                 }, {})
             canvas.becomeGround()
             vectors.attach(scene)
@@ -94,6 +100,7 @@ class RustRender {
                     canvas.onSceneUpdated()
                     check(Native.acknowledgeDelta(handle, flight, scene.revision, scene.generation))
                 }
+                while (settlements.isNotEmpty()) settlements.removeFirst().invoke()
                 val error = Native.lastError(handle)
                 check(error.isEmpty()) { error }
                 check((count > 0) == changed) { "Unexpected scene delta count $count for $phase" }
@@ -152,10 +159,13 @@ class RustRender {
                 swipe(canvas, 80, 138, 175)
                 capture("reversed", "Swipes: 3 (right)")
                 // Unmount the committed swipe, then return to verify a fresh mount.
-                press("tab-reorder"); syncScene("reorder")
+                press("tab-reorder"); capture("reorder", "Drops: 0 · none")
                 check(scene.nodes.values.none { it.testId == "swipe-card" })
-                settleGestures()
+                reorder(canvas) { phase, label -> capture(phase, label) }
+                press("reset-reorder"); capture("reset", "Drops: 0 · none")
                 press("tab-gestures"); capture("remounted", "Swipes: 3 (right)")
+                gesturesAfterRemount(canvas) { phase, label -> capture(phase, label) }
+                press("close-sheet"); capture("sheet-closed", "Detent: 0px")
             } else if (APP == "apple-fields") {
                 capture("initial", "Next")
                 press("advance"); capture("full-name", "Next")

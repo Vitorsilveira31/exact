@@ -13,6 +13,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
@@ -321,7 +322,17 @@ public final class Main extends Activity {
                 ((TextView) view).setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
             int height = Native.fullHeight(i) != 0 ? MATCH_PARENT : WRAP_CONTENT;
             if (view instanceof Charts.Shape) height = MATCH_PARENT;
-            if (Native.height(i) > 0) height = dp(Native.height(i));
+            if (Native.height(i) > 0) {
+                height = dp(Native.height(i));
+                // Fixed-height flex columns use content-box unless the contract opts out.
+                if (forma.simpleColors && Native.kind(i) == Native.COLUMN && Native.flex(i) > 0
+                        && top + pad > 0 && !"border-box".equals(forma.prop(i, "box-sizing"))) {
+                    height += top + pad;
+                    if (parent >= 0 && views[parent] instanceof Material.Row && !forma.has(parent, "overflow")
+                            && views[parent].getParent() instanceof ViewGroup)
+                        ((ViewGroup)views[parent].getParent()).setClipChildren(false);
+                }
+            }
             // Dialogs and sheets attach to their own window when active.
             if (view instanceof Orientation.Panel || view instanceof Surfaces.Popover) continue;
             if (shared != null && forma.has(i, "portal")) continue;
@@ -807,6 +818,10 @@ public final class Main extends Activity {
         switch (Native.kind(i)) {
             case Native.COLUMN:
             case Native.ROW:
+                // Small reorder lists have one C node per row. Keep each row attached
+                // so a grip can target it after scrolling or moving between columns.
+                // Template-backed lists are handled by Lists before create().
+                if (gestures != null && gestures.reorders(i)) return new Orientation.Scroller(this);
                 View drawing = forma.element(i);
                 if (drawing != null) return drawing;
                 if ("image".equals(decode(Native.tag(i)))) {

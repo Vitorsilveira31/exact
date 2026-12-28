@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -433,7 +434,7 @@ final class Forma {
         if (!line.isEmpty()) {
             float bottom = px(prop(node, "border-bottom-width"));
             if (bottom > 0) {
-                if (surface.divider == null) surface.divider = new Paint();
+                if (surface.divider == null) surface.divider = new Paint(Paint.ANTI_ALIAS_FLAG);
                 surface.divider.setColor(color(node, line));
                 surface.divider.setStrokeWidth(bottom);
             } else surface.setStroke(Math.round(px(prop(node, "border-width"))), color(node, line));
@@ -475,6 +476,8 @@ final class Forma {
 
     static final class Surface extends GradientDrawable {
         Paint shadow, divider, filtered;
+        private Path border;
+        private float[] inset;
         private ValueAnimator transition;
         private int target;
 
@@ -504,7 +507,26 @@ final class Forma {
             }
             if (divider != null) {
                 Rect box = getBounds();
-                canvas.drawRect(box.left, box.bottom - divider.getStrokeWidth(), box.right, box.bottom, divider);
+                float width = divider.getStrokeWidth();
+                float radius = Math.min(getCornerRadius(), Math.min(box.width(), box.height()) / 2f);
+                if (radius <= 0) {
+                    canvas.drawRect(box.left, box.bottom - width, box.right, box.bottom, divider);
+                    return;
+                }
+                // A rounded divider follows the area between the outer edge and
+                // the inner shape, whose bottom radii shrink only vertically.
+                if (border == null) {
+                    border = new Path();
+                    inset = new float[8];
+                }
+                border.rewind();
+                border.addRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, Path.Direction.CW);
+                if (width < box.height()) {
+                    java.util.Arrays.fill(inset, radius);
+                    inset[5] = inset[7] = Math.max(0f, radius - width);
+                    border.addRoundRect(box.left, box.top, box.right, box.bottom - width, inset, Path.Direction.CCW);
+                }
+                canvas.drawPath(border, divider);
             }
         }
     }

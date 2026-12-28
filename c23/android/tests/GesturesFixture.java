@@ -56,7 +56,12 @@ final class GesturesFixture {
         assertEquals("Photo commits: 1", label(root, "photo-subtitle"));
         settle(root);
         assertEquals(0, photo.getTranslationX(), 1);
-        drag(photo, 128, 0);
+        // The first move past touch slop establishes the Android pan origin.
+        touch(photo, ACTION_DOWN, 12, 12);
+        touch(photo, ACTION_MOVE, 44, 12);
+        assertEquals(0, photo.getTranslationX(), 1);
+        touch(photo, ACTION_MOVE, 172, 12);
+        touch(photo, ACTION_UP, 172, 12);
         assertEquals("Photo commits: 2", label(root, "photo-subtitle"));
         settle(root);
         assertEquals(dp(root, 128), photo.getTranslationX(), 1);

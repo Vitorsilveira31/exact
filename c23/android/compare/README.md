@@ -1,6 +1,6 @@
 # Compare Android rendering with the Rust host
 
-The test compares 64 states from the repository's Hello, Apple Tabs,
+The test compares 77 states from the repository's Hello, Apple Tabs,
 Apple Alerts, Notes, Apple Fields, Apple List, Studio and Apple Gestures
 contracts. Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
@@ -75,8 +75,21 @@ Five more captures check the standalone swipe card. The test drags right
 to commit at +110 px, reverses directly to −110 px, then drags back to
 rest without incrementing the swipe count. It commits to the right again
 and checks that changing tabs and returning clears the translation while
-retaining the counter. The Reorder tab itself stays outside the pixel
-comparison. The two hosts mount different numbers of offscreen rows there.
+retaining the counter.
+
+Five captures check the Reorder tab. Both hosts mount all 12 tasks,
+including the seven below the fold. The test moves t1 before t4, drops
+c1 into the empty Done list, moves c1 back before c2 and then taps Reset.
+Both hosts receive the same drag coordinates and timestamps relative
+to each press.
+
+Eight more captures follow the return to Gestures. A short photo drag
+settles at the origin, a longer one moves the card and a double tap resets
+it. The Kotlin harness calls the Android host's release callback after
+applying the scene updates, as ExactActivity does when the contract keeps
+the same transform. A 400 ms hold followed by a drag increments both
+counters. The test drags the drawer up and down, opens the sheet to
+−220 px and taps Close Sheet.
 
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic

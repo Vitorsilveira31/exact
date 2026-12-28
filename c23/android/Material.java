@@ -475,7 +475,22 @@ final class Material {
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
-            if (getWeightSum() != 100 || getOrientation() != HORIZONTAL) return;
+            if (getOrientation() != HORIZONTAL) return;
+            if ((getGravity() & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.CENTER_VERTICAL
+                    && getBackground() instanceof Forma.Surface) {
+                Paint divider = ((Forma.Surface)getBackground()).divider;
+                if (divider != null) {
+                    setClipChildren(false);
+                    setClipToPadding(false);
+                    // The bottom border reduces the content box. Keep fractional centers.
+                    float span = getHeight() - getPaddingTop() - getPaddingBottom() - divider.getStrokeWidth();
+                    for (int i = 0; i < getChildCount(); i++) {
+                        View child = getChildAt(i);
+                        child.setY(getPaddingTop() + (span - child.getHeight()) / 2);
+                    }
+                }
+            }
+            if (getWeightSum() != 100) return;
             float width = getWidth() - getPaddingLeft() - getPaddingRight();
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
