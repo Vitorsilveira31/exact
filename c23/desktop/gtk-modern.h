@@ -411,11 +411,43 @@ static bool native_field(int i) {
 
 #include "gtk-origin-field.h"
 
+static GtkInputPurpose entry_purpose(const char *mode) {
+    if (!strcmp(mode, "email")) return GTK_INPUT_PURPOSE_EMAIL;
+    if (!strcmp(mode, "url")) return GTK_INPUT_PURPOSE_URL;
+    if (!strcmp(mode, "numeric")) return GTK_INPUT_PURPOSE_DIGITS;
+    if (!strcmp(mode, "decimal")) return GTK_INPUT_PURPOSE_NUMBER;
+    if (!strcmp(mode, "tel")) return GTK_INPUT_PURPOSE_PHONE;
+    return GTK_INPUT_PURPOSE_FREE_FORM;
+}
+
+// Match native/fields.rs::field_hints where GTK 3 has the corresponding
+// hint. GTK 4 also requests PRIVATE for these two cases.
+static GtkInputHints entry_hints(int i, bool secure) {
+    const char *completion = property(i, "autocomplete");
+    if (secure || !strcmp(completion, "off")) return GTK_INPUT_HINT_NO_SPELLCHECK;
+
+    GtkInputHints hints = GTK_INPUT_HINT_NONE;
+    const char *caps = property(i, "autocapitalize");
+    if (!strcmp(caps, "words")) hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
+    if (!strcmp(caps, "characters")) hints |= GTK_INPUT_HINT_UPPERCASE_CHARS;
+    if (!strcmp(caps, "sentences") || !strcmp(caps, "on")) hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
+    const char *correct = property(i, "autocorrect");
+    if ((*completion || !strcmp(correct, "on")) && strcmp(correct, "off") &&
+        strcmp(property(i, "-exact-text-replacement"), "false"))
+        hints |= GTK_INPUT_HINT_WORD_COMPLETION;
+    const char *spell = property(i, "spellcheck");
+    if (!strcmp(spell, "true")) hints |= GTK_INPUT_HINT_SPELLCHECK;
+    if (!strcmp(spell, "false")) hints |= GTK_INPUT_HINT_NO_SPELLCHECK;
+    return hints;
+}
+
 static void modern_input(GtkWidget *w, int i) {
     GtkEntry *entry = GTK_ENTRY(w);
-    const char *mode = property(i, "inputmode"), *caps = property(i, "autocapitalize");
-    gtk_entry_set_input_purpose(entry, !strcmp(mode, "email") ? GTK_INPUT_PURPOSE_EMAIL :
-                               !strcmp(mode, "numeric") ? GTK_INPUT_PURPOSE_DIGITS : GTK_INPUT_PURPOSE_FREE_FORM);
+    const char *type = property(i, "type");
+    bool secure = !g_ascii_strcasecmp(type, "password");
+    gtk_entry_set_visibility(entry, !secure);
+    gtk_entry_set_input_purpose(entry, secure ? GTK_INPUT_PURPOSE_PASSWORD : entry_purpose(property(i, "inputmode")));
+    gtk_entry_set_input_hints(entry, entry_hints(i, secure));
     gtk_editable_set_editable(GTK_EDITABLE(entry), strcmp(property(i, "readonly"), "true") != 0);
     if (*property(i, "aria-invalid")) {
         bool invalid = !strcmp(property(i, "aria-invalid"), "true");
@@ -424,20 +456,14 @@ static void modern_input(GtkWidget *w, int i) {
         else gtk_style_context_remove_class(style, "error");
         atk_object_notify_state_change(gtk_widget_get_accessible(w), ATK_STATE_INVALID_ENTRY, invalid);
     }
-    GtkInputHints hints = GTK_INPUT_HINT_NONE;
-    if (!strcmp(caps, "words")) hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
-    if (!strcmp(caps, "characters")) hints |= GTK_INPUT_HINT_UPPERCASE_CHARS;
-    if (!strcmp(caps, "sentences")) hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
-    if (!strcmp(property(i, "autocomplete"), "off")) hints |= GTK_INPUT_HINT_NO_SPELLCHECK;
-    gtk_entry_set_input_hints(entry, hints);
     // Setting an empty icon on an untouched entry still reserves its inset.
-    if (!strcmp(property(i, "type"), "search")) {
+    if (!strcmp(type, "search")) {
 #ifdef EX_SHOP_HOST
         gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, NULL);
 #elif !defined(EX_FIELDBOOK_HOST)
         gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, "edit-find-symbolic");
 #endif
-    } else if (*property(i, "type") && gtk_entry_get_icon_storage_type(entry, GTK_ENTRY_ICON_PRIMARY) != GTK_IMAGE_EMPTY) {
+    } else if (*type && gtk_entry_get_icon_storage_type(entry, GTK_ENTRY_ICON_PRIMARY) != GTK_IMAGE_EMPTY) {
         gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_PRIMARY, NULL);
     }
     GdkRGBA color;

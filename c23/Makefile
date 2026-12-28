@@ -478,6 +478,16 @@ test-linux-editor: build/contract
 		desktop/linux.c tests/editor-gtk.c exact.c -o build/gtk/editor/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	G_DEBUG=fatal-criticals build/gtk/editor/check
 
+.PHONY: test-linux-fields
+test-linux-fields: build/contract
+	@set -e; for fixture in ../host/windows/tests/password.contract tests/input-hints.contract; do \
+		name=$$(basename "$$fixture" .contract); dir="build/gtk/$$name"; mkdir -p "$$dir"; \
+		build/contract --target linux "$$fixture" > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST \
+			desktop/linux.c tests/editor-gtk.c exact.c -o "$$dir/check" $$(pkg-config --cflags --libs gtk+-3.0) -lm; \
+		G_DEBUG=fatal-criticals "$$dir/check" "$$name"; \
+	done
+
 .PHONY: test-linux-local-resource
 test-linux-local-resource: build/contract
 	mkdir -p build/gtk/local-resource
@@ -545,7 +555,7 @@ test-linux-account-accessibility: test-linux-account
 	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
 	$(if $(RUST_IDP),G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check "$(RUST_IDP)")
 
-test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin test-linux-local-resource
+test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-origin test-linux-local-resource
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

@@ -77,6 +77,14 @@ The checks cover the following interactions.
 | `surface-meter` | Cairo drawing, taps, pinch zoom, clamping and accessible percentage |
 | `process-identity` | One stable UUID across refreshes in the same process |
 
+`test-linux-fields` runs the [password contract](../../host/windows/tests/password.contract)
+and [input hints](../tests/input-hints.contract) in GTK. It checks the
+displayed text and the keyboard settings when a binding switches between
+`password` and `text`. The same entry keeps its draft while hidden or
+revealed. Passwords use GTK's password input purpose. Password fields and
+`autocomplete="off"` suppress spelling and completion hints. GTK 3 lacks
+GTK 4's additional `PRIVATE` hint for input methods.
+
 The demo endpoints in the contracts can be placeholders. Launching
 `apple-list`, `apple-tabs` or `apple-images` outside the harness requires
 a responding service for the remote data. GTK loads photos from the

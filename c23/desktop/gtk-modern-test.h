@@ -135,20 +135,20 @@ static void check_fields(void) {
     CHECK(name && draft);
     if (!name || !draft) return;
     CHECK(!strcmp(gtk_entry_get_placeholder_text(name), "Your name"));
-    CHECK(gtk_entry_get_input_hints(name) & GTK_INPUT_HINT_UPPERCASE_WORDS);
+    CHECK(gtk_entry_get_input_hints(name) == (GTK_INPUT_HINT_UPPERCASE_WORDS | GTK_INPUT_HINT_WORD_COMPLETION));
     g_signal_emit_by_name(name, "activate");
     CHECK(gtk_window_get_focus(GTK_WINDOW(window)) == find(window, "tinted"));
     gtk_entry_set_text(draft, "draft");
     tap("advance");
     CHECK(!strcmp(gtk_entry_get_placeholder_text(name), "Full name"));
     CHECK(gtk_entry_get_input_purpose(name) == GTK_INPUT_PURPOSE_EMAIL);
-    CHECK(gtk_entry_get_input_hints(name) & GTK_INPUT_HINT_UPPERCASE_CHARS);
+    CHECK(gtk_entry_get_input_hints(name) == GTK_INPUT_HINT_NO_SPELLCHECK);
     CHECK(gtk_entry_get_icon_name(draft, GTK_ENTRY_ICON_PRIMARY));
     CHECK(!strcmp(gtk_entry_get_text(draft), "draft"));
     tap("advance");
     CHECK(!*gtk_entry_get_placeholder_text(name));
     CHECK(!gtk_entry_get_icon_name(draft, GTK_ENTRY_ICON_PRIMARY));
-    CHECK(gtk_entry_get_input_hints(name) & GTK_INPUT_HINT_UPPERCASE_SENTENCES);
+    CHECK(gtk_entry_get_input_hints(name) == (GTK_INPUT_HINT_UPPERCASE_SENTENCES | GTK_INPUT_HINT_WORD_COMPLETION));
     CHECK(!strcmp(gtk_entry_get_placeholder_text(GTK_ENTRY(find(window, "tinted"))), "Hint"));
 }
 

@@ -1,0 +1,16 @@
+component Fields:
+  state revealed = false
+  state draft = ""
+  action reveal:
+    revealed = !revealed
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      input type=(revealed ? "text" : "password") value=draft input=edit
+        inputmode="tel" autocapitalize="on" autocorrect="on" spellcheck=true
+        aria-label="Phone" testId="phone"
+      button "Reveal" press=reveal testId="reveal"
+      input inputmode="decimal" autocorrect="off" autocomplete="on" spellcheck=false aria-label="Price" testId="price"
+      input inputmode="url" autocomplete="on" -exact-text-replacement=false aria-label="Site" testId="site"
+      input inputmode="numeric" autocapitalize="characters" aria-label="Count" testId="count"
