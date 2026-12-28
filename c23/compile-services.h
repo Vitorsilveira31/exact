@@ -257,7 +257,7 @@ static Expr sequence_op(Expr input,bool mapping,bool every) {
     if (body.type==BOOL) {
         row_numbers[n]=true;
         mapped_list[n]=!rows;
-        return (Expr){NUMBERS,format("flags%d(%s)",n,input.code)};
+        return (Expr){BOOLS,format("flags%d(%s)",n,input.code)};
     }
     as(body,STRING);
     mapped_list[n]=true;

@@ -15,6 +15,30 @@ async function readPackage(url) {
 
 export function sources(ex, read, refresh, opening) {
   const pending = new Map();
+  const feeds = LIVE_READS && new Map();
+  function follow(i,feed,failed,changed) {
+    clearTimeout(feed.timer);
+    const ms=failed ? Math.min(1000*2**feed.failures++,30000) : changed ? 250 : 1000;
+    if (!failed) feed.failures=0;
+    feed.timer=setTimeout(()=>{
+      feed.timer=0;
+      if (!document.hidden && (feed.token=ex.ex_live_poll(i))) update();
+    },ms);
+  }
+  if (LIVE_READS) {
+    function wake() {
+      if (document.hidden) return;
+      for (const [i,feed] of feeds) {
+        if (pending.has(i)) continue;
+        clearTimeout(feed.timer);
+        feed.failures=0;
+        feed.token=ex.ex_live_poll(i);
+      }
+      update();
+    }
+    document.addEventListener('visibilitychange',wake);
+    window.addEventListener('online',wake);
+  }
   // Save only the bytes returned for a mounted outlet's GET. The Wasm
   // model owns visit lifetimes and validates restored replies as usual.
   const answers=VISIT_READS && new Map(), owners=VISIT_READS && [];
@@ -52,7 +76,6 @@ export function sources(ex, read, refresh, opening) {
       if (url.username || url.password || !(get || operation))
         throw Error('Invalid source URL');
       bytes = new Uint8Array(RESPONSE_LIMIT);
-      timeout = setTimeout(() => controller.abort(), 15000);
       const headers = { Accept: 'application/json' };
       if (ex.ex_request_header) {
         for (let j=0;;++j) {
@@ -67,6 +90,17 @@ export function sources(ex, read, refresh, opening) {
       // Session authorization is entirely owned by that wrapper.
       const early=OPENING && opening.get(i);
       const adopted=early && early.token===token && early.url===url.href;
+      const limit=SOURCE_LIMITS && ex.ex_request_timeout(i);
+      if (limit) {
+        const end=()=>controller.abort(new DOMException('the request took too long','TimeoutError'));
+        const due=(adopted ? early.started : Date.now())+limit;
+        // A late timer can mean suspension. Give a reply that was already
+        // waiting one turn to finish before enforcing the delayed limit.
+        timeout=setTimeout(()=>{
+          if (Date.now()-due>100) timeout=setTimeout(end,1000);
+          else end();
+        },Math.max(0,due-Date.now()));
+      }
       if (adopted) {
         opening.delete(i);
         controller.signal.addEventListener('abort',()=>early.controller.abort(),{once:true});
@@ -90,12 +124,27 @@ export function sources(ex, read, refresh, opening) {
       status = response.status;
     } catch {
       length = 0;
+      if (SOURCE_LIMITS && controller.signal.reason?.name==='TimeoutError') status=-1;
     } finally {
       clearTimeout(timeout);
       controller.abort();
     }
     if (pending.get(i) !== request) return;
     pending.delete(i);
+    if (LIVE_READS && feeds.has(i)) {
+      const feed=feeds.get(i),quiet=feed.token===token;
+      const transient=status<=0 || status>=500 || status===408 || status===429;
+      if (quiet && !feed.failures && transient && ex.ex_live_skip(i,token)) {
+        follow(i,feed,true,false);
+      } else if (complete(i,token,status,bytes,length) && ex.ex_live_state(i)) {
+        const failed=ex.ex_live_state(i)<0;
+        if (failed && !transient && !(status>=200 && status<300)) return;
+        const changed=quiet && (feed.last?.length!==length || !feed.last?.every((v,k)=>bytes[k]===v));
+        if (!failed) feed.last=bytes.slice(0,length);
+        follow(i,feed,failed,changed);
+      }
+      return;
+    }
     if (complete(i,token,status,bytes,length) && VISIT_READS && request.visit) {
       const {visit,url}=request;
       if (!answers.has(visit)) answers.set(visit,new Map());
@@ -111,16 +160,26 @@ export function sources(ex, read, refresh, opening) {
     }
     // Record each completion immediately, but repaint a burst just once.
     if (!ex.ex_respond_status(i,token,status,ptr,length)) return false;
-    if (!frame) frame=requestAnimationFrame(()=>{ frame=0; refresh(); });
+    if (SOURCE_LIMITS || LIVE_READS) {
+      if (!frame) {frame=1;queueMicrotask(()=>{frame=0;refresh()});}
+    } else if (!frame) frame=requestAnimationFrame(()=>{ frame=0; refresh(); });
     return true;
   }
-  return () => {
+  function update() {
     if (VISIT_READS) for (const key of answers.keys())
       if (!ex.ex_visit_alive(key)) answers.delete(key);
     for (let i = 0; i < ex.ex_request_count(); ++i) {
       const token = ex.ex_request_token(i);
       const previous = pending.get(i);
       if (previous?.token === token) continue;
+      if (LIVE_READS) {
+        const feed=feeds.get(i),active=ex.ex_live_state(i);
+        if (!active || (token>0 && feed?.token!==token)) {
+          clearTimeout(feed?.timer);
+          if (active) feeds.set(i,{failures:0});
+          else feeds.delete(i);
+        }
+      }
       // Closing an editor detaches it from the write. Explicitly
       // clearing or superseding the write still cancels the transport.
       if (token>=0) previous?.controller.abort();
@@ -143,5 +202,6 @@ export function sources(ex, read, refresh, opening) {
       for (const entry of opening.values()) entry.controller.abort();
       opening.clear();
     }
-  };
+  }
+  return update;
 }

@@ -379,6 +379,9 @@ static int offset(double index, int n) {
 static int append_text(char *out, int capacity, int n, const char *text);
 #include "navigation.h"
 #include "sources.h"
+#ifdef EX_PAGINATION
+#include "pagination.h"
+#endif
 #include "providers.h"
 #include "fences.h"
 #include "results.h"
@@ -546,6 +549,7 @@ static const char *meter_level(char *dst,double value) {
 #include "sdui.h"
 #include "fieldbook.h"
 #include "dates.h"
+#include "elapsed.h"
 #include "tab-panels.h"
 #include "files.h"
 #include "sheet.h"
@@ -814,8 +818,25 @@ const char *ex_id(int i) { return valid(i) && nodes[i].id ? nodes[i].id : ""; }
 int ex_visible(int i) { return valid(i) && nodes[i].visible; }
 
 static int commit(void);
+#ifdef EX_HTTP_PARALLEL
+// Each outstanding send has a stable transport index. All sends from the
+// same source share its method, response schema and header declarations.
+static const HttpCall *parallel_call(int i) {
+    int offset=i-EX_SOURCES;
+    return &parallel_calls[offset/PARALLEL_LIMIT][offset%PARALLEL_LIMIT];
+}
+#endif
+[[maybe_unused]] static int request_slot(int i) {
+#ifdef EX_HTTP_PARALLEL
+    if (i>=EX_SOURCES && i<ex_request_count()) return parallel_call(i)->slot;
+#endif
+    return i;
+}
 #ifdef EX_HEADER_TEMPLATES
 static const HeaderValues *request_fields_at(int i) {
+#ifdef EX_HTTP_PARALLEL
+    if (i>=EX_SOURCES) return &parallel_call(i)->headers;
+#endif
 #ifdef EX_HTTP_READS
     if (resources[i].post) return &resources[i].post->headers;
 #endif
@@ -828,7 +849,7 @@ static const HeaderValues *request_fields_at(int i) {
 }
 static const char *invalid_header(int i) {
     const HeaderValues *fields=request_fields_at(i);
-    return fields && fields->invalid ? request_headers[i][fields->invalid-1][0] : NULL;
+    return fields && fields->invalid ? request_headers[request_slot(i)][fields->invalid-1][0] : NULL;
 }
 #endif
 #include "http-queue.h"
@@ -836,10 +857,11 @@ static const char *invalid_header(int i) {
 EX_API(ex_request_header) const char *ex_request_header(int i, int pair, int value) {
 #ifdef EX_HTTP_HEADERS
     if (ex_request_token(i) && pair>=0 && pair<EX_HTTP_HEADERS) {
-        const char *s=request_headers[i][pair][!!value];
+        int slot=request_slot(i);
+        const char *s=request_headers[slot][pair][!!value];
         if (s) return s;
 #ifdef EX_HEADER_TEMPLATES
-        if (value && pair<EX_HEADER_TEMPLATES && request_headers[i][pair][0]) {
+        if (value && pair<EX_HEADER_TEMPLATES && request_headers[slot][pair][0]) {
             const HeaderValues *fields=request_fields_at(i);
             if (fields && !fields->invalid) return fields->value[pair];
         }
@@ -852,6 +874,9 @@ EX_API(ex_request_header) const char *ex_request_header(int i, int pair, int val
 }
 #endif
 const char *ex_request_body(int i) {
+#ifdef EX_HTTP_PARALLEL
+    if (i>=EX_SOURCES) return ex_request_token(i)>0 ? parallel_call(i)->body : "";
+#endif
 #ifdef EX_HTTP_READS
     if (ex_request_token(i) && resources[i].post) return resources[i].post->body;
 #endif
@@ -864,6 +889,7 @@ const char *ex_request_body(int i) {
 }
 #ifndef EX_STORM
 const char *ex_request_method(int i) {
+    i=request_slot(i);
 #ifdef EX_HTTP_READS
     if (i>=0 && i<EX_SOURCES && resources[i].post) return "POST";
 #endif
@@ -888,7 +914,39 @@ int ex_respond_status(int i,int token,int status,const char *bytes,int length) {
 #include "storm-http.h"
 #elif defined(EX_SOURCES)
 #include "event-streams.h"
-int ex_request_count(void) { return EX_SOURCES; }
+#ifdef EX_TIMEOUTS
+EX_API(ex_request_timeout) unsigned ex_request_timeout(int i) {
+    i=request_slot(i);
+    return i>=0 && i<EX_SOURCES ? request_timeout_ms[i] : 0;
+}
+#endif
+#ifdef EX_LIVE_READS
+// Poll in the background. Keep the accepted answer visible through
+// refreshes and the first transient failure, as in web/src/live_reads.js.
+EX_API(ex_live_state) int ex_live_state(int i) {
+    if (i<0 || i>=EX_SOURCES || !request_live[i] || !*resources[i].url) return 0;
+    return resources[i].failed ? -1 : resources[i].value ? 2 : 1;
+}
+EX_API(ex_live_poll) int ex_live_poll(int i) {
+    if (!ex_live_state(i) || ex_request_token(i)) return 0;
+    if (sequence==2147483647) sequence=0;
+    resources[i].quiet=true;
+    return resources[i].token=++sequence;
+}
+EX_API(ex_live_skip) int ex_live_skip(int i,int token) {
+    if (!ex_live_state(i) || !resources[i].quiet || ex_request_token(i)!=token) return 0;
+    resources[i].quiet=false;
+    resources[i].token=0;
+    return 1;
+}
+#endif
+int ex_request_count(void) {
+#ifdef EX_HTTP_PARALLEL
+    return EX_SOURCES+EX_HTTP_PARALLEL*PARALLEL_LIMIT;
+#else
+    return EX_SOURCES;
+#endif
+}
 #ifdef EX_WEB_SNAPSHOTS
 #ifdef EX_ROUTES
 EX_API(ex_snapshot_path) const char *ex_snapshot_path(int i) {
@@ -898,7 +956,7 @@ EX_API(ex_snapshot_path) const char *ex_snapshot_path(int i) {
 // A normal HTTP completion can accept an error and repaint a retry UI.
 // Build-time data must instead yield a successful, validated resource.
 EX_API(ex_snapshot) int ex_snapshot(int slot,int token,const char *bytes,int size) {
-    return size>0 && size<JSON_BYTES && ex_respond(slot,token,bytes,size) &&
+    return slot>=0 && slot<EX_SOURCES && size>0 && size<JSON_BYTES && ex_respond(slot,token,bytes,size) &&
            !resources[slot].failed && !overflow;
 }
 #endif
@@ -914,6 +972,12 @@ EX_API(ex_visit_alive) int ex_visit_alive(int visit) {
 }
 #endif
 int ex_request_token(int i) {
+#ifdef EX_HTTP_PARALLEL
+    if (!overflow && i>=EX_SOURCES && i<ex_request_count()) {
+        int offset=i-EX_SOURCES;
+        return model.parallel[offset/PARALLEL_LIMIT].token[offset%PARALLEL_LIMIT];
+    }
+#endif
     return !overflow && i >= 0 && i < EX_SOURCES ? resources[i].token : 0;
 }
 const char *ex_request_url(int i) {
@@ -923,12 +987,21 @@ const char *ex_request_url(int i) {
     // follows the host's ordinary failure path without invoking fetch.
     if (invalid_header(i)) return "";
 #endif
+#ifdef EX_HTTP_PARALLEL
+    if (i>=EX_SOURCES) return parallel_call(i)->url;
+#endif
     return resources[i].url;
 }
 int ex_respond_status(int i, int token, int status, const char *bytes, int length) {
     if (token <= 0 || token != ex_request_token(i)) return 0;
+#ifdef EX_HTTP_PARALLEL
+    if (i>=EX_SOURCES) return parallel_finish(i,status,bytes,length);
+#endif
     Resource *r = &resources[i];
     r->token = 0;
+#ifdef EX_LIVE_READS
+    r->quiet=false;
+#endif
     bool ok=status>=200 && status<300;
 #ifdef EX_HTTP_MEMBERS
     const Json *retained=r->member ? r->value : NULL;

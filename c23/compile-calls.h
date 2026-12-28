@@ -103,7 +103,7 @@ static void resolve_calls(int first) {
         action_link(forwards[j].caller,a);
     }
 }
-static void check_web_focus(void) {
+static void check_web_actions(void) {
     resolve_calls(0);
     Action *work[MAX_LINES];
     int pending=0;

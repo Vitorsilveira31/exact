@@ -62,6 +62,55 @@ class Imports(unittest.TestCase):
         self.generate(app.replace('on ? ', '"ok" == "ok" ? '), "--web")
         self.generate(app.replace("density=compact", r"density=\u0063ompact"), "--web")
 
+    def test_length_aliases(self):
+        fixture = c23.parent / "engine/core-products/fixtures/length-alias"
+        app = (fixture / "app.contract").read_text()
+        design = (fixture / "app.forma").read_text()
+        theme = self.root / "app.forma"
+        (self.root / "app.json").write_text('{"app":{"id":"dev.exact.fixture","name":"Fixture"}}')
+        self.generate(app, "--web", refusal="forma-unknown-token")
+        self.generate(app.replace("corner.card", "radius.xl"), "--web", refusal="forma-unknown-token")
+
+        # Read the same resolved value as the Web style projection.
+        probe = self.root / "probe.c"
+        probe.write_text('''#include "exact.h"
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    ex_init();
+    for (int j=0;j<ex_style_count(0);++j) {
+        const char *value=ex_style_value(0,j);
+        for (int k=0;k<ex_token_count();++k)
+            if (!strcmp(value,ex_token_name(k))) value=ex_token_value(0,k,0);
+        if (!strcmp(ex_style_key(0,j),"border-radius") || !strcmp(ex_style_key(0,j),"padding-left"))
+            puts(value);
+    }
+}
+''')
+        cc = shlex.split(os.getenv("HOSTCC", "cc")) + shlex.split(os.getenv("CFLAGS", "-std=c23"))
+
+        def check(text, expected):
+            (self.root / "app.h").write_bytes(self.generate(text, "--web"))
+            exe = self.root / "probe"
+            subprocess.run([*cc, "-I", self.root, "-I", c23, c23 / "exact.c", probe,
+                            "-o", exe, "-lm"], check=True)
+            self.assertEqual(subprocess.check_output([exe], text=True).splitlines(), expected)
+
+        card = app.replace("column ", 'column padding-left="card.inset" ')
+        check(card.replace("card.inset", "space.xs").replace("corner.card", "radius.lg"), ["4px", "12px"])
+        theme.write_text(design)
+        check(app, ["12px"])
+        conditional = app.replace("  view:", "  state on = true\n  view:")
+        self.generate(conditional.replace('"corner.card"', '(on ? "corner.card" : "missing.card")'),
+                      "--web", refusal="forma-unknown-token")
+        theme.write_text(design + "  card.inset: length = space.xs\n  radius.lg: length = 18px\n")
+        check(card, ["4px", "18px"])
+        for value, error in [("radius.xl", "forma-unknown-token"), ("corner.card", "forma-cycle")]:
+            theme.write_text(design.replace("radius.lg", value))
+            self.generate(app, "--web", refusal=error)
+        theme.write_text(design.replace(": length = radius.lg", " = #123456"))
+        self.generate(app, "--web", refusal="forma-kind")
+
     def test_action_snapshot(self):
         app = (c23.parent / "web/tests/fixtures/repeated-write-snapshot.contract").read_text()
         self.generate(app, "--web", refusal="analyze-read-after-assign")
@@ -262,6 +311,21 @@ class Imports(unittest.TestCase):
         self.generate(source, "--target", "linux")
         (self.root / "app.json").write_text('{"web_mounted_references":true}')
         self.generate(source, "--web")
+
+    def test_web_link_projection_and_passive_documents(self):
+        products = c23.parent / "engine/core-link/tests/fixtures/products"
+        source = (products / "link.contract").read_text()
+        for text in (source, source.replace(' role="link"', '')):
+            self.generate(text, "--web", refusal="A link handler needs anchor projection")
+        self.generate(source.replace('view href="/article" role="link"',
+                                     'link href="https://example.com/article"'), "--web")
+        self.generate(source, "--target", "linux")
+
+        panel = (products / "panel.contract").read_text()
+        self.generate(panel, "--web", refusal="Authored notfound route needs build-time rendering")
+        self.generate(panel.replace("  notfound", "  notfound render=build"), "--web")
+        self.generate(panel + '            button "Cart" press=cart\n', "--web")
+        self.generate(panel, "--target", "linux")
 
     def test_web_passive_route_state(self):
         source = (c23.parent / "web/tests/fixtures/covered-gates.contract").read_text()

@@ -25,7 +25,8 @@ export function checkWeb(executable,app,publish=false,compiler=null,verify=null)
     copyFileSync(app,join(dir,'app.contract'));
     // Only the paired browser test includes the fixture's own design.
     // The standalone survey intentionally checks the Contract in isolation.
-    if (!compiler && publish && app.endsWith('/mode-viewport/app.contract'))
+    if (!compiler && publish && (app.endsWith('/mode-viewport/app.contract') ||
+        app.endsWith('/length-alias/app.contract')))
       copyFileSync(join(dirname(app),'app.forma'),join(dir,'app.forma'));
     if (!compiler && app.endsWith('/use/app.contract')) copyFileSync(join(dirname(app),'row.contract'),join(dir,'row.contract'));
     const cli=executable.includes('/') ? resolve(executable) : executable;

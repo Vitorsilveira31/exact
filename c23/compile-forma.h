@@ -9,7 +9,7 @@ typedef struct {
     char *key, *light, *dark;
     int token, axis;
     char *variant;
-    bool dial;
+    bool dial, length, color, checking, checked;
 } Paint;
 static Axis axes[AXES];
 static Paint tokens[TOKENS], overrides[OVERRIDES];
@@ -68,6 +68,74 @@ static char *data_string(const char *s, int len) {
     for (int i = 0; i < len; ++i)
         sprintf(str + 4 * i, "\\%03o", (unsigned char)s[i]);
     return format("\"%s\"", str);
+}
+
+// The nine built-in lengths from kernel/tables/schema.json (scale).
+// Only register referenced defaults, after reading every override. Web,
+// Linux and Windows use the neutral column, which matches Material here.
+static bool base_length(const char *key) {
+    static const struct { const char *name, *neutral, *ios, *mac; } rows[]={
+        {"space.xs","4","5","6"}, {"space.sm","8","8","8"},
+        {"space.md","16","16","10"}, {"space.lg","24","20","20"},
+        {"space.xl","32","35","30"}, {"radius.sm","4","5.6","5"},
+        {"radius.md","8","17","6"}, {"radius.lg","12","26","10"},
+        {"radius.full","9999","9999","9999"}
+    };
+    for (size_t i=0;i<sizeof rows/sizeof *rows;++i) {
+        if (!eq(key,rows[i].name)) continue;
+        if (token_count==TOKENS) fail("too many design tokens");
+        const char *px=target && eq(target,"ios") ? rows[i].ios :
+                       target && eq(target,"macos") ? rows[i].mac : rows[i].neutral;
+        char *value=format("\"%spx\"",px);
+        tokens[token_count++]=(Paint){.key=format("%s",key),.light=value,.dark=value,.checked=true};
+        return true;
+    }
+    return false;
+}
+
+static void check_length_token(int i);
+// Only a standalone design name is a reference. Numeric CSS lengths,
+// functions and computed strings are evaluated by their existing readers.
+static void check_length_name(const char *code) {
+    char text[CAP];
+    if (!decoded_bytes(code,text)) return;
+    if (*text=='#') fail("forma-kind: expected a length, found a color");
+    if (!alpha(*text)) return;
+    for (const char *s=text;*s;++s) if (!part(s) && *s!='.') return;
+    for (int i=0;i<token_count;++i) if (eq(text,tokens[i].key)) {
+        check_length_token(i);
+        return;
+    }
+    if (base_length(text)) return;
+    static const char *const keywords[]={
+        "auto","none","normal","min-content","max-content","fit-content","stretch",
+        "thin","medium","thick","inherit","initial","unset","revert","revert-layer",NULL
+    };
+    for (int i=0;keywords[i];++i) if (eq(text,keywords[i])) return;
+    fail("forma-unknown-token: no length named '%s'",text);
+}
+static void check_length_token(int i) {
+    Paint *t=&tokens[i];
+    if (t->color) fail("forma-kind: '%s' is a color, expected a length",t->key);
+    if (t->checking) fail("forma-cycle: cyclic length '%s'",t->key);
+    if (t->checked || t->dial) return;
+    t->checking=true;
+    check_length_name(t->light);
+    if (t->light!=t->dark) check_length_name(t->dark);
+    for (int j=0;j<override_count;++j) if (overrides[j].token==i) {
+        check_length_name(overrides[j].light);
+        if (overrides[j].light!=overrides[j].dark) check_length_name(overrides[j].dark);
+    }
+    t->checking=false;
+    t->checked=true;
+}
+static void check_length_choices(const char *code) {
+    for (int j=mode_count-1;j>=0;--j) if (mode_choices[j].result==code) {
+        check_length_choices(mode_choices[j].yes);
+        check_length_choices(mode_choices[j].no);
+        return;
+    }
+    check_length_name(code);
 }
 static char *design_name(void) {
     char *key = name();
@@ -156,6 +224,9 @@ static void token_decl(int level, const char *component) {
         t->key = format("%s.%s", component, t->key);
         need(":");
         name(); // The native component consumes the typed parameter.
+    } else if (take(":")) {
+        if (take("length")) t->length=true;
+        else { need("color"); t->color=true; }
     }
     for (int i = 0; i < token_count; ++i)
         if (eq(t->key, tokens[i].key)) fail("duplicate design token");
@@ -261,6 +332,7 @@ static void read_design(void) {
                 need(":");
                 bool color=take("color");
                 if(!color)need("length");
+                v->color=color;
                 need("=");
                 need("inherit");
                 v->dial=true;
@@ -286,6 +358,7 @@ static void read_design(void) {
             fail("unsupported design section near %.40s", p);
     }
     if (indent != -1) fail("unexpected indentation");
+    for (int i=0;i<token_count;++i) if (tokens[i].length) check_length_token(i);
     path = root;
     p = NULL;
     line = 0;

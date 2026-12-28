@@ -147,3 +147,21 @@ static void emit_build_pages(void) {
     if (fallback) puts("\"/404.html\",");
     printf("NULL};return i>=0 && i<%d ? pages[i] : \"\";}\n",page_count+fallback);
 }
+// A scalar data declaration supplies an immutable value to every view
+// and function. Keep it inline so it cannot capture the current model.
+static void scalar_data(char *id,Type t) {
+    char *value;
+    if (t==STRING) value=string();
+    else if (t==BOOL) {
+        if (take("true")) value="1";
+        else { need("false"); value="0"; }
+    } else {
+        bool negative=take("-");
+        space();
+        if (!digit(*p)) fail("expected a number in data");
+        value=number_literal();
+        if (negative) value=format("(-%s)",value);
+    }
+    bind(id,(Expr){t,value},false);
+    next();
+}

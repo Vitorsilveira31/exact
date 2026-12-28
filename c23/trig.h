@@ -232,6 +232,9 @@ static int trig_reduce(double x, uint32_t top, double *hi, double *lo) {
     double result = q & 1 ? trig_cosine(head, tail) : trig_sine(head, tail, true);
     return ((q & 2) != 0) != (x < 0 && !cosine) ? -result : result;
 }
+#ifdef EX_REAL_MATH
+#include "real-math.h"
+#endif
 #undef TRIG_FP
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options

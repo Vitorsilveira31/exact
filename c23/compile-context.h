@@ -93,6 +93,18 @@ static bool screen_request(char **projection,int parent,char *visible,const Rout
 
 static int outlet_depth;
 static void component_resource(const RouteDecl *outlet,int parent,char *visible) {
+    if (web_target && page_block_ahead()) {
+        if (in_repeat || count==MAX_NODES) fail("expected one owner for a paginated resource");
+        char *gate=parent<0 ? "1" : format("nodes[%d].visible",parent);
+        page_gate=format("(%s && (%s))",gate,visible);
+        int slot=resource_count;
+        resource_decl();
+        page_gate="1";
+        if (!resources[slot].pages) fail("expected a paginated source");
+        char *prior=component_values[count];
+        component_values[count]=format("%s%s\n",prior ? prior : "",resources[resource_count-1].prepare);
+        return;
+    }
     if (web_target && (outlet || outlet_depth) && !in_repeat && count<MAX_NODES &&
         screen_request(&component_values[count],parent,visible,outlet)) return;
     char *key=name();

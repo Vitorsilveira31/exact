@@ -192,9 +192,12 @@ if (dialogs) css += 'button[data-destructive=true]:enabled{color-scheme:light da
 if (grouped) css += `
 [data-exact-list-style="inset-grouped"] {
   position:relative;background:Canvas;
-  &>section{width:100%;max-width:720px;margin:0 auto 16px}
+  &>section,& [data-section-pos]>section{width:100%;max-width:720px;margin:0 auto 16px}
   &>section:not(:has(>header)){margin-top:16px}
-  &>section>header{padding:10px 16px;box-sizing:border-box;font-size:1rem;font-weight:600;color:light-dark(black,white)}
+  &>section~section:not(:has(>header)),& [data-section-pos="1"]>section:not(:has(>header)){margin-top:24px}
+  & [data-section-pos]:not([data-section-end])>section:has(>footer){margin-bottom:24px}
+  & section>header{padding:10px 16px;box-sizing:border-box;font-size:1rem;font-weight:600;color:light-dark(black,white)}
+  & section>footer:not(:empty){padding:8px 16px 6px;font-size:.75rem;color:color-mix(in srgb,CanvasText 72%,Canvas)}
   & [role=list]{display:flex;flex-direction:column;margin:0 16px;overflow:hidden;border-radius:12px;
     background:Canvas;border:1px solid light-dark(color-mix(in srgb,CanvasText 12.157%,transparent),color-mix(in srgb,CanvasText 16.078%,transparent))}
   @supports(corner-shape:superellipse(2)){& [role=list]{border-radius:calc(12px * 1.52);corner-shape:superellipse(1.6)}}
@@ -212,11 +215,38 @@ if (grouped) css += `
   & [role=listitem] dt{min-width:0;max-width:100%;flex:1 0 auto}
   & [role=listitem] dd{min-width:0;margin-inline-start:0;color:color-mix(in srgb,CanvasText 72%,Canvas)}
   & [role=listitem]>button{width:100%;background:none;border:none;appearance:none;color:AccentColor}
+  & [role=listitem]>button:disabled{color:GrayText}
+  & [role=listitem]>button[data-destructive]:enabled{color:light-dark(#ff383c,#ff4245)}
   & [role=listitem] svg{width:1.415rem;height:1.17625rem;margin-right:.5225rem;flex-shrink:0;color:AccentColor}
   & [role=listitem] svg[data-accessory]{width:.82em;height:.82em;margin:0;color:GrayText}
 }`.replace(/\s+/g,' ');
 const offsets=offsetSource(compiled);
 let resize=offsets ? '\n'+offsets+'\n' : '';
+let hintScript='';
+if (flags.includes('#define EX_HINTS 1')) {
+  const opts=app.web_tooltips??{};
+  const features=['interest'];
+  for (const [key,name] of Object.entries({show_shortcuts:'chord',ignore_drags:'drag',
+    dismiss_on_background_move:'background',dismiss_on_keydown:'keydown',follow_on_resize:'follow'}))
+    if (opts[key]===true) features.push(name);
+  if (opts.placement==='below') features.push('below');
+  if (opts.pointer_center_max_width>0) features.push('center');
+  let source=template('tooltip',features).replace('document.currentScript.parentElement','document.body')
+    .replace('/*apple*/false',"/Mac|iPhone|iPad/.test(navigator.platform)");
+  for (const [name,marker] of Object.entries({focus_delay_ms:'/*focus*/180',hover_delay_ms:'/*hover*/380',
+    pointer_center_max_width:'/*centerWidth*/0',viewport_inset:'/*inset*/0'})) {
+    const value=opts[name];
+    if (value===undefined) continue;
+    if (!Number.isInteger(value) || value<0 || value>65535) throw Error('Invalid web_tooltips.'+name);
+    source=source.replace(marker,String(value));
+  }
+  hintScript='\n'+source+'\n';
+  if (dynamic) resize+=hintScript;
+  const tip=':is([role=tooltip][popover=manual],[data-exact-hint])';
+  css+=tip+':popover-open{position:fixed;inset:auto;margin:0;pointer-events:none;max-height:100vh;box-sizing:border-box}'+
+    ':where('+tip+':popover-open){width:max-content;max-width:100vw;white-space:normal;overflow-wrap:anywhere}';
+  if (opts.show_shortcuts) css+='[data-tooltip-shortcut]::after{content:attr(data-tooltip-shortcut);margin-inline-start:.5em;white-space:nowrap}';
+}
 if (bundledVideo) {
   // Select the upstream frame controller for a single source. Commands
   // arrive with their target resolved by the app's ordinary id lookup.
@@ -406,6 +436,7 @@ if (ex.ex_build_page || snapshots) {
     !history && !chat && !identity && !player && !sdui && !book && !files && !sheet && !shop && !train && !duo;
   const defs = {
     OPENING: opening,
+    LIVE_READS: !!ex.ex_live_state, SOURCE_LIMITS: !!ex.ex_request_timeout,
     EVENT_STREAMS: streams, STREAM_MARKDOWN: !!streams && app.web_live_markdown===true,
     LOCAL_READS: localReads && localReads.map(([, ,params])=>params),
     OPTION_ROWS: indices.some(i=>tag(i)==='option' || tag(i)==='optgroup'),
@@ -509,7 +540,8 @@ function initialMarkup() {
     return guard+'<div data-exact-initial style="display:contents">'+
       render(parts[0])+'</div>'+hold+markup;
   }
-  return render(parts[0])+(shortcuts ? '<script type="module">'+shortcuts+'</script>' : '');
+  const listeners=shortcuts+hintScript;
+  return render(parts[0])+(listeners ? '<script type="module">'+listeners+'</script>' : '');
 }
 if (!early && !snapshots && !ex.ex_build_page && (!dynamic || initialPage)) markup=initialMarkup();
 // Only recognized tokens belong in the viewport metadata.

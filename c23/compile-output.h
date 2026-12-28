@@ -16,6 +16,7 @@ static void emit_row_match(RowSet *r) {
 }
 #include "compile-cldr.h"
 #include "compile-event-streams.h"
+#include "compile-hints.h"
 // Forward references are legal. Only check a literal target after all
 // views have expanded. Dynamic IDs are resolved by the host at delivery.
 static bool scroll_target(ScrollTarget target) {
@@ -126,6 +127,7 @@ static bool dialog_literal(const char *code,char *text) {
     text[used]=0;
     return true;
 }
+#include "compile-dialog-names.h"
 
 // Only a bound handler makes a showModal target a static requirement.
 // Repeated rows have scoped dialog ids. Mounted references are resolved
@@ -160,8 +162,8 @@ static void check_dialog_copies(void) {
 // web/src/routes.rs requires visit history for local state across tabs.
 // Only bindings in the view make an action reachable. Restrict the check
 // to passive layouts and leave live session readers on their own path.
-static bool passive_tab_state(void) {
-    if (tab_count<2 || !states || panel_count || task_count || resource_count || mutation_count ||
+static bool passive_tabs(void) {
+    if (tab_count<2 || panel_count || task_count || resource_count || mutation_count ||
         provider_count || viewport_used || clock_used || language_count || canvas_used || split_width ||
         navigate_call || back_call || effects_used || scheme_used || (stack_read && depth_read)) return false;
     for (int i=0;i<states;++i) if (saved_stacks[i]) return false;
@@ -179,20 +181,35 @@ static bool passive_tab_state(void) {
 // Publish only on an accepted turn. Zero cancels a write, while -1
 // drops a closing component's observer without aborting its transport.
 static void publish_sources(void) {
+    publish_contexts();
     puts("if(!overflow) for(int i=0;i<EX_SOURCES;++i) { source_publish(&resources[i],&sequence);"
          "model.refresh[i]=0; }");
     for (int i=0;i<resource_count;++i) {
         int j=resources[i].completion-1;
         if (j<0 || !mutations[j].visible) continue;
+        if (mutations[j].parallel_id) {
+            printf("if(!overflow && !model.observing[%d]) parallel_detach(&model.parallel[%d]);\n",
+                   j,mutations[j].parallel_id-1);
+            continue;
+        }
         printf("if(!overflow && !model.replies[%d].pending && resources[%d].token>0)"
                " resources[%d].token=model.observing[%d]?0:-1;\n",j,i,i,j);
     }
 }
 static void generate(void) {
-    if (web_target && passive_tab_state())
-        fail("web.static-required: Routed state needs visit-owned history and retirement lowering");
+    if (web_target && passive_tabs()) {
+        if (states) fail("web.static-required: Routed state needs visit-owned history and retirement lowering");
+        // Without a session writer each static address needs a document,
+        // including the fallback page. A dormant action creates no handler.
+        if (!query_count && !client_routes && !guard_route && !declared_splits && !location_count)
+            for (int i=0;i<route_count;++i)
+                if (!routes[i].build && eq(routes[i].name,"notfound"))
+                    fail("web.static-required: Authored notfound route needs build-time rendering");
+    }
+    if (web_target) check_dialog_names();
     if (web_target && modal_count) check_dialog_copies();
     if (web_target) check_suggestions();
+    if (web_target && bind_hints()) puts("#define EX_HINTS 1");
     if (web_target && address_reads) for (int i=0;i<count;++i) {
         const Node *n=&nodes[i];
         if (n->kind!=EX_INPUT || !credential_field(n)) continue;
@@ -308,7 +325,10 @@ static void generate(void) {
     } else if (row_capacity>64) printf("#define EX_SORTED_ROWS %d\n",row_capacity);
     for (int i=0;i<count;++i) if (projected_rows[i]) printf("#define EX_PROJECTED_%d 1\n",i);
     if (dates_used) puts("#define EX_DATES 1");
+    if (elapsed_used) puts("#define EX_ELAPSED 1");
+    if (timestamp_used) puts("#define EX_TIMESTAMP 1");
     if (trig_used) puts("#define EX_TRIG 1");
+    if (real_math) puts("#define EX_REAL_MATH 1");
     if (performance_used) puts("#define EX_PERFORMANCE_NOW 1");
     if (web_clicks) puts("#define EX_WEB_CLICK 1");
     if(modern) puts("#define EX_MODERN 1");
@@ -355,6 +375,7 @@ static void generate(void) {
     if(album_used)puts("#define EX_SHARED 1");
     live_config();
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
+    if (http_parallel) printf("#define EX_HTTP_PARALLEL %d\n", http_parallel);
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
     if (failure_handlers) puts("#define EX_FAILURE_HANDLERS 1");
     emit_local_reads();
@@ -363,6 +384,15 @@ static void generate(void) {
     if (graphql_used) puts("#define EX_GRAPHQL 1");
     if (visit_reads) puts("#define EX_VISIT_READS 1");
     if (http_members) puts("#define EX_HTTP_MEMBERS 1");
+    for (int i=0;i<resource_count;++i)
+        if (resources[i].source && resources[i].source->live) {
+            puts("#define EX_LIVE_READS 1");
+            break;
+        }
+    for (int i=0;i<resource_count;++i) if (resources[i].pages) {
+        puts("#define EX_PAGINATION 1");
+        break;
+    }
     if (http_payload) puts("#define EX_HTTP_PAYLOAD 1");
     if (template_headers) printf("#define EX_HEADER_TEMPLATES %d\n",template_headers);
     if (post_reads) printf("#define EX_HTTP_READS %d\n",post_reads);
@@ -411,6 +441,7 @@ static void generate(void) {
     if (hover_styles && !router) fail("hover styles require static routes");
     emit_routes();
     emit_sources();
+    if (failure_handlers) puts("[[maybe_unused]] static Result *parallel_failure;");
     if (http_queues) printf("static Document http_answers[%d][2];\n", http_queues);
     emit_providers();
     emit_services();
@@ -423,7 +454,7 @@ static void generate(void) {
         for(int i=0;i<count;++i) if(templates[i].sequence) printf("[%d]=%d,\n",i,templates[i].end);
         puts("};");
     }
-    if (lists) printf("static List lists[%d];\n", lists);
+    if (lists) printf("[[maybe_unused]] static List lists[%d];\n", lists);
     if (buffers) printf("static char buf[%d][CAP];\n", buffers);
     puts("#ifdef EX_TEST\n#include <stdio.h>\n#endif");
     if (array_sites) printf("static ArrayJoin joins[%d];\n",array_sites);
@@ -472,6 +503,7 @@ static void generate(void) {
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (http_sends) puts("HttpQueue queues[EX_HTTP_QUEUES];");
+    if (http_parallel) puts("HttpParallel parallel[EX_HTTP_PARALLEL];");
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
     if (remote_mutations && template_headers) puts("HeaderValues headers[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);

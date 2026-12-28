@@ -1,6 +1,17 @@
 // State, action declarations and atomic updates.
 static bool blur_used, focus_target_used;
 static bool stop_events;
+// A resource verb is contextual. A state called "more" can still be
+// assigned, and a callback called "retry" can still be invoked.
+static bool resource_verb(const char *word) {
+    char *saved=p;
+    if (take(word)) {
+        space();
+        if (alpha(*p)) return true;
+    }
+    p=saved;
+    return false;
+}
 // Dedicated media and document hosts dispatch their own commands.
 static bool uses_generic_host(void) {
     return !duo && !local_chat && !chat_history && !player && !files_app &&
@@ -211,6 +222,14 @@ static void body(int parent) {
             need(")");
         } else if (take("setMode")) {
             emit(set_mode());
+        } else if (web_target && resource_verb("more")) {
+            int slot=resource_index(name());
+            if (!resources[slot].pages) fail("more requires a paginated resource");
+            emit(format("pending.refresh[%d]|=PAGE_MORE;",slot));
+        } else if (web_target && resource_verb("retry")) {
+            int slot=resource_index(name());
+            if (resources[slot].pages) emit(format("pending.refresh[%d]|=PAGE_RETRY;",slot));
+            else emit(format("if(source_failed(&resources[%d])) pending.refresh[%d]=1;",slot,slot));
         } else if (take("refresh")) {
             if (current_action) current_action->refreshes=true;
             char *which=name();
@@ -283,7 +302,8 @@ static void body(int parent) {
             int m=mutation_index(id);
             if(m<mutation_count) {
                 need("=");
-                if (mutations[m].queue && source_count && take("some")) {
+                bool buffered=(mutations[m].queue || mutations[m].parallel) && source_count;
+                if (buffered && take("some")) {
                     Type t = mutations[m].type;
                     if (t < RECORD) fail("expected a record response");
                     need("(");
@@ -296,7 +316,7 @@ static void body(int parent) {
                     continue;
                 }
                 need("none");
-                if (mutations[m].queue && source_count)
+                if (buffered)
                     emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending};",m,m));
                 else emit(format("pending.replies[%d]=(Result){0};",m));
                 if (test_oracle)
@@ -333,6 +353,7 @@ static void body(int parent) {
                 else if (b->value.type == OPEN_OPTION) constrain_option(b->value, rhs.type);
             }
             as(rhs, b->value.type);
+            style_write(b);
             if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || rhs.type==STRING) &&
                 !eq(rhs.code,b->value.code)) {
                 if (write_count==MAX_LINES) fail("too many state assignments");
@@ -382,7 +403,9 @@ static void failure_handler(int index) {
     need("on"); need("failed"); need("(");
     char *key=name();
     need(")");
-    bind(key,(Expr){request_failure_type(),format("result_error(&model.replies[%d])",index)},false);
+    char *error=mutations[index].parallel ? "result_error(parallel_failure)" :
+                format("result_error(&model.replies[%d])",index);
+    bind(key,(Expr){request_failure_type(),error},false);
     if (action_count==MAX_LINES) fail("too many actions");
     current_action=&actions[action_count];
     current_action->name="";

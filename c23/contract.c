@@ -392,26 +392,7 @@ static char *string(void) {
     return q;
 }
 static char *concat(char *a, char *b) { return format("join(%s,%s,%s)", buffer(), a, b); }
-static Expr template_string(void) {
-    char *s = literal('`');
-    // Each nested join appends to its own result, so a template needs
-    // just one output buffer in addition to the individual expressions.
-    char *out = *p=='`' ? NULL : buffer();
-    while (*p != '`') {
-        need("${");
-        Expr x = expression(0);
-        need("}");
-        if (x.type >= LIST && !vocabulary(x.type)) fail("cannot interpolate a collection or record");
-        char *v = x.code;
-        if (x.type == NUMBER) v = format("decimal(%s,%s)", buffer(), v);
-        if (x.type == BOOL) v = format("(%s?\"true\":\"false\")", v);
-        s = format("join(%s,%s,%s)",out,s,v);
-        char *tail = literal('`');
-        if (!eq(tail, "\"\"")) s = format("join(%s,%s,%s)",out,s,tail);
-    }
-    ++p;
-    return (Expr){STRING, s};
-}
+#include "compile-template.h"
 #include "compile-symbols.h"
 typedef struct {
     const char *owner;
@@ -443,14 +424,12 @@ static void function(void) {
             if (f->count == MAX_ARGS) fail("too many parameters");
             f->params[f->count] = name();
             need(":");
-            f->types[f->count++] = type();
-            if(take("?"))f->types[f->count-1]|=OPTIONAL;
+            f->types[f->count++] = function_type();
         } while (take(","));
         need(")");
     }
     if (!take("->")) need(":");
-    f->result = type();
-    if(take("?"))f->result|=OPTIONAL;
+    f->result = function_type();
     if (take(":")) {
         next();
         if (indent <= 0) fail("missing function body");
@@ -1160,6 +1139,7 @@ static Type shop_type(const char *name) {
 }
 static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
+#include "compile-web-styles.h"
 #include "compile-actions.h"
 
 #include "compile-media.h"
@@ -1256,7 +1236,9 @@ static void parse(void) {
             need(":");
             Type t=type();
             if (take("from")) { bundled_records(id,t); continue; }
-            need("=");need("["); next();
+            need("=");
+            if (t==NUMBER || t==BOOL || t==STRING) { scalar_data(id,t); continue; }
+            need("["); next();
             char *entries="[";
             if (data_count==64)fail("too many data sets");
             int rows=0;
@@ -1337,7 +1319,9 @@ static void parse(void) {
             continue;
         }
         if (take("mutation")) {
+            int slot=mutation_count;
             mutation_decl();
+            if (web_target && indent>level) failure_handler(slot);
             continue;
         }
         if (take("resource")) {
@@ -1477,7 +1461,10 @@ int main(int argc, char **argv) {
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
     check_event_streams();
-    if (web_target && focus_used) check_web_focus();
+    if (web_target && (focus_used || check_style_writes)) {
+        check_web_actions();
+        validate_live_styles();
+    }
     if (property_path) {
         path = entry_path;
         puts("#ifndef EX_TEST\n#error --test-properties requires EX_TEST\n#endif");

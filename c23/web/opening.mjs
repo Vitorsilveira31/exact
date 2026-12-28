@@ -28,7 +28,7 @@ function launch(encoded,binding) {
     const controller=new AbortController();
     const response=fetch(url.href,{method:'GET',headers:{Accept:'application/json'},signal:controller.signal,
       redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}).catch(()=>null);
-    requests.set(i,{token,url:url.href,controller,response});
+    requests.set(i,{token,url:url.href,controller,response,started:Date.now()});
   }
   delete document.body.exactLaunchScript;
 }

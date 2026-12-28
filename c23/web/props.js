@@ -56,7 +56,7 @@ export function describe(ex, read, i, roles) {
   let name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
-    ['main','dialog','header','section','hr','progress','strong','em','canvas',
+    ['main','dialog','header','footer','section','hr','progress','strong','em','canvas',
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
       'fieldset','legend','label','select','datalist','option','optgroup','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
@@ -111,6 +111,7 @@ export function describe(ex, read, i, roles) {
     attrs.type = 'button';
     for (let j=0; j<ex.ex_style_count(i); ++j) {
       if (read(ex.ex_style_key(i,j))==='reorderFor') bare=true;
+      if (read(ex.ex_style_key(i,j))==='display' && read(ex.ex_style_value(i,j))==='block') bare=true;
       if (read(ex.ex_style_key(i,j))==='appearance') bare = read(ex.ex_style_value(i,j))==='none';
       if (read(ex.ex_style_key(i,j))==='command' && read(ex.ex_style_value(i,j))==='request-close') bare = true;
     }
@@ -155,6 +156,7 @@ export function describe(ex, read, i, roles) {
     const key=read(ex.ex_style_key(i,j));
     const raw=read(ex.ex_style_value(i,j));
     if (key==='lang') { attrs.lang=raw; continue; }
+    if (key==='interestfor') { attrs['data-exact-interestfor']=raw; continue; }
     let value=token(raw);
     if (roles && (key.endsWith('-color') || ['background','fill','stroke','color'].includes(key)))
       value=ink(value);
@@ -290,6 +292,7 @@ export function describe(ex, read, i, roles) {
   }
   // Simple native captions use the browser's own centering when sized.
   // An unsized caption still uses flex in a row that cannot stretch it.
+  if (name==='button' && !bare && !style.display && parent<0) style.display='block';
   if (name==='button' && !bare && !style.display && parent>=0) {
     const sized=style.width || style.height || style['min-width'] || style['min-height'] ||
       style.flex || style['flex-grow'] || style['flex-basis'] || style['aspect-ratio'];

@@ -365,6 +365,21 @@ static Expr typed_empty(Expr x, Type expected) {
     return x;
 }
 
+// A final if in a function returns the selected branch. Emit a C
+// conditional so an unused arm cannot write buffers or cause a refusal.
+static Expr function_result(Type expected) {
+    if (!take("if")) return typed_empty(expression(0),expected);
+    enter();
+    char *condition=as(expression(0),BOOL);
+    need(":");
+    Expr yes=function_result(expected);
+    need("else");
+    need(":");
+    Expr no=function_result(expected);
+    --depth;
+    return (Expr){expected,format("(%s?%s:%s)",condition,as(yes,expected),as(no,expected))};
+}
+
 static bool dates_used;
 static const char *date_style(bool range) {
     if (take("\"medium\"")) return "DATE_MEDIUM";
@@ -470,14 +485,28 @@ static Expr number_format_call(void) {
 }
 
 #include "compile-unicode.h"
-static bool trig_used;
+#include "compile-elapsed.h"
+static bool trig_used,real_math;
 static Expr call(char *id) {
     if (eq(id,"t")) return translated_text();
+    if (eq(id,"formatDuration") || eq(id,"relativeTime")) return elapsed_call(eq(id,"relativeTime"));
+    if (web_target && eq(id,"timestampAt")) return timestamp_call();
     if (eq(id, "sin") || eq(id, "cos")) {
         char *arg = as(expression(0), NUMBER);
         need(")");
         trig_used = true;
         return (Expr){NUMBER, format("trig(%s,%d)", arg, eq(id, "cos"))};
+    }
+    if (eq(id,"sqrt") || eq(id,"cbrt") || eq(id,"log") || eq(id,"exp") ||
+        eq(id,"atan2") || eq(id,"pow")) {
+        char *x=as(expression(0),NUMBER), *y="";
+        if (eq(id,"pow") || eq(id,"atan2")) {
+            need(",");
+            y=format(",%s",as(expression(0),NUMBER));
+        }
+        need(")");
+        real_math=trig_used=true;
+        return (Expr){NUMBER,format("real_%s(%s%s)",id,x,y)};
     }
     if(duo && eq(id,"frame")) {
         char *key=string();need(")");
@@ -705,7 +734,8 @@ static Expr call(char *id) {
         }
         p=saved;
     }
-    if (eq(id, "current") || eq(id, "failed") || eq(id,"pending")) return resource_status(id);
+    if (eq(id, "current") || eq(id, "failed") || eq(id,"pending") || eq(id,"pendingMore") ||
+        eq(id,"failedMore") || eq(id,"hasMore") || eq(id,"capped")) return resource_status(id);
     if (router && eq(id,"splitCollapsed")) {
         need(router); need(",");
         RouteDecl *route=named_route(string());
@@ -801,7 +831,7 @@ static Expr call(char *id) {
     }
     p = f->rhs;
     line = f->line;
-    Expr result = typed_empty(expression(0),f->result);
+    Expr result = function_result(f->result);
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
     if (vocabulary(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);

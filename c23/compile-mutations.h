@@ -3,8 +3,8 @@
 typedef struct {
     char *name;
     Type type;
-    bool queue;
-    int http_id;
+    bool queue, parallel;
+    int http_id, parallel_id;
     int success, failure;
     int anchor, parent;
     char *visible;
@@ -22,7 +22,7 @@ static int mutation_index(const char *id) {
             !mutations[i].visible && eq(mutations[i].name,id)) return i;
     return mutation_count;
 }
-static int http_queues;
+static int http_queues, http_parallel;
 static bool http_sends, source_problems;
 static int http_queue_index(int mutation) {
     if (!mutations[mutation].http_id) mutations[mutation].http_id = ++http_queues;
@@ -133,6 +133,7 @@ static void mutation_decl(void) {
     *m = (Mutation){.name=key, .type=t, .oracle_slot=-1, .oracle_refresh=""};
     if (live_list || modern) {
         m->queue = take("queue");
+        m->parallel = web_target && !m->queue && take("parallel");
         if (take("refreshes")) {
             do {
                 char *target = name();
@@ -184,6 +185,7 @@ static char *send_stmt(void) {
     for (int j=0; j<source_count; ++j) {
         SourceDecl *s=&sources[j];
         if (!eq(op,s->name)) continue;
+        if (s->live) fail("live sources cannot be sent");
         if (t!=s->result) fail("mutation type mismatch");
         int slot = resource_count;
         // Sending the same operation from another branch supersedes its old token.
@@ -205,13 +207,13 @@ static char *send_stmt(void) {
             r->prepare=format("resources[%d].member=true;%s",slot,r->prepare);
         }
         char *args="", *body="";
-        bool queue=mutations[i].queue;
-        char *url=queue ? "call->url" : format("pending.urls[%d]",slot);
-        char *dest=queue ? "call->body" : format("pending.bodies[%d]",slot);
+        bool buffered=mutations[i].queue || mutations[i].parallel;
+        char *url=buffered ? "call->url" : format("pending.urls[%d]",slot);
+        char *dest=buffered ? "call->body" : format("pending.bodies[%d]",slot);
         char *work;
         if (s->payload)
             work=format("source_payload(%s,%s,%s,%s);",url,dest,s->url,
-                        request_fields(s,queue ? "&call->headers" : format("&pending.headers[%d]",slot)));
+                        request_fields(s,buffered ? "&call->headers" : format("&pending.headers[%d]",slot)));
         else {
             for (int k=0;k<s->count;++k) {
                 if(k) need(",");
@@ -230,7 +232,13 @@ static char *send_stmt(void) {
         }
         need(")");
         remote_mutations=true;
-        if (queue) {
+        if (mutations[i].parallel) {
+            if (!mutations[i].parallel_id) mutations[i].parallel_id=++http_parallel;
+            int q=mutations[i].parallel_id-1;
+            return format("{HttpCall *call=parallel_reserve(&pending.parallel[%d],%d,%d);if(call){%s"
+                          "pending.replies[%d].pending=1;pending.replies[%d].failed=0;}}",q,q,slot,work,i,i);
+        }
+        if (mutations[i].queue) {
             http_sends=true;
             int q=http_queue_index(i);
             return format("{HttpCall *call=http_reserve(&pending.queues[%d],%d,%d);if(call){%s"

@@ -20,6 +20,9 @@ typedef struct {
     int visit, next_visit;
 #endif
     bool changed, failed;
+#ifdef EX_LIVE_READS
+    bool quiet;
+#endif
 #ifdef EX_EVENT_STREAMS
     bool stream,received;
 #endif
@@ -44,12 +47,9 @@ typedef struct {
     const char *name, *value;
 } SourceArg;
 
-#ifdef EX_HTTP_QUEUES
-// One request may be in flight and 64 may wait. A turn appends only
-// to unused entries. The head and count live in the transaction so a
-// refusal discards staged work without copying request bodies on input.
-enum { HTTP_CAPACITY = 65 };
-typedef struct { int head, count; bool active, landing; } HttpQueue;
+#if defined(EX_HTTP_QUEUES) || defined(EX_HTTP_PARALLEL)
+// A turn writes only unused entries. Tracking their ownership in the
+// model lets a refused turn roll back without copying request bodies.
 typedef struct {
     int slot;
     char url[CAP], body[4*CAP];
@@ -57,6 +57,36 @@ typedef struct {
     HeaderValues headers;
 #endif
 } HttpCall;
+#endif
+#ifdef EX_HTTP_PARALLEL
+enum { PARALLEL_LIMIT = 64 };
+typedef struct {
+    unsigned long long issued, concluded, order[PARALLEL_LIMIT];
+    int token[PARALLEL_LIMIT];
+} HttpParallel;
+static HttpCall parallel_calls[EX_HTTP_PARALLEL][PARALLEL_LIMIT];
+[[maybe_unused]] static void parallel_detach(HttpParallel *group) {
+    for (int j=0; j<PARALLEL_LIMIT; ++j)
+        if (group->token[j]>0) group->token[j]=-1;
+}
+static HttpCall *parallel_reserve(HttpParallel *group, int q, int slot) {
+    for (int j=0; j<PARALLEL_LIMIT; ++j) {
+        if (group->token[j]>0) continue;
+        group->order[j]=++group->issued;
+        group->token[j]=(int)((group->issued-1)%2147483647)+1;
+        HttpCall *call=&parallel_calls[q][j];
+        call->slot=slot;
+        call->body[0]=0;
+        return call;
+    }
+    overflow=1;
+    return NULL;
+}
+#endif
+#ifdef EX_HTTP_QUEUES
+// One request may be in flight and 64 may wait.
+enum { HTTP_CAPACITY = 65 };
+typedef struct { int head, count; bool active, landing; } HttpQueue;
 static HttpCall http_calls[EX_HTTP_QUEUES][HTTP_CAPACITY];
 static HttpCall *http_reserve(HttpQueue *queue, int q, int slot) {
     if (queue->count >= HTTP_CAPACITY - queue->landing) {
@@ -154,6 +184,9 @@ static void source_visit(Resource *r,int visit) {
 #endif
     if (*sequence == 2147483647) *sequence = 0;
     r->token = *r->desired ? ++*sequence : 0;
+#ifdef EX_LIVE_READS
+    r->quiet=false;
+#endif
     bool retain=false;
 #ifdef EX_EVENT_STREAMS
     // Refresh retires the reader. The last accepted event remains current

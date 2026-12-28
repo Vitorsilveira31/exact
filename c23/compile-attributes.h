@@ -187,6 +187,14 @@ static Expr layout_atom(Node *n,char *key) {
     if (mode_count && value.type==STRING && !covering_choice(key,value.code)) panel_root=true;
     return value;
 }
+static Expr length_atom(Node *n,char *key) {
+    mode_count=0;
+    reading_mode=length_expression=true;
+    Expr value=eq(key,"width") || eq(key,"max-width") ? layout_atom(n,key) : atom();
+    reading_mode=length_expression=false;
+    if (value.type==STRING) check_length_choices(value.code);
+    return value;
+}
 #include "compile-box.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
@@ -206,7 +214,8 @@ static bool style_attr(Node *n, char *key) {
         "scroll-behavior","vertical-align","aria-orientation","aria-expanded","aria-colindex","aria-rowindex","inert","overscroll-behavior","keyboardDismissMode","scrollFollowEnd","swipe-follow","retainFocus","align-self",
         "swipeContent","swipeTrailing","swipeLeading","estimated-item-width",
         "max-width","max-height","scroll-start","intersect-margin","reach-margin","content-visibility","contain-intrinsic-height",
-        "row-gap","column-gap","grid-template-columns","contextPopover","popover","popovertarget",
+        "row-gap","column-gap","grid-template-columns","grid-template-rows","grid-row","grid-column",
+        "contextPopover","popover","popovertarget","interestfor",
         "popovertargetaction","destructive","-exact-press-haptic","href","autocomplete","maxlength",
         "enterkeyhint","rows","min","max",
         "readonly", "aria-labelledby", "aria-describedby", "aria-invalid", "aria-live", "color-scheme", "box-sizing", "-exact-mode", "background-color", "background-image", "border-style",
@@ -229,6 +238,9 @@ static bool style_attr(Node *n, char *key) {
     if (edge) n->offsets=true;
     const char *axis=box_axis(key);
     bool length_value = axis || eq(key,"padding-inline") || eq(key,"border-top-left-radius") ||
+                        eq(key,"border-bottom-left-radius") || eq(key,"border-bottom-right-radius") ||
+                        eq(key,"scroll-margin-right") || eq(key,"scroll-margin-top") || eq(key,"scroll-margin-bottom") ||
+                        eq(key,"scroll-padding-top") || eq(key,"scroll-padding-bottom") ||
                         eq(key,"border-top-right-radius") || eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
                         eq(key,"scroll-padding-right") || eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
@@ -258,20 +270,13 @@ static bool style_attr(Node *n, char *key) {
     if (eq(key,"lang")) n->styles[j].value=as(atom(),STRING);
     else if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
     else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
-        length_expression = true;
         if (axis) {
             space();
             if (*key=='p' && *p=='-' && strtod(p,NULL)<0)
                 fail("lower-attr-value: `%s` expects a nonnegative length",key);
-            mode_count=0;
-            reading_mode=true;
         }
-        Expr x=eq(key,"max-width") ? layout_atom(n,key) : atom();
-        if (axis) {
-            reading_mode=false;
-            if (x.type==STRING) check_box_value(key,axis,x.code);
-        }
-        length_expression = false;
+        Expr x=length_atom(n,key);
+        if (axis && x.type==STRING) check_box_value(key,axis,x.code);
         if (x.type==STRING) n->styles[j].value=x.code;
         else if (x.type==NUMBER) n->styles[j].value=style_number(x.code,true);
         else fail("expected a length");
@@ -290,6 +295,7 @@ static bool style_attr(Node *n, char *key) {
                  web_target && eq(key,"-exact-mode") ? mode_expression() :
                  n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         optional_style = false;
+        if (web_target && eq(key,"line-clamp")) direct_style_slot(key,x.code);
         if (shadow) {
             reading_mode=false;
             n->paired_shadow=paired_shadow(x.code);
@@ -318,9 +324,9 @@ static void dimension(Node *n,int k,int *target) {
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
     n->styles[j].key=keys[k];
-    length_expression=true;
-    Expr value=k==0 ? layout_atom(n,keys[k]) : atom();
-    length_expression=false;
+    if (web_target && k==2) web_font_template=font_math(p);
+    Expr value=length_atom(n,keys[k]);
+    web_font_template=NULL;
     if (value.type==STRING) { n->styles[j].value=value.code; return; }
     n->dimensions[k]=as(value,NUMBER);
     n->styles[j].value=concat(format("decimal(%s,%s)",buffer(),n->dimensions[k]),"\"px\"");
@@ -357,6 +363,7 @@ static int class_branch(void) {
 static char *style_value(const Node *n,const char *key);
 #include "compile-atoms.h"
 static int split_width, split_index;
+static void remember_alert_layout(Node *n,const char *key);
 static void attrs(Node *n) {
     bool heading = n->is_heading, toggle = n->toggle;
     static const char *keys[] = {"testId",      "gap",         "padding", "flex",        "aria-label",
@@ -373,6 +380,7 @@ static void attrs(Node *n) {
     while (!end()) {
         char *k = take("-") ? format("-%s", name()) : name();
         remember_edge(n,k);
+        if (web_target) remember_alert_layout(n,k);
         if (n->tag && eq(n->tag,"datalist") && !eq(k,"id") && !eq(k,"testId") && strncmp(k,"data-",5))
             fail("a datalist does not accept '%s'",k);
         if(duo && n->tag && !strncmp(n->tag,"guide-",6)) {
@@ -869,6 +877,7 @@ static void attrs(Node *n) {
             else if (take("\"flex\"")) put_style(n, k, "\"flex\"");
             else {
                 char *display = as(layout_atom(n,k), STRING);
+                if (web_target) direct_style_slot(k,display);
                 // Hidden shortcut targets remain mounted while CSS hides
                 // the toolbar. Conditional branches still gate dispatch.
                 if (!web_target || !json_count(json_member(json_member(manifest,"web_shortcuts"),"when_hidden")))
@@ -884,9 +893,7 @@ static void attrs(Node *n) {
                 n->styles[n->style_count].key=k;
                 n->styles[n->style_count++].value="\"auto\"";
             } else if (*p=='-' || *p=='(' || (web_target && *p=='"')) {
-                length_expression=true;
-                Expr value=atom();
-                length_expression=false;
+                Expr value=length_atom(n,k);
                 put_style(n,k,value.type==NUMBER?style_number(value.code,true):as(value,STRING));
             } else n->margin_top = length();
         }
@@ -895,7 +902,9 @@ static void attrs(Node *n) {
             if (*p=='"') {
                 if (n->style_count==64) fail("too many styles");
                 n->styles[n->style_count].key=k;
-                n->styles[n->style_count++].value=string();
+                char *value=string();
+                check_length_name(value);
+                n->styles[n->style_count++].value=value;
                 continue;
             }
             if (*p=='(') {
@@ -965,7 +974,7 @@ static void attrs(Node *n) {
             dimension(n,4,&n->gap);
         else if (eq(k, "padding")) {
             space();
-            if (*p=='"') insets(n);
+            if (*p=='"' && digit(p[1])) insets(n);
             else dimension(n,3,&n->padding);
         }
         else if (eq(k, "flex")) {
@@ -1219,6 +1228,7 @@ static void style_decl(void) {
         }
         char *key=take("-")?format("-%s",name()):name();
         remember_edge(d,key);
+        if (web_target) remember_alert_layout(d,key);
         if(duo && eq(key,"inset")){need("=");need("0");d->inset=true;}
         else if (duo && (eq(key,"position") || eq(key,"font") || eq(key,"padding-top"))) {
             need("=");space();
@@ -1293,6 +1303,8 @@ static void choose_class(Node *out,int index) {
     choose_class(&other,branch.no);
     const Node *b=&other;
     out->box_edges |= b->box_edges;
+    out->lays_out_children |= b->lays_out_children;
+    out->places_itself |= b->places_itself;
     out->paint_transition |= b->paint_transition;
     out->paired_shadow |= b->paired_shadow;
     // A property present on only one side of a conditional class
@@ -1340,6 +1352,8 @@ static void apply_class(Node *n) {
         n->offsets|=base->offsets;
     }
     n->box_edges |= base->box_edges;
+    n->lays_out_children |= base->lays_out_children;
+    n->places_itself |= base->places_itself;
     int fixed[]={n->width || n->full_width,n->height || n->full_height,n->font_size,n->padding,n->gap,n->top};
     static const char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     for(int d=0;d<6;d++)
@@ -1443,7 +1457,8 @@ static void check_attrs(Node *n) {
     if (duo && n->tag && !strncmp(n->tag,"guide-",6))return;
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");
-    if (n->call && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || (checkbox && n->kind==EX_TEXT) || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
+    bool text_input=web_target && n->kind==EX_TEXT && n->event==INPUT;
+    if (n->call && !text_input && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || (checkbox && n->kind==EX_TEXT) || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
     if (n->control_event[4] && !style_value(n,"popover")) fail("toggle expects a popover");

@@ -674,6 +674,7 @@ if (GROUPED) {
     list.setAttribute('role','group');
     for (const section of list.querySelectorAll(':scope > section')) {
       const header = section.querySelector(':scope > header');
+      const footer = section.querySelector(':scope > footer');
       const body = document.createElement('div');
       body.setAttribute('role','list');
       if (header) {
@@ -681,7 +682,7 @@ if (GROUPED) {
         body.setAttribute('aria-labelledby',header.id);
       }
       for (const row of [...section.children]) {
-        if (row === header) continue;
+        if (row === header || row === footer) continue;
         const item = document.createElement('div');
         item.setAttribute('role','listitem');
         if (row.localName==='a') {
@@ -692,7 +693,7 @@ if (GROUPED) {
         item.append(row);
         body.append(item);
       }
-      section.append(body);
+      section.insertBefore(body,footer);
     }
   }
 }

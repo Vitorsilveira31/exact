@@ -16,7 +16,8 @@ typedef struct {
     const char *url_literal;
     bool in_address[MAX_ARGS], in_header[MAX_ARGS], templated;
     Type types[MAX_ARGS], result;
-    bool post, json, patch, compound, payload, local, serving,accept_json;
+    bool post, json, patch, compound, payload, local, serving, accept_json, live, has_timeout;
+    unsigned timeout;
     char *graphql;
     char *headers[8], *values[8], *normalized[8];
     int header_count;
@@ -25,7 +26,7 @@ typedef struct {
 typedef struct {
     char *name, *prepare;
     SourceDecl *source;
-    int completion, after;
+    int completion, after, pages;
     const struct Json *events;
     unsigned refresh;
     bool family, conditional;
@@ -71,6 +72,12 @@ static Type atom_shape(void) {
         atom_event_type=(Type)(RECORD+shape_count++);
     }
     return atom_event_type;
+}
+
+static Type function_type(void) {
+    Type t=type();
+    if (t==NUMBERS && declared_flags) t=BOOLS;
+    return take("?") ? t|OPTIONAL : t;
 }
 
 static Type record_type(void) {
@@ -290,6 +297,7 @@ static void check_header_value(SourceDecl *s,const char *v) {
         ++v;
     }
 }
+#include "compile-timeouts.h"
 static void source_at(int parent,const char *api,const char *origin) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -342,6 +350,8 @@ static void source_at(int parent,const char *api,const char *origin) {
     if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING && !numeric_list)
         fail("expected a scalar or record result");
     int level = block(parent);
+    while (indent==level && request_setting(s)) next();
+    if (indent!=level) fail("expected source address");
     if (api) {
         if (take("post")) s->post=true;
         else need("get");
@@ -388,6 +398,10 @@ static void source_at(int parent,const char *api,const char *origin) {
     next();
     bool pointer=false, accept=false;
     while (indent==level) {
+        if (request_setting(s)) {
+            next();
+            continue;
+        }
         if (take("header")) {
             if (!accept && take("\"Accept\"")) {
                 need("\"application/json\"");
@@ -448,16 +462,31 @@ static void source_decl(void) {
 static void api_decl(void) {
     char *api=name(), origin[CAP];
     int member=block(0);
+    unsigned timeout=0;
+    if (take("timeout")) {
+        timeout=timeout_ms(true);
+        next();
+        if (indent!=member) fail("expected API origin");
+    }
     need("url");
     if (!decoded_bytes(string(),origin) || strncmp(origin,"https://",8) || !origin[8] ||
         origin[8+strspn(origin+8,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:-")])
         fail("expected a literal HTTPS origin");
     next();
-    if (indent!=member) fail("expected API sources");
+    int first=source_count;
     while (indent==member) {
+        if (take("timeout")) {
+            if (timeout) fail("duplicate API timeout");
+            timeout=timeout_ms(true);
+            next();
+            continue;
+        }
         need("source");
         source_at(member,api,origin);
     }
+    if (first==source_count) fail("expected API sources");
+    for (int i=first;i<source_count;++i)
+        if (!sources[i].has_timeout) sources[i].timeout=timeout;
 }
 static char *source_name(void) {
     char *id=name();
@@ -476,6 +505,9 @@ static int resource_index(char *id) {
 static Expr resource_status(char *key) {
     int i = resource_index(name());
     need(")");
+    if (resources[i].pages) return (Expr){BOOL,format("pages%d.%s",i,key)};
+    if (eq(key,"pendingMore") || eq(key,"failedMore") || eq(key,"hasMore") || eq(key,"capped"))
+        fail("%s requires a paginated resource",key);
     if (resources[i].family) {
         if (eq(key,"failed")) return (Expr){BOOL,format("(family%d.failed>=0)",i)};
         return (Expr){BOOL,format("family%d.%s",i,key)};
@@ -484,6 +516,8 @@ static Expr resource_status(char *key) {
         if (eq(key,"pending")) return (Expr){BOOL,format("(resources[%d].changed || (resources[%d].token && !resources[%d].received))",i,i,i)};
         if (eq(key,"current")) return (Expr){BOOL,format("(source_value(&resources[%d])!=NULL)",i)};
     }
+    if(eq(key,"pending") && resources[i].source->live)
+        return (Expr){BOOL,format("(resources[%d].changed || (resources[%d].token && !resources[%d].quiet))",i,i,i)};
     if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
     return (Expr){BOOL, eq(key, "current") ? format("source_current(&resources[%d])", i)
                                              : format("source_failed(&resources[%d])", i)};
@@ -567,6 +601,7 @@ static void member_resource(int i, SourceDecl *s, char *item) {
     bind(r->name,result==BOOLS ? (Expr){BOOLS,format("number_array(%s)",value)} : project(result,value),false);
     next();
 }
+#include "compile-pagination.h"
 static void resource_decl(void) {
     if (resource_count == MAX_REQUESTS) fail("too many resources");
     int i = resource_count++;
@@ -597,6 +632,7 @@ static void resource_decl(void) {
     }
     if (s->post && (!s->json || s->patch)) fail("expected a JSON POST query");
     if (web_target) r->events=json_member(json_member(manifest,"event_streams"),r->name);
+    if (r->events && (s->timeout || s->live)) fail("event streams require timeout none and no live");
     if (s->serving && !r->events) fail("expected event_streams for a serving source");
     if (r->events && (s->post || s->local || s->accept_json || s->header_count || !s->url_literal))
         fail("event streams require an uncredentialed GET");
@@ -605,37 +641,63 @@ static void resource_decl(void) {
     if (!s->post && s->count==1 && alpha(*p)) {
         char *saved=p, *item=name();
         if (take(")") && take("for")) {
+            if (s->live) fail("live sources require a resource with one answer");
             if (r->events) fail("event stream families are unsupported");
             member_resource(i,s,item);
             return;
         }
         p=saved;
     }
+    if (web_target && page_block_ahead()) {
+        paged_resource(i,s);
+        return;
+    }
     char *args = s->post ? request_fields(s,format("&query_bodies[%d].staged_headers",post_reads)) : "";
+    char *context=NULL;
     for (int k = 0; !s->post && k < s->count; ++k) {
-        if (k) need(",");
+        bool with=web_target && k==s->count-1 && take(")");
+        if (with) {
+            need("with");
+            if (r->events || s->in_address[k] || s->in_header[k] ||
+                (s->types[k]!=NUMBER && s->types[k]!=BOOL && s->types[k]!=STRING))
+                fail("expected a scalar context outside the request address");
+        } else if (k) need(",");
         char *value = as(source_argument(s,k), s->types[k]);
         if (s->types[k] == NUMBER) value = format("decimal(%s,%s)", buffer(), value);
         if (s->types[k] == BOOL) value = format("(%s?\"true\":\"false\")", value);
-        args = format("%s{\"%s\",%s},", args, s->params[k], value);
+        if (with) context=context_read(i,value);
+        else args = format("%s{\"%s\",%s},", args, s->params[k], value);
     }
-    need(")");
+    if (!context) need(")");
     r->conditional=take("when");
     char *active = r->conditional ? as(expression(0), BOOL) : "1";
-    need("as");
-    need("shape");
-    Type result = type();
-    if (take("?")) result |= OPTIONAL;
-    if (result != s->result) fail("incorrect response type for '%s'", id);
-    if (result==NUMBERS && !open_number_list) fail("expected number[] response");
-    if (take("else")) { need("empty"); need("("); need(")"); }
+    if (take("as")) {
+        need("shape");
+        Type result = type();
+        if (take("?")) result |= OPTIONAL;
+        if (result != s->result) fail("incorrect response type for '%s'", id);
+        if (result==NUMBERS && !open_number_list) fail("expected number[] response");
+    } else if (!web_target) fail("expected resource shape");
+    char *value=format("source_value(&resources[%d])",i);
+    if (take("else")) {
+        need("empty"); need("(");
+        if (!take(")")) {
+            if (!web_target || s->result<RECORD || s->result>=ARRAY) fail("expected record defaults");
+            char *fallback=construct_record(s->result).code;
+            value=format("(%s?%s:%s)",value,value,fallback);
+        }
+    }
     if (take("keep") && r->events) fail("event streams cannot use keep");
     if (s->post)
         r->prepare=format("source_post(&resources[%d],&query_bodies[%d],(%s)?%s:\"\",%s,model.refresh[%d]);",
                           i,post_reads++,active,s->url,args,i);
     else r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
                         i, active, s->url, args, i);
-    bind(r->name,project(s->result,format("source_value(&resources[%d])",i)),false);
+    if (context || s->live || s->timeout) {
+        http_members=true;
+        r->prepare=format("resources[%d].member=true;%s%s",i,r->prepare,context ? context : "");
+    }
+    bind(r->name,project(s->result,value),false);
     if (s->result==NUMBERS) {
         numeric_response=true;
         bindings[bound-1].number_extent=EX_KEYED_ROWS;
@@ -743,6 +805,8 @@ static void emit_sources(void) {
     if (emit_samples()) remote = false;
     puts(remote?"#define EX_HTTP_SOURCES 1":"#define EX_LOCAL_ONLY 1");
     printf("#define EX_SOURCES %d\nstatic Resource resources[EX_SOURCES];\nstatic int sequence;\n", resource_count);
+    emit_pagination();
+    emit_request_policy();
     for (int i = 0; i < shape_count; ++i) {
         Shape *s = &shapes[i];
         printf("[[maybe_unused]] static const Schema shape%d[]={\n", i);

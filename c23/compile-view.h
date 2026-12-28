@@ -50,6 +50,7 @@ typedef struct {
     struct { char *key, *value; } styles[64];
     int style_count;
     bool is_heading, message, svg, svg_child, offsets;
+    bool lays_out_children, places_itself;
     int mask;
     char *control_event[9], *custom[22], *snapped, *pointer[4], *limit_check;
     int row_limit;
@@ -1369,6 +1370,9 @@ static void view(int parent, int level, char *visible) {
             next();
             if(indent>=nested)fail("unsupported placeholder style");
         }
+        if (web_target && !n->svg && !eq(tag,"link") && !eq(container,"paragraph") &&
+            !eq(container,"strong") && !eq(container,"em") && style_value(n,"href"))
+            fail("web.static-required: A link handler needs anchor projection");
         if (modern && router && n->tag && eq(n->tag,"link") && !n->call) {
             for (int k=0;k<n->style_count;++k) {
                 if (!eq(n->styles[k].key,"href")) continue;

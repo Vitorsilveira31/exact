@@ -5,6 +5,8 @@ import { matchesRowKey } from './commands.js';
 // or dispatching an event. An edit can synchronously reorder the result.
 export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
   const parent=virtual ? document.createElement('div') : host;
+  const grouped=GROUPED && virtual && Array.from({length:ex.ex_style_count(index)},(_,j)=>j)
+    .some(j=>read(ex.ex_style_key(index,j))==='listStyle' && read(ex.ex_style_value(index,j))==='inset-grouped');
   let retained=new Map(), previousCount=0, scheduled=false, reached=false;
   let heights=[], prefix=[0];
   const buttons=virtual && ex.ex_kind(index+1)===3 && ex.ex_flex(index)>0;
@@ -18,7 +20,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
     host.append(parent);
     parent.style.position='relative';
     parent.style.overflowAnchor='none';
-    host.setAttribute('role','list');
+    host.setAttribute('role',grouped ? 'group' : 'list');
     new ResizeObserver(schedule).observe(host);
     addEventListener('scroll',schedule,{capture:true,passive:true});
     addEventListener('resize',schedule);
@@ -82,7 +84,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
           retireIntersection(previous.el);
           previous.observing=false;
         }
-        previous?.el.remove();
+        (previous?.wrapper || previous?.el)?.remove();
         continue;
       }
       const {name,attrs,style,text}=describe(ex,read,i);
@@ -110,10 +112,36 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
         roots.push(el);
         continue;
       }
-      const container=row.nodes.get(target).el;
+      let container=row.nodes.get(target).el;
+      if (grouped && container.localName==='section') {
+        // Keep a stable card and keyed row wrappers between scroll frames.
+        // Headers and footers belong outside the rounded, clipped region.
+        if (!row.card) {
+          row.card=document.createElement('div');
+          row.card.setAttribute('role','list');
+          container.append(row.card);
+        }
+        if (name==='header') {
+          if (!el.id) el.id='_exact_group_'+i+'_'+encodeURIComponent(row.key);
+          row.card.setAttribute('aria-labelledby',el.id);
+          if (el.nextSibling!==row.card) container.insertBefore(el,row.card);
+          continue;
+        }
+        if (name==='footer') {
+          if (el.parentNode!==container) container.append(el);
+          continue;
+        }
+        container=row.card;
+        if (!entry.wrapper) {
+          entry.wrapper=document.createElement('div');
+          entry.wrapper.setAttribute('role','listitem');
+          entry.wrapper.append(el);
+        }
+      }
+      const child=entry.wrapper || el;
       const before=siblings.has(target) ? siblings.get(target).nextSibling : container.firstChild;
-      if (el!==before) container.insertBefore(el,before);
-      siblings.set(target,el);
+      if (child!==before) container.insertBefore(child,before);
+      siblings.set(target,child);
     }
     return roots;
   }
@@ -181,7 +209,7 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       // A measured composite owns its natural layout inside a separate
       // virtual position. Its children and handlers stay keyed to the data.
       if (virtual) {
-        row.composite ??= buttons || ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
+        row.composite ??= grouped || buttons || ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
         next.set(key,row);
         continue;
       }
@@ -231,7 +259,11 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
         root=row.slot;
       }
       Object.assign(root.style,{position:'absolute',left:'0',right:'0',top:prefix[row.position]+'px'});
-      if (root.getAttribute('role')!=='listitem') root.setAttribute('role','listitem');
+      if (grouped) {
+        root.style.display='flow-root';
+        root.dataset.sectionPos=row.position+1;
+        root.toggleAttribute('data-section-end',row.position+1===count);
+      } else if (root.getAttribute('role')!=='listitem') root.setAttribute('role','listitem');
       if (root.getAttribute('aria-posinset')!==String(row.position+1))
         root.setAttribute('aria-posinset',String(row.position+1));
       if (root.getAttribute('aria-setsize')!==String(count))
@@ -243,8 +275,8 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       before=root.nextSibling;
     }
     let changed=false;
-    for (const {position:n,nodes} of next.values()) {
-      const h=nodes.get(index+1).el.getBoundingClientRect().height;
+    for (const {position:n,nodes,slot} of next.values()) {
+      const h=(grouped ? slot : nodes.get(index+1).el).getBoundingClientRect().height;
       if (h && heights[n]!==h) {
         heights[n]=h;
         if (prefix[n+1]-prefix[n]!==h) changed=true;

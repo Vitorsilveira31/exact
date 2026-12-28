@@ -5,19 +5,27 @@ static const char *problem_text(const Json *object,const char *field) {
     return value && value->kind==J_STRING ? json_text(value) : "";
 }
 #endif
-static void http_problem(Result *out, int i, int status, const char *bytes, int length) {
+static void http_problem(Result *out, int transport, int status, const char *bytes, int length) {
+    int i=request_slot(transport);
     out->failed = 1;
     out->failure_code = "error";
 #ifdef EX_GRAPHQL
     out->reason[0]=0;
 #endif
 #ifdef EX_HEADER_TEMPLATES
-    const char *bad=invalid_header(i);
+    const char *bad=invalid_header(transport);
     if (bad) {
         int n=append_text(out->message,CAP,0,request_names[i]);
         n=append_text(out->message,CAP,n,": the header `");
         n=append_text(out->message,CAP,n,bad);
         append_text(out->message,CAP,n,"` would have a line break");
+        return;
+    }
+#endif
+#ifdef EX_TIMEOUTS
+    if (status == -1) {
+        out->failure_code = "timeout";
+        copy_text(out->message, "the request took too long");
         return;
     }
 #endif
@@ -50,7 +58,11 @@ static void http_problem(Result *out, int i, int status, const char *bytes, int 
         n = append_text(out->message, CAP, n, decimal(digits, status));
         n = append_text(out->message, CAP, n, " from ");
         int slashes = 0;
-        for (const char *p = resources[i].url; *p && n < CAP - 1; ++p) {
+        const char *url=resources[i].url;
+#ifdef EX_HTTP_PARALLEL
+        if (transport>=EX_SOURCES) url=parallel_call(transport)->url;
+#endif
+        for (const char *p = url; *p && n < CAP - 1; ++p) {
             if (*p == '?' || *p == '#' || (*p == '/' && ++slashes == 3)) break;
             out->message[n++] = *p;
         }
@@ -102,6 +114,48 @@ static void http_refresh(int i, bool success) {
 
 #endif
 
+#ifdef EX_HTTP_PARALLEL
+// Conclude in send order. A late response still retires its own request,
+// refreshes readers and runs its handler, but cannot replace a newer reply.
+static int parallel_finish(int index, int status, const char *bytes, int length) {
+    int offset=index-EX_SOURCES, at=offset%PARALLEL_LIMIT;
+    HttpParallel *group=&model.parallel[offset/PARALLEL_LIMIT];
+    int i=parallel_call(index)->slot, action=completion[i];
+    Result *reply=&model.replies[action-1];
+    group->token[at]=0;
+    reply->pending=0;
+    for (int j=0; j<PARALLEL_LIMIT; ++j)
+        if (group->token[j]>0) reply->pending=1;
+    Resource *r=&resources[i];
+    const Json *value=status>=200 && status<300 ? source_read(r,sources[i],bytes,length) : NULL;
+    bool current=group->order[at]>group->concluded;
+    if (current) {
+        group->concluded=group->order[at];
+        if (value) {
+            r->value=value;
+            source_accept(r);
+            reply->external=value;
+            reply->failed=0;
+        } else http_problem(reply,index,status,bytes,length);
+    }
+    pending=model;
+    http_refresh(i,value!=NULL);
+    if (value) complete_action(action);
+#ifdef EX_FAILURE_HANDLERS
+    else {
+        // The callback observes its own error while reads of the mutation
+        // continue to see the newest reply.
+        Result late={0};
+        if (!current) http_problem(&late,index,status,bytes,length);
+        parallel_failure=current ? reply : &late;
+        complete_action(-action);
+        parallel_failure=NULL;
+    }
+#endif
+    return commit();
+}
+#endif
+
 #ifdef EX_HTTP_QUEUES
 // Commit the answer before its continuation. The continuation may send
 // again or be refused. Neither case may replace an older waiting request.
@@ -137,9 +191,12 @@ static int http_finish(int i, int status, const char *bytes, int length) {
             model.queues[q] = queue;
             model.replies[action - 1] = *reply;
         }
-    } else if (value) {
+    } else {
         pending = model;
-        complete_action(action);
+        if (value) complete_action(action);
+#ifdef EX_FAILURE_HANDLERS
+        else complete_action(-action);
+#endif
         commit();
     }
     model.queues[q].landing = false;
