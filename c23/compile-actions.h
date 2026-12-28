@@ -139,11 +139,13 @@ static void body(int parent) {
     int level = block(parent), saved = bound;
     while (indent == level) {
         if (take("if")) {
+            OriginBranches branches={.start=origin.path};
             emit(format("if (!!(%s)) {", as(expression(0), BOOL)));
             body(level);
             while (indent == level) {
                 bool elif=take("elif");
                 if (!elif && !take("else")) break;
+                origin_branch(&branches,false);
                 if (elif || take("if")) {
                     emit(format("} else if (!!(%s)) {", as(expression(0), BOOL)));
                     body(level);
@@ -153,6 +155,7 @@ static void body(int parent) {
                 body(level);
                 break;
             }
+            origin_branch(&branches,true);
             emit("}");
             continue;
         }
@@ -303,6 +306,7 @@ static void body(int parent) {
                     action_arguments(&call,false);
                     if(call.count!=call.action->count) fail("wrong argument count for '%s'",id);
                     action_link(current_action,call.action);
+                    if (origin.name) origin_step(WRITE_CALLBACK,(int)(call.action-actions));
                     emit(format("act%td(%s);",call.action-actions,call.args));
                 } else emit(forward(id,true));
                 next();continue;
@@ -455,6 +459,7 @@ static void failure_handler(int index) {
 
 static Type reorder_type;
 static void action(int level) {
+    origin.path=0;
     char *id = name();
     if (find_action(id) || lookup(id)) fail("duplicate action '%s'", id);
     int saved = bound;
@@ -494,6 +499,7 @@ static void action(int level) {
         block(level);while(indent>level)skip_line();
         emit("duo_go(route_table,&pending.nav,pending.tabs,a0);");
     } else if (!shop_app || !shop_handler(id,level))body(level);
+    a->write_path=origin.path;
     current_action=NULL;
     emit("}");
     bound = saved;

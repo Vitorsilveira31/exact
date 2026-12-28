@@ -395,13 +395,27 @@ reserved host.
 ### Local Notebook
 
 The [local example](../../apps/notes/fixtures/local/app.contract) uses
-one device collection. The Linux compiler currently supports a string
-key, a text value and a numeric sort field in ascending or descending
-order. The GTK host generates 32 lowercase hex digits for an add.
-An update by key keeps the same button when a row moves. The host
-accepts one write at a time and reports completion through the action's
-receipt. The limits are 512 records and 262,143 bytes of JSON, including
-escaping. A derived string such as a test ID must fit in 1,023 UTF-8 bytes.
+one device collection with a string key. The compiler handles text,
+numbers and booleans, with one numeric or text sort field. Order
+defaults to the key. Equal sort values use the ascending key. The
+virtualized list supports rows, columns, buttons and text. An update
+by key keeps the same button when a row moves.
+
+The GTK host assigns 32 lowercase hex digits during `add`, so the rest
+of the action can use the generated key. `put` inserts or replaces a
+whole record using the supplied key. `set` needs an existing record
+and preserves omitted fields. Removing an absent key succeeds.
+One transaction can be pending. It carries up to eight writes in order
+and reports the same outcome to each named receipt. One failed write
+aborts the transaction. Use `pending` to guard additional writes.
+
+The current limits are 16 named write sites, 512 rows and 262,143 bytes
+of JSON including escaping. Strings such as a derived test ID must fit
+in 1,023 UTF-8 bytes. The index shares 1,024 bytes between the encoded
+order, primary key and framing, following the
+[store descriptor](../../store/collection-api/src/descriptor.rs).
+This path has no support for account partitions, string enums in rows
+or migration of a Rust snapshot.
 
 The C23 store lives under
 `$XDG_DATA_HOME/exact-c23/apps/<app.id>/Origin/<collection>/selector`.

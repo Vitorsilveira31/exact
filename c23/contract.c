@@ -625,6 +625,7 @@ static Expr primary(void) {
         return (Expr){TABS, "model.tabs"};
     }
     Binding *b = resolve(id);
+    if (origin.name) origin_read(id,b);
     if (!b && eq(id,"Array")) return scalar_length();
     if (!b) fail("unknown name '%s'", id);
     check_action_read(b);
@@ -1108,6 +1109,7 @@ typedef struct {
     Type types[MAX_ARGS];
     int count;
     bool web_reachable,refreshes;
+    int write_path;
     int focus_line;
     const char *focus_path;
     struct ActionLink *calls;

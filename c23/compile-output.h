@@ -251,7 +251,16 @@ static void generate(void) {
     if (target && eq(target, "linux")) {
         if (origin.name) {
             if (!modern) fail("device collections require a component view");
-            if (origin.list>=0) {
+            resolve_calls(0);
+            for (int j=0;j<action_count;++j) origin_bound(actions[j].write_path);
+            if (origin.list<0) fail("expected a virtualized list for the device collection");
+            {
+                Node *list=&nodes[origin.list];
+                const char *estimate=style_value(list,"estimated-item-height");
+                char *end=NULL;
+                long px=estimate && *estimate=='"' ? strtol(estimate+1,&end,10) : 0;
+                if (!list->virtualized || !list->height || px<1 || px>4096 || !eq(end,"\""))
+                    fail("a collection needs a virtualized list with height and estimated-item-height");
                 int root=origin.list+1;
                 if (nodes[root].kind!=EX_ROW && nodes[root].kind!=EX_COLUMN)
                     fail("expected a row or column for collection items");
@@ -271,9 +280,15 @@ static void generate(void) {
                 if (!alpha(*q) && !digit(*q) && *q!='.' && *q!='-') fail("invalid collection app id");
             printf("#define EX_ORIGIN 1\n#define EX_ORIGIN_APP \"%s\"\n",id);
             printf("#define EX_ORIGIN_NAME \"%s\"\n#define EX_ORIGIN_KEY \"%s\"\n",origin.name,origin.key);
-            printf("#define EX_ORIGIN_LABEL \"%s\"\n#define EX_ORIGIN_ORDER \"%s\"\n",origin.label,origin.order);
+            Shape *s=&shapes[origin.type-RECORD];
+            printf("#define EX_ORIGIN_ORDER \"%s\"\n#define EX_ORIGIN_FIELDS %d\n",origin.order,s->count);
+            printf("#define EX_ORIGIN_SCHEMA {");
+            for (int j=0;j<s->count;++j)
+                printf("{\"%s\",%s},",s->fields[j],origin_kind(s->types[j]));
+            puts("}");
             printf("#define EX_ORIGIN_DESC %d\n#define EX_ORIGIN_LIST %d\n",origin.descending,origin.list);
-            printf("#define EX_ORIGIN_RECEIPTS %d\n",origin.writes ? origin.writes : 1);
+            int slots=origin.writes+origin.anonymous;
+            printf("#define EX_ORIGIN_RECEIPTS %d\n",slots ? slots : 1);
         }
         const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
         if (!*title) title = json_text(json_member(manifest, "name"));

@@ -208,11 +208,15 @@ in Robolectric on the host JVM.
 
 The original [Notebook](../apps/notes/fixtures/local/app.contract) runs
 on GTK. The [model checks](tests/native_origin.py) use it and a renamed
-schema in ascending order. Both compilers also rejected eight invalid
-edits. C23 checked 20 malformed snapshots, row and byte limits, late
+schema in ascending order. Both compilers rejected 19 invalid edits,
+including nine consecutive writes and nine writes spread across calls.
+Both accepted eight writes on each of two mutually exclusive paths.
+The new key comes from `added.id` even if the stored field is called
+`uid`. C23 checked 20 malformed snapshots, row and byte limits, late
 acknowledgements, failed writes and recovery. A title can fit the input
-field and overflow its derived button ID. The store binds the projected
-row before accepting the write or opening an existing file.
+field and overflow its derived button ID. The store binds every row
+before accepting a write or opening a file, including rows whose index
+grew from one digit to two after an insertion.
 
 The [GTK test](tests/origin-gtk.c) passed at 1× and 2× across three
 processes. It checks labels, row positions, key and widget identity
@@ -222,6 +226,28 @@ through AT-SPI and X11. Its temporary copy changes only the path used
 to corrupt the snapshot. This exercises a second process competing for
 the store and four launches of the same binary. No upgrade from Rust
 or pixel comparison is covered. See [limits and test commands](desktop/README.md#local-notebook).
+
+The [corpus checks](tests/origin_corpus.py) and
+[GTK tests](tests/origin-rows-gtk.c) exercise the original
+`origin-collection` and `origin-collection-set` examples with a temporary
+app identity. Each replaces or edits a title, removes a record, edits the
+row that moved, deletes the last row and reopens the empty collection.
+The [Books checks](tests/origin_books.py) use the original collection in
+[the data guide](../docs/site/pages/data.md) and two extra actions in a
+temporary copy. An add can supply a key to the next write. A failed
+third write leaves all stored rows unchanged. Rust checked both sources.
+The [GTK test](tests/origin-books-gtk.c) checks the original Rename
+button when typing a replacement title, clearing the field or entering
+only spaces. It also marks a book as read, renames it and removes both
+records. Unchanged rows keep their buttons as the draft changes.
+
+The [key tests](tests/origin_keys.py) replayed 36 operations in both C23
+and `exact test --target linux`. They cover caller-supplied keys including
+empty and Unicode values, partial updates, absent keys and reloads.
+The largest accepted UTF-8 keys in these cases were 993 bytes for a
+numeric order, 996 for a three-byte title and 499 for key order. Adding
+one byte failed in each case. To run the cross-check, set `RUST_EXACT`
+to the absolute path of the Rust CLI when running `make -C c23 test-compiler`.
 
 ### Image sources on Android
 

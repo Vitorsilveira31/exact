@@ -665,7 +665,8 @@ static void view(int parent, int level, char *visible) {
             // individual keys available to hosts without a list adapter.
             bool literal_array=*p=='[';
             number_extent=0;
-            Expr sequence = atom();
+            bool collection=origin.name && take(origin.name);
+            Expr sequence = collection ? origin_sequence() : atom();
             int extent=number_extent;
             char *list = sequence.code;
             char *predicates[EX_ROWS];
@@ -674,8 +675,8 @@ static void view(int parent, int level, char *visible) {
                 if (index) fail("filtered stack views require a key without an index");
                 visit_predicates(predicates,list);
             }
-            bool collection=origin.name && eq(list,"origin_rows");
-            bool implicit_key=collection && end();
+            if (collection && !end()) fail("a collection supplies its row key");
+            bool implicit_key=collection;
             if (!implicit_key) { need("key"); need("="); }
             if(duo && (sequence.type==RANGE || sequence.type==NUMBERS) && digit(*list)) {
                 need(item);

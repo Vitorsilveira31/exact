@@ -110,6 +110,16 @@ int test_window(GtkWidget *window, const char *step) {
         note(window, "", 0);
         g_assert_true(note(window, "Elm", 1) == elm);
         g_object_unref(elm);
+        // A long caption must fit the viewport and keep the full accessible name.
+        char *long_title = g_strnfill(256, 'W');
+        edit(window, "draft", "New note", long_title);
+        click(window, "add");
+        GtkWidget *wide = note(window, long_title, 0);
+        g_assert_cmpint(gtk_widget_get_allocated_width(wide), <=,
+                        gtk_widget_get_allocated_width(find(window, "notes")));
+        GtkWidget *label = gtk_bin_get_child(GTK_BIN(wide));
+        g_assert_true(pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(label))));
+        g_free(long_title);
     }
     return 0;
 }

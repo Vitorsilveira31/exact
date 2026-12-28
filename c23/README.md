@@ -170,6 +170,12 @@ scope and paths to older values. Linux stores private files under the
 user data directory. Android uses SharedPreferences. The experimental
 Apple and Windows adapters use NSUserDefaults and the user registry.
 
+Linux also runs the unchanged [local Notebook](../apps/notes/fixtures/local/app.contract)
+with a device collection, virtualized keyed rows and atomic batches
+of `add`, `put`, `set` and `remove`. The C23 snapshots live separately
+from Rust data. See [storage limits](desktop/README.md#local-notebook)
+and [comparison results](COVERAGE.md#local-notebook-on-linux).
+
 ## Build options
 
 For faster iteration, disable optimization for the app. Changing these

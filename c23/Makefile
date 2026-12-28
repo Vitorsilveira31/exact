@@ -189,6 +189,9 @@ test-android-images: build/contract
 
 test-compiler: build/contract test-android-images
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_origin.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_books.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_keys.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_editor.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
 	mkdir -p build/input-events
@@ -445,6 +448,24 @@ test-linux-origin: build/contract
 		for phase in add save reopen; do \
 			G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data" build/gtk/origin/check $$phase; \
 		done
+	@set -e; data=$$(mktemp -d); trap 'rm -rf -- "$$data"' EXIT; \
+		for case in origin-collection origin-collection-set; do \
+			dir=build/gtk/$$case; mkdir -p "$$dir" "$$data/$$case"; \
+			cp ../contract/corpus/$$case.contract "$$dir/app.contract"; \
+			echo '{"app":{"id":"com.exact.rows","name":"Notes"}}' > "$$dir/app.json"; \
+			build/contract --target linux "$$dir/app.contract" > "$$dir/app.h"; \
+			$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. -I"$$dir" -DEX_MODERN_HOST -DEX_LIST_HOST -DEX_GTK_TEST \
+				desktop/linux.c tests/origin-rows-gtk.c exact.c -o "$$dir/check" $$(pkg-config --cflags --libs gtk+-3.0) -lm; \
+			for phase in edit reopen; do \
+				G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data/$$case" "$$dir/check" $$phase; \
+			done; \
+		done
+	mkdir -p build/gtk/books
+	python3 -B tests/origin_books.py build/contract --gtk-header build/gtk/books/app.h
+	$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. -Ibuild/gtk/books -DEX_MODERN_HOST -DEX_LIST_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/origin-books-gtk.c exact.c -o build/gtk/books/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	@set -e; data=$$(mktemp -d); trap 'rm -rf -- "$$data"' EXIT; \
+		G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data" build/gtk/books/check
 
 test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin
 	@set -e; for name in $(APPS); do \

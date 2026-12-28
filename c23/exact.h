@@ -1,5 +1,6 @@
 #ifndef EXACT_H
 #define EXACT_H
+#include <stdbool.h>
 
 #ifdef __wasm__
 #define EX_API(name) __attribute__((export_name(#name)))
@@ -187,6 +188,7 @@ int ex_text_fragments(int i);
 // A local collection publishes the staged rows only after the host
 // acknowledges the atomic replacement of its private snapshot.
 enum { EX_ORIGIN_BYTES=262144 };
+void ex_origin_generator(bool (*fresh)(char id[33]));
 int ex_origin_open(const char *json,int length,double epoch_ms);
 int ex_origin_pending(void);
 const char *ex_origin_stage(const char *fresh_id);

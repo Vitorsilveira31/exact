@@ -42,10 +42,33 @@ def refusals(work):
         ('notes.put(Note(id=opened, ', 'notes.put(Note('),
         ('id=opened, title=title', 'id=42, title=title'),
         ('title=draft,', 'title=42,'),
+        ('for n in notes:', 'for n in notes key=n.id:'),
+        ('virtualized=true', 'virtualized=false'),
+        ('estimated-item-height=48', 'estimated-item-height=0'),
+        ('estimated-item-height=48', ''),
+        ('height=384 ', ''),
+        ('  derive addWhy', '  derive size = notes.length\n  derive addWhy'),
+        ('notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))',
+         'notes.set(opened)'),
+        ('notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))',
+         'notes.set(opened, id="other")'),
+        ('  action done:', '  action tooMany:\n' + '    write notes.remove(opened)\n' * 9 + '  action done:'),
     ]:
         assert original.count(before) == 1, before
         source.write_text(original.replace(before, after))
         check(source, False)
+    # The eight-write bound is per path. Both arms can reach it.
+    writes = '      write notes.remove(opened)\n' * 8
+    body = '  action many:\n    if opened == "":\n' + writes + '    else:\n' + writes
+    source.write_text(original.replace('  action done:', body + '  action done:'))
+    check(source, True)
+    # Calls count against the caller, even across a forward declaration.
+    four = '  action four:\n' + '    write notes.remove(opened)\n' * 4
+    call = '  action batch:\n    four()\n    four()\n'
+    for extra in ['', '    write notes.remove(opened)\n']:
+        body = call + extra + four + '  action done:'
+        source.write_text(original.replace('  action done:', body))
+        check(source, not extra)
 
 
 def ascending_variant(work):
@@ -58,6 +81,9 @@ def ascending_variant(work):
                      ('title=title', 'summary=title'), ('n.title', 'n.summary'), ('rank desc', 'rank asc')]:
         text = text.replace(old, new)
     source = work / 'app.contract'
+    for key in ['id', 'uid']:
+        source.write_text(text.replace('  action open(n:', f'    write entries.remove(added.{key})\n  action open(n:'))
+        check(source, key == 'id')
     source.write_text(text)
     return source
 
@@ -81,15 +107,15 @@ def image(count, size=None):
 def malformed():
     yield from ['', '{', '[]', '{}']
     data = {'version': 1, 'collection': 'notes', 'rows': []}
-    for field, value in [('version', 2), ('collection', 'other'), ('rows', {})]:
+    for field, value in [('version', 2), ('version', '1'), ('collection', 'other'),
+                         ('collection', 1), ('rows', {})]:
         yield json.dumps({**data, field: value})
     row = {'id': 'a' * 32, 'title': 'Test', 'updatedAt': 0}
     yield packed([row]).replace(b'Test', b'\xff')
     yield packed([{**row, 'title': 'x' * 1023}])
     yield packed([{**row, 'title': 'x' * 4096}])
     yield image(513)
-    for field, value in [('title', 1), ('id', 7), ('id', 'A' * 32), ('id', 'a' * 31),
-                         ('id', 'z' * 32), ('updatedAt', '1')]:
+    for field, value in [('title', 1), ('id', 7), ('updatedAt', '1'), ('updatedAt', True)]:
         yield json.dumps({**data, 'rows': [{**row, field: value}]})
     for rows in [[row, row], [{'id': row['id'], 'updatedAt': 0}], [None]]:
         yield json.dumps({**data, 'rows': rows})

@@ -232,7 +232,13 @@ static GtkWidget *projected_record(int list, int row, GtkWidget *item) {
         if (ex_kind(i) == EX_TEXT) gtk_label_set_text(GTK_LABEL(w), ex_text(i));
         if (ex_kind(i) == EX_BUTTON) {
             g_object_set_data(G_OBJECT(w), "record-index", GINT_TO_POINTER(row));
-            if (!ex_rich_button(i)) update_button(w, i, ex_text(i));
+            if (!ex_rich_button(i)) {
+                update_button(w, i, ex_text(i));
+                // A plain pressable keeps its natural width up to the row edge.
+                GtkWidget *label = gtk_bin_get_child(GTK_BIN(w));
+                if (GTK_IS_LABEL(label) && !strcmp(property(i, "appearance"), "none"))
+                    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+            }
         }
         modern_update(w, i);
         char *caption = ex_rich_button(i) && !*ex_label(i) ? button_name(i) : NULL;
@@ -525,7 +531,18 @@ static void update_list(GtkWidget *w, int i) {
 #ifdef EX_MODERN_HOST
     bool changed = ex_list_count(i) != list->count;
 #ifdef EX_ORIGIN
-    if (i == EX_ORIGIN_LIST && list->origin_version != ex_list_version(i)) changed = true;
+    if (i == EX_ORIGIN_LIST) {
+        if (list->origin_version != ex_list_version(i)) changed = true;
+        // A row can also depend on state outside its record. For example,
+        // a new draft enables Rename without touching the collection.
+        if (!changed) {
+            for (int row = list->first; row < list->end; ++row) {
+                GtkWidget *item = g_hash_table_lookup(list->items, GINT_TO_POINTER(row));
+                if (item && ex_list_bind(i, row)) projected_record(i, row, item);
+            }
+            ex_list_bind(i, -1);
+        }
+    }
 #endif
     if (changed) {
         list->count = ex_list_count(i);

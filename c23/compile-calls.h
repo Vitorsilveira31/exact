@@ -83,6 +83,7 @@ static char *forward(char *id, bool arguments) {
     if (n >= MAX_LINES) fail("too many action references");
     forwards[n].name = id;
     forwards[n].caller = current_action;
+    if (origin.name && current_action) origin_step(WRITE_CALL,n);
     char *args = "";
     if (arguments && !take(")")) {
         do {
@@ -110,6 +111,26 @@ static void resolve_calls(int first) {
         forwards[j].callee = a;
         action_link(forwards[j].caller,a);
     }
+}
+static int origin_bound(int path) {
+    if (!path) return 0;
+    WriteStep *s=&origin_steps[path];
+    if (s->bound>=0) return s->bound;
+    if (s->bound==-2) fail("recursive collection write path");
+    s->bound=-2;
+    int n=origin_bound(s->before);
+    switch (s->op) {
+        case WRITE_ROW: ++n; break;
+        case WRITE_CALL: n+=origin_bound(forwards[s->arg].callee->write_path); break;
+        case WRITE_CALLBACK: n+=origin_bound(actions[s->arg].write_path); break;
+        case WRITE_CHOICE: {
+            int other=origin_bound(s->arg);
+            if (other>n) n=other;
+            break;
+        }
+    }
+    if (n>8) fail("lower-collection-write-limit: expected at most eight writes on one path");
+    return s->bound=n;
 }
 static void check_web_actions(void) {
     resolve_calls(0);
@@ -170,8 +191,10 @@ static void match_statement(int level) {
     record_look=previous;
     look_scope=outer;
     int arm = block(level), saved = bound;
+    OriginBranches branches={.start=origin.path};
     bool first = true;
     while (indent == arm) {
+        origin_branch(&branches,false);
         char *condition = match_pattern(&m, false);
         for (int i=saved;reads && i<bound;++i) {
             look_bindings[i].name=bindings[i].name;
@@ -188,5 +211,6 @@ static void match_statement(int level) {
         bound = saved;
         emit("}");
     }
+    origin_branch(&branches,true);
     match_complete(&m, false);
 }

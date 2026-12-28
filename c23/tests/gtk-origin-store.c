@@ -15,6 +15,11 @@ static char snapshot[64], staged[64];
 static double now;
 
 static void refresh(void) { ++frames; }
+static void ex_origin_generator(bool (*fresh)(char[33])) {
+    char key[33];
+    g_assert_true(fresh(key));
+    g_assert_cmpuint(strlen(key), ==, 32);
+}
 static void ex_set_time(double ms) { now = ms; }
 static int ex_origin_pending(void) { return pending; }
 static int ex_origin_open(const char *json, int length, double epoch) {

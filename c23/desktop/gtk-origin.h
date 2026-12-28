@@ -225,6 +225,7 @@ static const char *origin_try_open(void) {
     origin_store.directory = dir;
     origin_store.snapshot = snapshot;
     origin_store.uncertain = false;
+    ex_origin_generator(origin_fresh_id);
     origin_watch();
     return NULL;
 }
