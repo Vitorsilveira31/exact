@@ -9,14 +9,25 @@ import exact.android.ExactFieldHost.Companion.resolveFieldBackground
 import exact.android.ExactFieldHost.FieldBinding
 import kotlin.math.roundToInt
 
-/**
- * Shows the boxes of the editors or leaves them to the canvas, which has painted every one of them. Painted twice, a
- * translucent colour is too strong. An opaque editor over another one hides its text. A prompt has no canvas. The
- * uniform renderer gets neither the surface of a field without colours nor each colour that a pointer or an animation
- * changes.
- */
+// A prompt has no canvas. The uniform renderer lacks the default field surface and some animated and hover colours.
+private val ExactFieldHost.editorsPaintBoxes get() = canvasView == null || UNIFORM && scene.uniform.draws
+
+// An opaque stroke may have to hide text even when the canvas has already painted a translucent fill.
+internal fun ExactFieldHost.editorFill(color: Int) = if (color ushr 24 == 255 || editorsPaintBoxes) color else 0
+
+private fun ExactFieldHost.hasOpaqueBorder(binding: FieldBinding): Boolean {
+    if (binding.borderColor ushr 24 != 255) return false
+    val node = scene.nodes[binding.id] ?: return false
+    // The editor repeats the top edge and its first corner on every side.
+    return node.borderTop == node.borderRight && node.borderTop == node.borderBottom && node.borderTop == node.borderLeft &&
+        node.borderColorTop == node.borderColorRight && node.borderColorTop == node.borderColorBottom &&
+        node.borderColorTop == node.borderColorLeft && node.radiusTL == node.radiusTR &&
+        node.radiusTL == node.radiusBR && node.radiusTL == node.radiusBL && (!BORDER_PATTERNS || scene.borderPattern(node) == 0)
+}
+
+/** Only opaque parts of an overlapping editor need to cover text drawn after the canvas. */
 internal fun ExactFieldHost.showBoxes() {
-    val all = canvasView == null || UNIFORM && scene.uniform.draws
+    val all = editorsPaintBoxes
     val compare = !all && bindings.size > 1
     if (compare) for (binding in bindings.values) {
         val edit = binding.view
@@ -30,9 +41,13 @@ internal fun ExactFieldHost.showBoxes() {
     }
     for (binding in bindings.values) {
         val edit = binding.view
-        val covers = compare && edit.alpha == 1f && binding.bgColor ushr 24 == 255 &&
+        val covers = compare && edit.alpha == 1f && (binding.bgColor ushr 24 == 255 || hasOpaqueBorder(binding)) &&
             (edit.parent as? FieldScrollLayout)?.isOverAnother(edit) == true
-        edit.background?.alpha = if (all || covers) 255 else 0
+        val background = edit.background ?: continue
+        val alpha = if (all || covers) 255 else 0
+        if (background.alpha == alpha) continue
+        background.alpha = alpha
+        if (edit.drawInPort) canvasView?.invalidate()
     }
 }
 
@@ -132,7 +147,7 @@ internal fun ExactFieldHost.syncVisualStyle(
         binding.borderPx = bPx
         binding.borderColor = bColor
         edit.background = GradientDrawable().apply {
-            setColor(bg)
+            setColor(editorFill(bg))
             cornerRadius = rad
             if (bPx > 0) setStroke(bPx, bColor)
         }

@@ -18,8 +18,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /** `opacity` fades a field and what it holds. The field keeps the keyboard, as in CSS. */
 @RunWith(RobolectricTestRunner::class)
@@ -164,6 +166,18 @@ class FieldOpacityTest {
         assertTrue("The text", colours(0 until 100).size > 1)
         assertEquals("The field over it", setOf(Color.RED), colours(100 until 300))
 
+        above.bgColor = Color.TRANSPARENT
+        above.edge(Color.RED)
+        fields.sync(darkMode = false)
+        val bordered = picture(300, 40)
+        for (x in 100 until 104) for (y in 0 until 40) {
+            assertEquals("The border at $x, $y hides the text", Color.RED, bordered.getPixel(x, y))
+        }
+        above.borderLeft = 0f
+        fields.sync(darkMode = false)
+        assertEquals("The editor must not add a missing edge", 0, fields.bindings.getValue(above.id).view.background.alpha)
+        above.borderLeft = 4f
+
         // The field beneath shows through a translucent one, and each paints its colour once.
         below.text = ""
         val reference = node(3, 0, KIND_BOX).apply { x = above.x }
@@ -187,6 +201,23 @@ class FieldOpacityTest {
         scene.editableIds.add(id)
         fields.sync(darkMode = false)
         return fields.bindings.getValue(id).view
+    }
+
+    @Test fun theUniformRendererLeavesTheFieldSurfaceToTheEditor() {
+        page.addView(canvas)
+        activity.setContentView(page)
+        val field = node(1, 0, KIND_FIELD).apply { flags = FLAG_EDITABLE }
+        scene.roots = intArrayOf(field.id)
+        scene.editableIds.add(field.id)
+        fields.sync(darkMode = false)
+        val ground = fields.bindings.getValue(field.id).view.background as GradientDrawable
+        // Stand in for the native page handle only while choosing which view paints the field.
+        ReflectionHelpers.setField(scene.uniform, "view", 1L)
+        fields.showBoxes()
+        assertEquals(0xFFF1F5F9.toInt() to 255, ground.color!!.defaultColor to ground.alpha)
+        ReflectionHelpers.setField(scene.uniform, "view", 0L)
+        fields.showBoxes()
+        assertEquals(0, ground.alpha)
     }
 
     /** The box of an editor covers what only the canvas paints, such as a border on one side. */
@@ -214,7 +245,12 @@ class FieldOpacityTest {
         check("Beside the first, which is mirrored", 0, 0) { place.topMargin = 0; mirror(first) }
         check("Both mirrored", 0, 255) { mirror(second) }
         check("The canvas draws the first in its scroller", 0, 0) { page.assignPort(first, 7) }
+        shadowOf(canvas).clearWasInvalidated()
         check("Both in the scroller", 0, 255) { page.assignPort(second, 7) }
+        assertTrue("The canvas draws the new background", shadowOf(canvas).wasInvalidated())
+        shadowOf(canvas).clearWasInvalidated()
+        fields.showBoxes()
+        assertFalse("The background stayed the same", shadowOf(canvas).wasInvalidated())
         check("The scroller draws the first last", 255, 0) {
             page.assignPort(first, 0)
             page.assignPort(first, 7)

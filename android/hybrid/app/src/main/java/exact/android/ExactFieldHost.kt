@@ -479,7 +479,7 @@ internal class ExactFieldHost(
             syncGeometry(binding, node, density)
             if (KEYFRAMES && node.hasKeyframes && binding.bgColorSet && binding.bgColor != node.bgColor) {
                 binding.bgColor = node.bgColor
-                (binding.view.background as GradientDrawable).setColor(node.bgColor)
+                (binding.view.background as GradientDrawable).setColor(editorFill(node.bgColor))
             }
         }
         if (LAYOUT_MOTION && ExactPredictiveBack.ENABLED && predictiveBackFrame != null) refreshPredictiveBackTransforms()
