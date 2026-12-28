@@ -28,12 +28,12 @@ function keyframes(ex,read) {
 export function template(file,enabled) {
   let text=readFileSync('../web/src/'+file+'.js','utf8');
   for (;;) {
-    const next=text.replace(/\/\*(\w+)\{\*\/((?:(?!\/\*\w+\{\*\/)[\s\S])*?)\/\*\}else\{\*\/((?:(?!\/\*\w+\{\*\/)[\s\S])*?)\/\*\}\1\*\//g,
+    const next=text.replace(/\/\*([\w.-]+)\{\*\/((?:(?!\/\*[\w.-]+\{\*\/)[\s\S])*?)\/\*\}else\{\*\/((?:(?!\/\*[\w.-]+\{\*\/)[\s\S])*?)\/\*\}\1\*\//g,
       (_,name,yes,no)=>enabled.includes(name) ? yes : no);
     if (next===text) break;
     text=next;
   }
-  if (/\/\*\w+\{\*\//.test(text)) throw Error('Unresolved motion runtime template');
+  if (/\/\*[\w.-]+\{\*\//.test(text)) throw Error('Unresolved motion runtime template');
   return text;
 }
 

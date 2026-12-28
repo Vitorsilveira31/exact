@@ -1189,6 +1189,7 @@ static void view(int parent, int level, char *visible) {
             }
             collect_video_literal();
             n->text=as(atom(),STRING);
+            if (web_target && !player && eq(tag,"video")) collect_video_writes(n->text);
         } else if (eq(tag,"image")) {
             n->kind=EX_COLUMN;
             n->tag=tag;

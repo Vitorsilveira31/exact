@@ -203,6 +203,11 @@ export function describe(ex, read, i, roles) {
     else if (key==='multiple' || key==='document') {
       if (value==='true') attrs[key==='document' ? 'data-exact-scroll-document' : key]='';
     }
+    else if (tag==='video' && (typeof BUNDLED_VIDEO==='undefined' || BUNDLED_VIDEO) &&
+             ['startTime','endTime','playbackVisibilityThreshold','currentTime','autoplay'].includes(key))
+      attrs['data-'+key.toLowerCase()]=value;
+    else if (tag==='video' && (typeof BUNDLED_VIDEO==='undefined' || BUNDLED_VIDEO) &&
+             ['controls','playsinline','loop'].includes(key)) { if (value==='true') attrs[key]=''; }
     else if ((tag==='audio' || tag==='video') && ['paused','volume','muted','playbackRate','playback'].includes(key))
       attrs['data-'+key.toLowerCase()]=value;
     else if (key==='scrollFollowEnd') attrs['data-follow-end']=value;

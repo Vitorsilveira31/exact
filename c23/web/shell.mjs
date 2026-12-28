@@ -144,7 +144,8 @@ if (gestureStyles.has('markup')) {
     +'[data-exact-layout=i]>span>[role=none]{display:inline list-item;counter-increment:list-item 0;list-style-position:inside}'
     +'[data-exact-layout=i]>span>[role=none]::marker{font-variant-numeric:inherit}}';
 }
-const dynamic = linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const bundledVideo=!player && indices.some(i=>tag(i)==='video');
+const dynamic = bundledVideo || linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
@@ -216,6 +217,13 @@ if (grouped) css += `
 }`.replace(/\s+/g,' ');
 const offsets=offsetSource(compiled);
 let resize=offsets ? '\n'+offsets+'\n' : '';
+if (bundledVideo) {
+  // Select the upstream frame controller for a single source. Commands
+  // arrive with their target resolved by the app's ordinary id lookup.
+  resize+='\nfunction focusById(el,key,run){run(el)}\n'+
+    template('media',['media.part','media.seek','media.early','media.times'])+
+    '\naddEventListener("pagehide",e=>{if(!e.persisted)mediaDestroyAll()});\n';
+}
 if (ex.ex_wall) {
   resize+='\nfunction watchWallTime(platformSample){\n'
     +'const platformChanged=platformSample,r=document.body,hidden=false;\n'
@@ -441,7 +449,7 @@ if (ex.ex_build_page || snapshots) {
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata,
-    HEAD_DEFAULT: title, LIVE_PAGES: !!ex.ex_live_page, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player,
+    HEAD_DEFAULT: title, LIVE_PAGES: !!ex.ex_live_page, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player, BUNDLED_VIDEO: bundledVideo,
     SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: opening ? null : wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
     SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
@@ -464,11 +472,11 @@ if (ex.ex_build_page || snapshots) {
   }
   // A streamed reply may follow the session. Do not wait for the
   // parser to finish before activating the first controls.
-  if (opening) markup=(await import('./opening.mjs')).openingScript(wasm,binding)+
+  if (opening || bundledVideo) markup=(opening ? (await import('./opening.mjs')).openingScript(wasm,binding) : '')+
     '<script>(async()=>{'+script+'})()</script>';
   else markup = '<script type="module">' + script + '</script>';
 }
-const initialPage=(ex.ex_viewport_contrast || (liveGround && paint && !sources && !ex.ex_live_page)) && !policy;
+const initialPage=(bundledVideo || ex.ex_viewport_contrast || (liveGround && paint && !sources && !ex.ex_live_page)) && !policy;
 function initialMarkup() {
   const parts = [];
   for (const i of indices) {
@@ -478,6 +486,12 @@ function initialMarkup() {
     const part = node.markup==='markdown' ? {...node,text:'',children:markdownNodes(node.text)} : { ...node, children: [] };
     if (early && ex.ex_pressable(i) && node.name!=='a') part.attrs['data-exact-control']=i;
     if ((early || !dynamic) && tag(i)==='image') initialImage(part,read(ex.ex_icon(i))||read(ex.ex_text(i)),symbols);
+    if (bundledVideo && tag(i)==='video' && ex.ex_asset_size(i)) {
+      const data=Buffer.from(ex.memory.buffer,ex.ex_asset_data(i),ex.ex_asset_size(i));
+      part.attrs.src='data:video/mp4;base64,'+data.toString('base64');
+      part.attrs['data-exact-video']=i;
+      if (part.attrs['data-muted']==='true') part.attrs.muted='';
+    }
     if (parent >= 0) parts[parent].children.push(part);
     parts[i] = part;
   }

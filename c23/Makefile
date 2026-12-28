@@ -57,7 +57,7 @@ build/web/index.html: $(wildcard $(dir $(APP))*.json)
 build/web/index.html: $(wildcard $(dir $(APP))modules/*/web/*.mjs)
 build/web/index.html: $(wildcard ../web/src/wall-events.js ../web/src/utc-offset-at.js)
 build/web/index.html: ../web/src/tab-recovery.js ../web/src/tab-keys.js ../web/src/grid-keys.js ../web/src/press-keys.js
-build/web/index.html: ../web/src/atom-press.js
+build/web/index.html: ../web/src/atom-press.js ../web/src/media.js
 build/web/index.html: ../web/src/intersect.js ../web/src/layout-pan.js ../web/src/press-haptic.js ../web/src/height-drag.js ../web/src/motion-runtime.js
 web-file: build/web/index.html
 	cp build/web/index.html build/exact.html
@@ -274,6 +274,11 @@ compare-web-controls:
 	$(BUN) tests/local-read.mjs --compare
 	$(BUN) tests/route-icons.mjs --compare
 	$(BUN) tests/live-replies.mjs --compare
+	$(BUN) tests/video-part-frames.mjs
+
+.PHONY: test-web-video
+test-web-video:
+	$(BUN) tests/video-parts.mjs
 
 compare-web-frames:
 	$(BUN) tests/first-frames.mjs

@@ -1,7 +1,7 @@
 // Media decoding lives in the host. Playback events update the same model
 // as button presses, derived time labels, source selection and timers.
 static bool has_video, has_remote, has_submit, default_button;
-static bool media_attr(Node *n, const char *key) {
+static bool media_attr(Node *n, char *key) {
     if (eq(key, "submit")) {
         if (n->kind != EX_INPUT || n->submit) fail("expected one submit handler on an input");
         need("=");
@@ -10,6 +10,18 @@ static bool media_attr(Node *n, const char *key) {
         return true;
     }
     if (!n->tag || (!eq(n->tag, "video") && !eq(n->tag,"audio"))) return false;
+    if (web_target && !player && eq(n->tag,"video") &&
+        (eq(key,"startTime") || eq(key,"endTime") || eq(key,"playbackVisibilityThreshold"))) {
+        for (int j = 0; j < n->style_count; ++j)
+            if (eq(n->styles[j].key, key)) fail("duplicate property '%s'", key);
+        if (n->style_count == 64) fail("too many video properties");
+        need("=");
+        char *value=as(atom(), NUMBER);
+        int j=n->style_count++;
+        n->styles[j].key=key;
+        n->styles[j].value=format("decimal(%s,%s)",buffer(),value);
+        return true;
+    }
     static const char *events[] = {"play",       "pause",          "error",
                                    "timeupdate", "durationchange", "fullscreenchange","loadedmetadata","ended","ratechange"};
     for (int j = 0; j < 9; ++j) {

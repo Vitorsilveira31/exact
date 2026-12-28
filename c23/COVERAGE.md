@@ -423,6 +423,14 @@ page or explicitly over Reconnect on both sides. The C23 test also checks
 [six stream endings](tests/stream-end.mjs) from the original browser
 suite, including a rejected action and refresh with no new message.
 
+With the three bundled MP4s, the [video part fixture](../web/tests/fixtures/video-part)
+matched [seven decoded frames](tests/video-part-frames.mjs) byte for byte.
+The [C23 publisher wrapper](tests/video-parts.mjs) ran the original
+15 playback tests in Chromium. These exercise playback ranges, seeking,
+file changes, visibility and autoplay. Run `make -s -C c23 test-web-video`
+separately from other builds. The first case missed frames in one run
+under load. All 15 passed on rerun with the same assertions.
+
 **Startup.** A separate audit built HTML and unoptimized Wasm for all
 **223** shared cases. All 223 modules instantiated and returned a ready,
 nonempty tree after `ex_init`. This checks startup before the browser

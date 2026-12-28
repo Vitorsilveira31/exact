@@ -88,6 +88,18 @@ static void state_decl(void) {
 typedef struct { const Binding *state; int line; } ActionWrite;
 static ActionWrite action_writes[MAX_LINES];
 static int write_count;
+// Defer opening a string assigned by an action until it is actually used
+// as a video source. Other strings named assets/... remain ordinary data.
+static struct VideoWrite { char *state, *literal; } video_writes[MAX_LINES];
+static int video_write_count;
+static void collect_video_writes(const char *state) {
+    char *saved=p;
+    for (int j=0; j<video_write_count; ++j) if (eq(video_writes[j].state,state)) {
+        p=video_writes[j].literal;
+        collect_video_literal();
+    }
+    p=saved;
+}
 static void check_action_read(const Binding *b) {
     if (!write_count) return;
     int i=(int)(b-bindings);
@@ -297,6 +309,13 @@ static void body(int parent) {
             Binding *b = lookup(id);
             if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
             need("=");
+            if (web_target && b->value.type==STRING) {
+                space();
+                if (!strncmp(p,"\"assets/",8)) {
+                    if (video_write_count==MAX_LINES) fail("too many media sources");
+                    video_writes[video_write_count++]=(struct VideoWrite){b->value.code,p};
+                }
+            }
             int snapshot=saved_router(b);
             if (snapshot>=0) {
                 need(router);

@@ -1,3 +1,4 @@
+import { updateVideo } from './video.js';
 import { symbolParts } from './symbols.js';
 import { ground } from './ground.js';
 import { atomMarkdown } from './atoms.js';
@@ -27,9 +28,9 @@ if (LOCALIZED) {
   document.documentElement.lang = read(ex.ex_language_tag());
 }
 if (!OPENING) ex.ex_init();
-const firstPage=(CONTRAST || ROOT_SNAPSHOT || EARLY_IMAGES) && document.querySelector('[data-exact-initial]');
+const firstPage=(BUNDLED_VIDEO || CONTRAST || ROOT_SNAPSHOT || EARLY_IMAGES) && document.querySelector('[data-exact-initial]');
 const held=EARLY_IMAGES && firstPage?.takePresses?.();
-if (firstPage) firstPage.remove();
+if (firstPage && !BUNDLED_VIDEO) firstPage.remove();
 let retired=EARLY_IMAGES && held?.length ? new Set() : null;
 if (WATCH_VIEWPORT) {
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
@@ -189,11 +190,12 @@ function mount(i, previous) {
   const parent = items[ex.ex_parent(i)]?.el || document.body;
   const glyph = tag !== 'image' && read(ex.ex_icon(i));
   const sheet = SHEETS && attrs.navigationpresentation === 'modal';
-  const el = CALTRAIN && tag==='canvas' ? document.createElement('div') :
+  const initial=BUNDLED_VIDEO && tag==='video' && !previous && firstPage?.querySelector('[data-exact-video="'+i+'"]');
+  const el = initial || (CALTRAIN && tag==='canvas' ? document.createElement('div') :
     FIELDBOOK && attrs['data-testid']==='markdown-preview' ? document.createElement('div') :
     sheet ? document.createElement('dialog') :
     tag === 'image' && name === 'svg' ? icon(read(ex.ex_icon(i)) || read(ex.ex_text(i))) :
-    ex.ex_svg(i) ? document.createElementNS(ns, name) : document.createElement(name);
+    ex.ex_svg(i) ? document.createElementNS(ns, name) : document.createElement(name));
   if (glyph) el.append(icon(glyph));
   if (tag === 'image' && attrs['aria-label']) el.removeAttribute('aria-hidden');
   if (STACK_FRAMES) routes.attach(i,el);
@@ -360,6 +362,7 @@ function mount(i, previous) {
   // Browsers collect autofocus candidates when they enter the document.
   if ('autofocus' in attrs && ex.ex_visible(i)) el.setAttribute('autofocus','');
   if ((QUERY_ROUTES || ALTERNATE_IMAGES) && previous) previous.replaceWith(el);
+  else if (initial && parent.moveBefore) parent.moveBefore(el,null);
   else parent.append(el);
   if (CALTRAIN) rail.attach(i,el,tag,attrs);
   if (DUO) duo.attach(i,el,tag,attrs);
@@ -381,6 +384,7 @@ function mount(i, previous) {
   return end || i+1;
 }
 for (let i=0; i<ex.ex_count();) i=mount(i);
+if (BUNDLED_VIDEO && firstPage) firstPage.remove();
 
 // A keyed stack reuses its compiled template. On a new visit replace the
 // actual pane and its descendants, including their native control state.
@@ -597,6 +601,7 @@ function refresh(link=false) {
       item.restoreFocus=false;
       el.focus({preventScroll:true});
     }
+    if (BUNDLED_VIDEO && name==='video') updateVideo(ex,read,write,refresh,i,item);
     if (PLAYER && (name==='audio' || name==='video')) player.media(i,item);
     if (SHOP && item.updateShop) item.updateShop();
     if (STOCK) stock.render(el,i,attrs);
@@ -640,8 +645,9 @@ function refresh(link=false) {
   if (CAPTURE) capture();
   if (SENTRY) report();
   if (PANES) panes.commands();
-  if (CONTROL_COMMANDS) deliverCommands(ex,read,document,items);
-  else {
+  if (BUNDLED_VIDEO) mediaSyncAll();
+  if (CONTROL_COMMANDS || BUNDLED_VIDEO) deliverCommands(ex,read,document,items);
+  if (!CONTROL_COMMANDS) {
     if (WINDOW_FOCUS && ex.ex_take_focus()) window.focus();
     if (FOCUS_TARGET) {
       const id=read(ex.ex_take_focus_id());

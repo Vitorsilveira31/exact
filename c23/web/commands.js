@@ -69,7 +69,10 @@ export function deliverCommands(ex,read,doc,items) {
   for (let kind; (kind=read(ex.ex_effect_kind()));) {
     const args=JSON.parse(read(ex.ex_effect_args()));
     ex.ex_effect_pop();
-    if (kind==='focus') {
+    if (typeof BUNDLED_VIDEO!=='undefined' && BUNDLED_VIDEO && kind==='fastSeek') {
+      const hit=target(ex,read,doc,items,args);
+      if (hit) mediaSeek([hit.el,args.seconds]);
+    } else if (kind==='focus') {
       if (args.id===undefined) doc.defaultView?.focus();
       else focusTarget(ex,read,doc,items,args.id);
     } else if (kind==='blur') {
