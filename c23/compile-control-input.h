@@ -1,3 +1,32 @@
+// Contract booleans use different words for autocorrection and writing
+// suggestions. Preserve strings verbatim, including a dynamic setting.
+static bool field_hint(Node *n, char *key) {
+    bool correct=eq(key,"autocorrect");
+    if (!correct && !eq(key,"writingsuggestions")) return false;
+    if (!correct && !web_target) fail("host does not admit writingsuggestions");
+    if (style_value(n,key)) fail("duplicate property '%s'",key);
+    need("=");
+    Expr x=atom();
+    if (x.type==BOOL)
+        put_style(n,key,format(correct ? "(%s?\"on\":\"off\")" : "(%s?\"true\":\"false\")",x.code));
+    else {
+        char *code=as(x,STRING), literal[CAP];
+        if (!correct && decoded_bytes(code,literal) && !eq(literal,"true") && !eq(literal,"false"))
+            fail("lower-attr-value: writingsuggestions takes true or false");
+        put_style(n,key,code);
+    }
+    return true;
+}
+
+static void check_writing_suggestions(const Node *n) {
+    if (!style_value(n,"writingsuggestions")) return;
+    const char *type=style_value(n,"type");
+    if (n->kind!=EX_INPUT || (type &&
+        (eq(type,"\"range\"") || eq(type,"\"file\"") || eq(type,"\"date\"") ||
+         eq(type,"\"time\"") || eq(type,"\"datetime-local\""))))
+        fail("lower-attr-tag: writingsuggestions belongs on a text input or textarea");
+}
+
 // A select conveys the printed ID. Retain its entity while parsing its
 // options, even if change precedes value or the option is in an optgroup.
 static char *choice_value(Node *n, Expr value) {

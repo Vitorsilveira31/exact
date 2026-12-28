@@ -42,6 +42,20 @@ local reporter. A Contract needs both the `local/reporter` package and
 `startReporting()` to enable it. The C23 adapter sends events only to
 `127.0.0.1:48761`. The other 38 originals build without it.
 
+### Input fields
+
+The original [password field](../host/windows/tests/password.contract)
+and a [dynamic field](tests/input-hints.contract) exercise masking across
+Web, Linux and Android. The latter switches between a password and visible
+text with the phone keyboard requested. Both states retain the draft.
+Android also checks the selection and requests no personalized keyboard
+learning while masked. GTK 3 lacks the extra private hint available in GTK 4.
+
+The [Web tests](tests/input-hints.mjs) cover live `autocorrect` settings
+and the original [writing suggestions fixture](../web/tests/support/writing-suggestions.mjs).
+Both publishers passed the same four Chromium scenarios. Linux and Android
+reject `writingsuggestions`, as their upstream hosts do.
+
 ### Additional Web sources
 
 The C23 compiler accepts the same 223 sources as Rust in the

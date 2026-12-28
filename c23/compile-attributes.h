@@ -833,7 +833,7 @@ static void attrs(Node *n) {
             n->delete_call=handler(PRESS);
             continue;
         }
-        if (release_attr(n,k) || map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
+        if (field_hint(n,k) || release_attr(n,k) || map_property(n,k) || media_attr(n,k) || pointer_attr(n,k) || style_attr(n,k)) continue;
         int key = 0;
         while (keys[key] && !eq(keys[key], k))
             ++key;
@@ -1399,6 +1399,7 @@ static void disabled_look(Node *n) {
 }
 static void check_attrs(Node *n) {
     apply_class(n);
+    check_writing_suggestions(n);
     if (n->pan_event) check_pan_release(n,style_value(n,"gesture"));
     check_box_edges(n);
     if (web_target) check_link_atoms(n);

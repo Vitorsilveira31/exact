@@ -200,7 +200,7 @@ export function describe(ex, read, i, roles) {
     }
     if (name==='select' && key==='option-lines') continue;
     if (name==='optgroup' && key==='label') attrs.label=value;
-    else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
+    else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize','autocorrect','writingsuggestions',
       'list','rowspan','colspan','enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','closedby','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
     else if (name==='a' && (key==='target' || key==='rel')) attrs[key]=value;

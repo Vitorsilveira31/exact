@@ -79,6 +79,19 @@ class Imports(unittest.TestCase):
         self.generate(app.replace('on ? ', '"ok" == "ok" ? '), "--web")
         self.generate(app.replace("density=compact", r"density=\u0063ompact"), "--web")
 
+    def test_writing_suggestions(self):
+        def view(node):
+            return f'component App:\n  view:\n    {node}\n'
+
+        source = view('input writingsuggestions=false aria-label="Name"')
+        self.generate(source, "--web")
+        for target in ("linux", "android"):
+            self.generate(source, "--check", target, refusal="writingsuggestions")
+        self.generate(source.replace("false", '"maybe"'), "--web", refusal="lower-attr-value")
+        for node in ('text "Name"', 'input type="checkbox"', 'input type="date"', 'input type="range"'):
+            with self.subTest(node=node):
+                self.generate(view(node + " writingsuggestions=true"), "--web", refusal="lower-attr-tag")
+
     def test_length_aliases(self):
         fixture = c23.parent / "engine/core-products/fixtures/length-alias"
         app = (fixture / "app.contract").read_text()

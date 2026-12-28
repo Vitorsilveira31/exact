@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {pageGround} from './page-ground.mjs';
 import {logicalBox} from './logical-box.mjs';
+import {inputHints} from './input-hints.mjs';
 import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
@@ -51,6 +52,7 @@ async function run(path, check, source) {
   }
 }
 try {
+  await inputHints(run);
   await pageGround(browser);
   await logicalBox(browser);
   for (const path of ['turn','turn-startup/8','turn-startup/64']) {
