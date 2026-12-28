@@ -15,7 +15,7 @@ static void keep_state(char *id, char *target, Type t, bool typed, char *initial
     // buffer. Store the element kind alongside the persistence schema.
     bool flags=t==BOOLS || (typed && declared_flags);
     if (t==BOOLS) t=NUMBERS;
-    int bound = typed ? declared_limit : t & ARRAY ? -1 : t == NUMBERS || t == LIST ? EX_ROWS : 0;
+    int bound = typed ? declared_limit : t & ARRAY ? -1 : t == NUMBERS || text_list(t) ? EX_ROWS : 0;
     bool infer = !typed && t == OPEN_OPTION && eq(initial, "NULL");
     persisted[persisted_count++] = (struct Persisted){id, target, t, bound, flags, infer};
 }
@@ -63,10 +63,12 @@ static char *persist_type(const char *name, Type t, int bound, bool flags, int l
     if (level >= JSON_DEPTH - 2) fail("persisted value '%s' is too deep", name);
     Type base = (Type)(t & ~(OPTIONAL | ARRAY));
     if (enum_for(base)) fail("cannot persist a tagged enum; keep a string enum instead");
-    if (base == LIST || base == NUMBERS || (t & ARRAY)) {
+    if (text_list(base) || base == NUMBERS || (t & ARRAY)) {
         if (!bound) bound = t & ARRAY ? -1 : EX_ROWS;
     } else bound = 0;
-    bool text = stored_text(base) || base == LIST;
+    // The element type determines both the tuple signature and wire kind.
+    if (text_list(base)) base = list_item(base);
+    bool text = stored_text(base);
     bool boolean = base == BOOL || (base == NUMBERS && flags);
     bool record = base >= RECORD;
     if (!text && !boolean && !record && base != NUMBER && base != NUMBERS)

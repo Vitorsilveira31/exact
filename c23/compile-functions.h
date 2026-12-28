@@ -56,7 +56,7 @@ static bool matrix_type(Type t) { return t==MATRIX || t==TEXT_ROWS; }
 static char *row_field(Expr x) {
     if (builder_count>=256) fail("too many nested lists");
     int slot=builder_count++;
-    if (x.type==LIST) return format("strings_field(NULL,&objects[%d],%s)",slot,x.code);
+    if (text_list(x.type)) return format("strings_field(NULL,&objects[%d],%s)",slot,x.code);
     return format("numbers_field(NULL,&objects[%d],%s,0)",slot,as(x,NUMBERS));
 }
 static Expr map_records(Expr source, Expr value, NumericMap *map) {
@@ -76,7 +76,7 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
         result=value.type|ARRAY;
     }
     int id=numeric_count;
-    bool range=source.type==RANGE, records=(source.type&ARRAY) || matrix_type(source.type), strings=source.type==LIST;
+    bool range=source.type==RANGE, records=(source.type&ARRAY) || matrix_type(source.type), strings=text_list(source.type);
     const char *param=range?"double":ctype_name(source.type);
     const char *size=range?"record_range(xs)":records?"json_count(xs)":strings?"xs->count":"xs.count";
     add_numeric_helper(format(
@@ -177,6 +177,13 @@ static Expr map_numbers(Expr source) {
         }
         return (Expr){NUMBERS, format("project%d(%s%s)", k, source.code, map.args)};
     }
+    if (id_type(value.type)) {
+        add_numeric_helper(format(
+            "static const List *project%d(List *out,%s%s){out->count=0;%s"
+            "for(int i=0;i<xs.count && !overflow;++i)list_push(out,%s);return out;}",
+            k,input,map.params,range ? "Numbers xs=number_range(count);" : "",value.code));
+        return (Expr){text_list_of(value.type),format("project%d(%s,%s%s)",k,list_buffer(),source.code,map.args)};
+    }
     char *body = as(value, STRING);
     // A direct .join can stream into a single text buffer. Otherwise
     // retain each string before the callback reuses its scratch space.
@@ -214,7 +221,7 @@ static Expr map_numbers(Expr source) {
 // Evaluate each key once. A text key may use a scratch buffer shared by
 // every iteration, so retain its bytes until the order has been computed.
 static Expr sort_items(Expr source, Expr key, char *params, char *args, bool desc) {
-    bool records=source.type&ARRAY, strings=source.type==LIST;
+    bool records=source.type&ARRAY, strings=text_list(source.type);
     int id=numeric_count;
     if (records) ordered_type[source.type&~ARRAY]=true;
     char *key_setup, *project, *keys;
@@ -246,11 +253,11 @@ static Expr sort_items(Expr source, Expr key, char *params, char *args, bool des
 // Capture parameters like numeric maps, including outer callback variables.
 // A scalar map produces a typed list. A later join/length/filter consumes it.
 static Expr sequence_callback(Expr source, bool filter, bool sort) {
-    bool records=source.type&ARRAY, strings=source.type==LIST;
+    bool records=source.type&ARRAY, strings=text_list(source.type);
     bool matrix=matrix_type(source.type);
     if (matrix) records=true;
     Type element=matrix ? (source.type==MATRIX ? NUMBERS : LIST) :
-                 records ? source.type&~ARRAY : strings ? STRING : source.type==BOOLS ? BOOL : NUMBER;
+                 records ? source.type&~ARRAY : strings ? list_item(source.type) : source.type==BOOLS ? BOOL : NUMBER;
     if (!sort) need("(");
     bool pair=take("(");
     char *item=name(), *index=pair && take(",") ? name() : NULL;
@@ -309,21 +316,25 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
             "if(out.count==1)out.first=v;else v[-1].next=v;}return &out;}",id,params,loop,test));
         return (Expr){source.type,format("collect%d(%s)",id,args)};
     }
-    char *body=as(value,STRING);
+    char *body=key_text(value);
     add_numeric_helper(format(
         "static const List *collect%d(List *out,%s){out->count=0;%s%s"
         "if(out->count==LIST_ROWS){overflow=1;break;}"
         "list_push(out,%s);}return out;}",id,params,loop,test,body));
-    return (Expr){LIST,format("collect%d(%s,%s)",id,list_buffer(),args)};
+    return (Expr){text_list_of(value.type),format("collect%d(%s,%s)",id,list_buffer(),args)};
 }
 static Expr project_items(Expr source, bool filter) {
     return sequence_callback(source,filter,false);
 }
 // Contract's parser lowers these methods to filter/first, map/includes
 // and a bounded concatenation. Keep the receiver and item single-use.
+static char *lookup_item(Expr value, Type item) {
+    if (id_type(item) && value.type!=item) fail("type-argument: expected %s",id_label(item));
+    return as(value,item);
+}
 static bool scalar_method(Expr *x) {
-    if (x->type!=LIST && x->type!=NUMBERS && x->type!=BOOLS) return false;
-    Type item=x->type==LIST ? STRING : x->type==NUMBERS ? NUMBER : BOOL;
+    if (!text_list(x->type) && x->type!=NUMBERS && x->type!=BOOLS) return false;
+    Type item=text_list(x->type) ? list_item(x->type) : x->type==NUMBERS ? NUMBER : BOOL;
     bool every=take("every");
     if (every || take("some")) {
         Expr tests=project_items(*x,false);
@@ -335,7 +346,7 @@ static bool scalar_method(Expr *x) {
         Expr matches=project_items(*x,true);
         if (builder_count==256) fail("too many array projections");
         char *slot=format("&objects[%d].root",builder_count++);
-        *x=(Expr){OPTIONAL|item,item==STRING ? format("list_at(%s,%s,0)",slot,matches.code)
+        *x=(Expr){OPTIONAL|item,stored_text(item) ? format("list_at(%s,%s,0)",slot,matches.code)
                                                 : format("number_at(%s,%s,0,%d)",slot,matches.code,item==BOOL)};
         return true;
     }
@@ -352,13 +363,28 @@ static bool scalar_method(Expr *x) {
         if (n<INT_MAX) cap=(int)n;
     }
     need(")");
-    if (item==STRING)
-        x->code=format("edit_list(%s,%s,%s,%d,%d,%d)",list_buffer(),x->code,as(arg,item),cap,append,toggle);
-    else x->code=format("edit_numbers(%s,%s,%d,%d,%d)",x->code,as(arg,item),cap,append,toggle);
+    if (stored_text(item)) {
+        if (!toggle && open_list(*x) && id_type(arg.type)) item=arg.type;
+        if (!toggle) item=joined_id(item,arg.type);
+        char *value=toggle ? lookup_item(arg,item) : as(arg,item);
+        x->type=text_list_of(item);
+        x->code=format("edit_list(%s,%s,%s,%d,%d,%d)",list_buffer(),x->code,value,cap,append,toggle);
+    } else x->code=format("edit_numbers(%s,%s,%d,%d,%d)",x->code,as(arg,item),cap,append,toggle);
     return true;
 }
+static Expr concat_text_lists(Expr x, Expr rhs) {
+    bool left=open_list(x), right=open_list(rhs);
+    if (left && id_list(rhs.type)) x.type=rhs.type;
+    if (right && id_list(x.type)) rhs.type=x.type;
+    x.type=joined_id(x.type,rhs.type);
+    x.code=format("concat_list(%s,%s,%s)",list_buffer(),x.code,as(rhs,x.type));
+    if (left && right) track_list(x,NULL,0,true);
+    return x;
+}
 static Expr typed_empty(Expr x, Type expected) {
-    if (x.type==LIST && !strncmp(x.code,"literal_list(",13) && strstr(x.code,"(const char *[]){0})")) {
+    if (empty_literal(x)) {
+        if (empty_for(x,expected)) return (Expr){expected,x.code};
+        if (x.type!=LIST) return x;
         if ((expected&ARRAY) && !(expected&OPTIONAL)) return (Expr){expected,"&empty_records"};
         if (expected==NUMBERS || expected==BOOLS) return (Expr){expected,"((Numbers){0})"};
     }
@@ -550,7 +576,7 @@ static Expr call(char *id) {
     if (eq(id,"sortBy")) {
         Expr list=expression(0);
         if (!files_app && !chat_history && !player) {
-            if (list.type!=NUMBERS && list.type!=LIST && !(list.type&ARRAY && !(list.type&OPTIONAL)))
+            if (list.type!=NUMBERS && !text_list(list.type) && !(list.type&ARRAY && !(list.type&OPTIONAL)))
                 fail("sortBy expects a list");
             need(",");
             return sequence_callback(list,false,true);
@@ -619,11 +645,11 @@ static Expr call(char *id) {
     }
     if (eq(id,"first")) {
         Expr list=expression(0);
-        if (list.type==NUMBERS || list.type==BOOLS || list.type==LIST) {
+        if (list.type==NUMBERS || list.type==BOOLS || text_list(list.type)) {
             need(")");
             if (builder_count==256) fail("too many array projections");
-            if (list.type==LIST)
-                return (Expr){OPTIONAL|STRING,format("list_at(&objects[%d].root,%s,0)",builder_count++,list.code)};
+            if (text_list(list.type))
+                return (Expr){OPTIONAL|list_item(list.type),format("list_at(&objects[%d].root,%s,0)",builder_count++,list.code)};
             return (Expr){OPTIONAL|(list.type==BOOLS?BOOL:NUMBER),
                 format("number_at(&objects[%d].root,%s,0,%d)",builder_count++,list.code,list.type==BOOLS)};
         }
@@ -838,7 +864,7 @@ static Expr call(char *id) {
     line = f->line;
     Expr result = function_result(f->result);
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
-    if (vocabulary(f->result) || id_type(f->result&~OPTIONAL)) result.type = f->result;
+    if (vocabulary(f->result) || id_value(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);
     if (property_path) {
         record_look = caller_reads;

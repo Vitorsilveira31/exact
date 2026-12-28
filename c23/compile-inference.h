@@ -37,6 +37,67 @@ static void skip_inference_literal(void) {
     if (*p) ++p;
 }
 
+// A derive may use an empty state before the action supplying its
+// first item. Inspect simple, unambiguous writes without generating C.
+// More complex expressions are constrained at the assignment itself.
+static Type incoming_item(void) {
+    space();
+    if (!take("parseId")) return view_reference(NULL,0);
+    Type t=read_id();
+    if (!take("(")) return OPEN_VALUE;
+    int nesting=1;
+    while (nesting && !end()) {
+        if (*p=='"' || *p==96) { skip_inference_literal(); continue; }
+        if (*p=='(') ++nesting;
+        if (*p==')') --nesting;
+        ++p;
+    }
+    return nesting ? OPEN_VALUE : t;
+}
+
+static Type incoming_list(const char *id) {
+    bool call=take(id);
+    if (call && !take(".")) return OPEN_VALUE;
+    if (call && (take("append") || take("prepend"))) {
+        if (!take("(")) return OPEN_VALUE;
+        Type t=incoming_item();
+        return id_type(t) && take(")") && end() ? text_list_of(t) : OPEN_VALUE;
+    }
+    if (call && !(take("concat") && take("("))) return OPEN_VALUE;
+    if (!take("[")) {
+        Type t=view_reference(NULL,0);
+        return id_list(t) && (!call || take(")")) && end() ? t : OPEN_VALUE;
+    }
+    Type t=incoming_item();
+    if (!id_type(t)) return OPEN_VALUE;
+    while (take(",")) {
+        Type u=incoming_item();
+        if (!same_entity(t,u)) return OPEN_VALUE;
+        t=joined_id(t,u);
+    }
+    return take("]") && (!call || take(")")) && end() ? text_list_of(t) : OPEN_VALUE;
+}
+
+static Type initial_list_type(const char *id) {
+    char *saved=p, *after=cursor;
+    int at=line, level=indent;
+    Type inferred=OPEN_VALUE;
+    bool in_action=false;
+    for (skip_line(); indent>=level; skip_line()) {
+        if (indent==level) in_action=take("action");
+        else if (in_action && take(id) && take("=")) {
+            if (take("[]") && end()) continue;
+            inferred=incoming_list(id);
+            break;
+        }
+    }
+    p=saved;
+    cursor=after;
+    line=at;
+    indent=level;
+    return inferred;
+}
+
 static Type view_argument_type(int level, const char *action) {
     while (indent>=level && !(indent==level && take("view"))) skip_line();
     if (indent<level) return OPEN_VALUE;
@@ -61,7 +122,7 @@ static Type view_argument_type(int level, const char *action) {
             char *id=name();
             if (!take("in")) continue;
             Type t=view_reference(locals,size);
-            Type element=t&ARRAY ? t&~ARRAY : t==LIST ? STRING : t==NUMBERS ? NUMBER : OPEN_VALUE;
+            Type element=t&ARRAY ? t&~ARRAY : text_list(t) ? list_item(t) : t==NUMBERS ? NUMBER : OPEN_VALUE;
             locals[size++]=(InferenceScope){indent,id,element};
             continue;
         }

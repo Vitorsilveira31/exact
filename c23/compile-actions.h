@@ -20,12 +20,14 @@ static bool uses_generic_host(void) {
 static int presentation_commands;
 static int state_number_limit[MAX_LINES];
 static bool editing_rows, editing_state[MAX_LINES];
+static Type initial_list_type(const char *id);
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
     small_state[states]=sheet_app && (eq(id,"revisions") || eq(id,"origin"));
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
+    int capacity=typed ? declared_limit : 0;
     if(typed && take("?")) t|=OPTIONAL;
     if (t==NUMBERS) {
         state_number_limit[states]=declared_limit;
@@ -58,9 +60,15 @@ static void state_decl(void) {
         collect_video_literal();
         e = expression(0);
     }
-    if (typed && (t==NUMBERS || t==BOOLS)) e=typed_empty(e,t);
+    if (typed && (t==NUMBERS || t==BOOLS || id_list(t))) e=typed_empty(e,t);
     if (typed && t==NUMBERS && e.type==RANGE) e=typed_argument(e,t);
     if (typed) as(e, t);
+    bool open=!typed && e.type==LIST && empty_literal(e);
+    if (open) {
+        Type inferred=initial_list_type(id);
+        if (id_list(inferred)) { e.type=inferred; open=false; }
+    }
+    if (id_list(t)) check_list_length(e,capacity,"type-state-initializer");
     if (!typed && e.type == OPTIONAL && eq(e.code, "NULL"))
         e.type = caltrain ? STRING | OPTIONAL : OPEN_OPTION;
     Type binding_type = typed ? t : e.type;
@@ -81,6 +89,7 @@ static void state_decl(void) {
         return;
     }
     if (stored_text(e.type)) e.type = STRING;
+    if (id_list(e.type)) e.type = LIST;
     if (e.type > LIST && e.type!=NUMBERS && e.type!=BOOLS && e.type!=RANGE) fail("unsupported state type");
     field[states] = format("%s %s%s;",
                            e.type == STRING ? "char"
@@ -89,6 +98,8 @@ static void state_decl(void) {
                            key, e.type == STRING ? "[CAP]" : "");
     init[states++] = assign(target, e);
     bind(id, (Expr){binding_type, e.type == LIST ? format("&%s", target) : target}, true);
+    if (open || (id_list(t) && capacity<EX_ROWS))
+        track_list(bindings[bound-1].value,id,open ? 0 : capacity,open);
     if (binding_type==NUMBERS || binding_type==BOOLS || binding_type==RANGE)
         bindings[bound-1].number_extent=typed ? state_number_limit[states-1] : number_extent;
     next();
@@ -346,7 +357,9 @@ static void body(int parent) {
             bool patch = false;
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
                        (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
-            if (b->value.type==NUMBERS || b->value.type==BOOLS) rhs=typed_empty(rhs,b->value.type);
+            constrain_list(b,rhs);
+            if (b->value.type==NUMBERS || b->value.type==BOOLS || id_list(b->value.type))
+                rhs=typed_empty(rhs,b->value.type);
             if (b->value.type==NUMBERS && rhs.type==RANGE) rhs=typed_argument(rhs,NUMBERS);
             if (rhs.type & OPTIONAL) {
                 if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
@@ -359,7 +372,7 @@ static void body(int parent) {
                 if (write_count==MAX_LINES) fail("too many state assignments");
                 action_writes[write_count++]=(ActionWrite){b,line};
             }
-            const char *key = b->value.code + strlen("model.") + (rhs.type == LIST);
+            const char *key = b->value.code + strlen("model.") + text_list(rhs.type);
             if (patch) {
                 if (small_state[atoi(key + 1)]) fail("expected a record field");
                 emit(format("pending.%s=save_patch(%s_storage,model.%s,%s);", key, key, key, rhs.code));

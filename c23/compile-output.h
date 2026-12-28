@@ -755,6 +755,7 @@ static void generate(void) {
     bool derived_guard=local_guard && (guard_sources || strncmp(guard_test,"model.s",7));
     if (local_guard && !derived_guard) emit_guard(false);
     check_persisted_bounds();
+    check_list_bounds();
     if (number_capacity>EX_ROWS) {
         for (int i=0;i<states;++i) if (state_number_limit[i])
             printf("if(model.s%d.count>%d)overflow=1;\n",i,state_number_limit[i]);

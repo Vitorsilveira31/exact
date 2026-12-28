@@ -224,9 +224,11 @@ static void shape_decl(bool object) {
     ++shape_count;
 }
 static char *list_buffer(void);
+static int builder_count;
 static Expr project(Type t, char *code) {
     if (t == NUMBERS) code=format("number_array(%s)",code);
-    if (t == LIST) code = format("json_list(%s,%s)", list_buffer(), code);
+    if (numeric_id_list(t)) code=format("record_ids(%s,%s)",list_buffer(),code);
+    else if (text_list(t)) code = format("json_list(%s,%s)", list_buffer(), code);
     if (stored_text(t)) code = format("json_text(%s)", code);
     if (t == NUMBER) code = format("json_num(%s)", code);
     if (t == BOOL) code = format("(json_num(%s)!=0)", code);
@@ -262,7 +264,7 @@ static Expr record_member(Expr obj) {
             }
             // A nested row can ask for a sibling list length without copying its strings.
             char *start=p;
-            if (s->types[i]==LIST && take(".") && take("length"))
+            if (text_list(s->types[i]) && take(".") && take("length"))
                 return (Expr){NUMBER,format("json_count(%s)",field)};
             p=start;
             Expr member=project(s->types[i],field);
@@ -345,7 +347,7 @@ static void source_at(int parent,const char *api,const char *origin) {
                 continue;
             }
             if (t!=STRING && !id_type(t) && t!=NUMBER) {
-                if (t==LIST || t==NUMBERS || (t>=RECORD && t<ARRAY)) s->payload=true;
+                if (text_list(t) || t==NUMBERS || (t>=RECORD && t<ARRAY)) s->payload=true;
                 else if (t!=BOOL && !(t&ARRAY)) fail("expected a URL or JSON value");
                 s->compound=true;
             }
@@ -370,7 +372,7 @@ static void source_at(int parent,const char *api,const char *origin) {
     if (take("?")) s->result |= OPTIONAL;
     Type base=s->result & ~(ARRAY | OPTIONAL);
     bool numeric_list=web_target && s->result==NUMBERS && open_number_list;
-    if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING && !id_type(base) && !numeric_list)
+    if (base<RECORD && base!=NUMBER && base!=BOOL && base!=STRING && !id_type(base) && !id_list(base) && !numeric_list)
         fail("expected a scalar or record result");
     int level = block(parent);
     while (indent==level && source_option(s,api)) next();
@@ -557,7 +559,11 @@ static char *request_fields(SourceDecl *s,const char *headers) {
         if (*p==')') fail("%s: argument %d is missing",s->name,k+1);
         if (k) need(",");
         // The credential-in-address check must also see POST arguments.
-        if (numeric_id(s->types[k])) {
+        if (numeric_id_list(s->types[k])) {
+            char *arg=as(source_argument(s,k),s->types[k]);
+            if (builder_count>=256) fail("too many request arrays");
+            fields=format("%sid_number_list(\"%s\",&objects[%d],%s),",fields,s->params[k],builder_count++,arg);
+        } else if (numeric_id(s->types[k])) {
             char *arg=as(source_argument(s,k),s->types[k]);
             const char *make=(s->types[k]&OPTIONAL) ? "id_option_field" : "id_number_field";
             fields=format("%s%s(\"%s\",%s),",fields,make,s->params[k],arg);
@@ -849,10 +855,11 @@ static void emit_sources(void) {
                        !!(t&OPTIONAL),s->editor[j] ? EDITOR_ROWS : base==MATRIX ? 2 : base==NUMBER_OPTIONS ? -1 : 1);
                 continue;
             }
-            const char *kind = stored_text((Type)base) || base == LIST ? "J_STRING" :
+            const char *kind = numeric_id_list(base) ? "J_NUMBER" :
+                               stored_text((Type)base) || text_list(base) ? "J_STRING" :
                                base == NUMBER ? "J_NUMBER" : base == BOOL ? "J_BOOL" : "J_OBJECT";
             printf("{\"%s\",%s,%d,%d,%s},\n", s->fields[j], kind, !!(t & OPTIONAL) || s->default_false[j],
-                   base == LIST || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");
+                   text_list(base) || (t & ARRAY), base >= RECORD ? format("shape%d", base - RECORD) : "NULL");
         }
         puts("{0}};");
     }
@@ -860,9 +867,11 @@ static void emit_sources(void) {
     for (int i = 0; i < resource_count; ++i) {
         SourceDecl *s = resources[i].source;
         Type base=numeric_id(s->result) ? NUMBER : s->result & ~(ARRAY|OPTIONAL);
+        bool array=base==NUMBERS || id_list(base) || (s->result&ARRAY);
+        if (id_list(base)) base=numeric_id_list(base) ? NUMBER : STRING;
         char *kind=stored_text(base) ? "J_STRING" : base==NUMBER || base==NUMBERS ? "J_NUMBER" : base==BOOL ? "J_BOOL" : "J_OBJECT";
         char *shape=base>=RECORD ? format("shape%d",base-RECORD) : "NULL";
-        printf("{%s,%s,%d,%s,%d,%d},\n",s->pointer,shape,base==NUMBERS || (s->result&ARRAY),
+        printf("{%s,%s,%d,%s,%d,%d},\n",s->pointer,shape,array,
                kind,!!(s->result&OPTIONAL),s->graphql!=NULL);
     }
     puts("};");

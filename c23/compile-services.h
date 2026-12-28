@@ -47,7 +47,6 @@ static void import_calendar(void) {
     editor_type = imported_shape(
         (Shape){.name = "EventEditorResult", .fields = {"action"}, .types = {STRING}, .count = 1});
 }
-static int builder_count;
 static char *object_call(char *entries, int count) {
     if (count > 24 || builder_count == 256) fail("record constructor capacity exceeded");
     return format("build_object(&objects[%d],(Json[]){%s{0}},%d)", builder_count++, entries, count);
@@ -76,7 +75,7 @@ static char *field_init(const char *key, Type t) {
         if (builder_count==256) fail("too many number arrays");
         return format("numbers_field(\"%s\",&objects[%d],%s,%d),",key,builder_count++,v,t==BOOLS);
     }
-    if (t == LIST) {
+    if (text_list(t)) {
         if (builder_count==256) fail("too many string arrays");
         return format("strings_field(\"%s\",&objects[%d],%s),",key,builder_count++,v);
     }

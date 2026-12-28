@@ -163,7 +163,7 @@ static int block(int parent) {
 typedef enum {
     NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
     WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, MOUSE, VOCAB,
-    ID_BASE=128, RECORD=2048, ARRAY=2*RECORD, OPTIONAL=2*ARRAY,
+    ID_BASE=128, ID_LIST=2048, RECORD=2*ID_LIST, ARRAY=2*RECORD, OPTIONAL=2*ARRAY,
     OPEN_VALUE=2*OPTIONAL, OPEN_OPTION=OPEN_VALUE | OPTIONAL,
     MATRIX=2*OPEN_VALUE, TEXT_ROWS, NUMBER_CUBE, NUMBER_OPTIONS
 } Type;
@@ -177,12 +177,14 @@ static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Json *", NULL, "const NavStack *", "Numbers", "Numbers", "const DeviceEvent *"};
 static bool vocabulary(Type t) { return t >= VOCAB && t < ID_BASE; }
 static bool string_type(Type t) { return t == STRING || vocabulary(t); }
+static int number_limit, declared_limit;
 #include "compile-ids.h"
-static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[stored_text(t) ? STRING : t]; }
+static const char *ctype_name(Type t) {
+    return t>=RECORD ? "const Json *" : types[stored_text(t) ? STRING : id_list(t) ? LIST : t];
+}
 static Type inline_vocabulary(void);
 static bool accepts_literal(Type, Expr);
 static Type record_type(void);
-static int number_limit, declared_limit;
 static bool open_number_list;
 static bool declared_flags;
 static bool terminal_surface, entry_shape, sheet_app, caltrain;
@@ -202,7 +204,7 @@ static Type type(void) {
         if (v==NUMBER && take("[]")) return NUMBER_OPTIONS;
         return (Type)(OPTIONAL | v);
     }
-    if (take("Id")) return read_id();
+    if (take("Id")) return read_text_type(read_id());
     if (take("action")) return CALLBACK;
     if(!entry_shape && take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) {
@@ -216,15 +218,7 @@ static Type type(void) {
         need("]");
         return take("[]") ? MATRIX : NUMBERS;
     }
-    if (take("string")) {
-        if (take("[")) {
-            declared_limit=*p==']' ? EX_ROWS : integer();
-            if (declared_limit<1 || declared_limit>EX_ROWS) fail("unsupported string list capacity");
-            need("]");
-            return LIST;
-        }
-        return STRING;
-    }
+    if (take("string")) return read_text_type(STRING);
     if (take("bool")) {
         if (take("[")) {
             declared_limit=*p==']' ? EX_ROWS : integer();
@@ -252,7 +246,8 @@ static Expr project(Type, char *);
 static void constrain_option(Expr value, Type type);
 static char *as(Expr e, Type t) {
     if ((t & OPTIONAL) && e.type == OPTIONAL && eq(e.code, "NULL")) return e.code;
-    if (id_type(t&~OPTIONAL) || id_type(e.type&~OPTIONAL)) {
+    if (id_value(t) || id_value(e.type)) {
+        if (empty_for(e,t)) return e.code;
         check_id(e.type,t);
         return e.code;
     }
@@ -279,7 +274,7 @@ static Expr typed_argument(Expr e, Type t) {
         return project(t, e.code);
     }
     as(e, t);
-    if (vocabulary(t) || id_type(t) || (t & OPTIONAL)) e.type = t;
+    if (vocabulary(t) || id_value(t) || (t & OPTIONAL)) e.type = t;
     return e;
 }
 typedef struct {
@@ -487,16 +482,11 @@ static Expr transform(Expr list,bool sort) {
 #include "compile-languages.h"
 #include "compile-disabled-look.h"
 static void check_action_read(const Binding *b);
+#include "compile-list-state.h"
 #include "compile-functions.h"
 static char *list_buffer(void) {
     if (lists >= 256) fail("too many list operations");
     return format("&lists[%d]", lists++);
-}
-static char *single_lists[256];
-static int literal_lengths[256];
-static int singleton_count;
-static bool empty_literal(Expr item) {
-    return item.type==LIST && !strncmp(item.code,"literal_list(",13) && strstr(item.code,"(const char *[]){0})");
 }
 static Expr nested_literal(Expr *items,int n,Type item) {
     Type type=item==LIST ? TEXT_ROWS : item==NUMBERS ? MATRIX :
@@ -528,6 +518,11 @@ static Expr primary(void) {
         if (caltrain && val.type == STRING) {
             if (builder_count == 256) fail("too many options");
             val.code = format("train_option(&objects[%d].root,%s)", builder_count++, val.code);
+        } else if (text_list(val.type)) {
+            bool empty=empty_literal(val);
+            char *field=row_field(val);
+            val.code=format("((objects[%d].root=%s),&objects[%d].root)",builder_count-1,field,builder_count-1);
+            if (empty) track_list(val,NULL,0,true);
         } else if (val.type < RECORD) {
             if (builder_count == 256) fail("too many options");
             const char *tag = stored_text(val.type) ? "J_STRING,.text" :
@@ -550,7 +545,7 @@ static Expr primary(void) {
             if (n==256) fail("too many list elements");
             Expr element=expression(0);
             items[n++]=element;
-            if (n==1 || !empty_literal(element)) item=element.type;
+            if (n==1 || !empty_literal(element)) item=joined_id(element.type,item);
             bool more=take(",");
             if (end()) next();
             if (!more) {
@@ -561,7 +556,7 @@ static Expr primary(void) {
         if (n>EX_ROWS && (item<RECORD || item>=ARRAY)) fail("too many list elements");
         if (nested_row(item) || item==MATRIX || item==(NUMBER|OPTIONAL))
             return nested_literal(items,n,item);
-        if (item>STRING && (item<RECORD || item>=ARRAY)) fail("expected scalar values or records");
+        if (item>STRING && !id_type(item) && (item<RECORD || item>=ARRAY)) fail("expected scalar values or records");
         // Append in place. Rebuilding every prefix exhausts the compiler
         // pool on long record literals with more than a few fields.
         if (n) args=pool+used;
@@ -585,10 +580,13 @@ static Expr primary(void) {
         }
         char *list=format("literal_list(%s,(const char *[]){%s0})", list_buffer(), args);
         if (n>0) {
+            if (singleton_count==256) fail("too many list literals");
             literal_lengths[singleton_count]=n;
             single_lists[singleton_count++]=list;
         }
-        return (Expr){LIST,list};
+        Expr result={text_list_of(item),list};
+        if (!n) track_list(result,NULL,0,true);
+        return result;
     }
     if (take("(")) {
         Expr x = expression(0);
@@ -692,7 +690,8 @@ static Expr atom(void) {
         } else if (x.type==TEXT_ROWS && take("flat")) {
             need("(");need(")");
             x=(Expr){LIST,format("flat_text(%s,%s)",list_buffer(),x.code)};
-        } else if ((x.type==LIST || x.type==NUMBERS) && take("flat")) {
+        } else if ((text_list(x.type) || x.type==NUMBERS) && take("flat")) {
+            if (id_list(x.type)) fail("type-argument: flat expects nested lists");
             need("(");need(")");
         } else if (x.type==MATRIX && take("flat")) {
             need("(");need(")");
@@ -782,7 +781,7 @@ static Expr atom(void) {
             x=sequence_op(x,false,false);
         } else if (sheet_app && x.type==LIST && take("map")) {
             x=sequence_op(x,true,false);
-        } else if (x.type==LIST && take("map")) {
+        } else if (text_list(x.type) && take("map")) {
             x=project_items(x,false);
         } else if (x.type==WORDS) {
             x=word_method(x);
@@ -809,24 +808,25 @@ static Expr atom(void) {
         } else if (x.type==STRING && take("indexOf")) {
             need("("); char *term=as(expression(0),STRING); need(")");
             x=(Expr){NUMBER,format("text_index(%s,%s)",x.code,term)};
-        } else if (x.type==LIST && take("at")) {
+        } else if (text_list(x.type) && take("at")) {
             need("(");char *index=as(expression(0),NUMBER);need(")");
             if (builder_count>=256) fail("too many list operations");
-            x=(Expr){OPTIONAL|STRING,format("list_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
-        } else if (x.type==LIST && take("isEmpty")) {
+            x=(Expr){OPTIONAL|list_item(x.type),format("list_at(&objects[%d].root,%s,%s)",builder_count++,x.code,index)};
+        } else if (text_list(x.type) && take("isEmpty")) {
             need("(");need(")");
             x=(Expr){BOOL,format("((%s)->count==0)",x.code)};
-        } else if (x.type==LIST && take("includes")) {
-            need("(");char *value=as(expression(0),STRING);need(")");
+        } else if (text_list(x.type) && take("includes")) {
+            need("(");char *value=lookup_item(expression(0),list_item(x.type));need(")");
             x=(Expr){BOOL,format("(list_index(%s,%s)>=0)",x.code,value)};
-        } else if (x.type==LIST && take("indexOf")) {
+        } else if (text_list(x.type) && take("indexOf")) {
             need("(");
-            char *value=as(expression(0),STRING);
+            char *value=lookup_item(expression(0),list_item(x.type));
             need(")");
             x=(Expr){NUMBER,format("list_index(%s,%s)",x.code,value)};
-        } else if (x.type==LIST && take("filter")) {
+        } else if (text_list(x.type) && take("filter")) {
             x=project_items(x,true);
-        } else if (x.type==LIST && take("join")) {
+        } else if (text_list(x.type) && take("join")) {
+            if (id_list(x.type)) fail("type-argument: map formatId over IDs before joining");
             need("(");
             char *sep=as(expression(0),STRING);
             need(")");
@@ -881,20 +881,25 @@ static Expr atom(void) {
         else if (x.type == STACK && take("map"))
             x = stack_map(x);
         else if (take("length")) {
-            x = (Expr){NUMBER, x.type == LIST || x.type == STACK ? format("(%s)->count", x.code)
+            x = (Expr){NUMBER, text_list(x.type) || x.type == STACK ? format("(%s)->count", x.code)
                                               : format("units(%s)", as(x, STRING))};
         } else if (take("concat")) {
             need("(");
-            char *rhs = as(expression(0), LIST);
+            Expr rhs=expression(0);
             need(")");
-            x.code = format("concat_list(%s,%s,%s)", list_buffer(), as(x, LIST), rhs);
+            if (!text_list(x.type)) fail("concat expects a list");
+            x=concat_text_lists(x,rhs);
         } else if (take("slice")) {
             need("(");
             char *a = as(expression(0), NUMBER);
             char *b = take(",") ? as(expression(0), NUMBER) : x.type==STRING ? "CAP" : "EX_ROWS";
             need(")");
             if(x.type==STRING) x.code=format("text_slice(%s,%s,%s,%s)",buffer(),x.code,a,b);
-            else x.code = format("slice_list(%s,%s,%s,%s)", list_buffer(), as(x, LIST), a, b);
+            else if (text_list(x.type)) {
+                bool open=open_list(x);
+                x.code=format("slice_list(%s,%s,%s,%s)",list_buffer(),x.code,a,b);
+                if (open) track_list(x,NULL,0,true);
+            } else fail("slice expects text or a list");
         } else if (take("toFixed")) {
             need("(");
             int places = decimal_places(100);
@@ -1021,7 +1026,7 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             x=typed_empty(x,y.type);
             y=typed_empty(y,x.type);
         }
-        if (id_type(x.type&~OPTIONAL) || id_type(y.type&~OPTIONAL))
+        if (id_value(x.type) || id_value(y.type))
             id_operands(&x,&y,rank==3);
         char *a = x.code, *b = as(y, x.type);
         if (rank==3 && x.type==LIST) {
@@ -1087,6 +1092,7 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
         Type result=joined_id(yes.type,no.type);
         x = (Expr){result, format("(%s?%s:%s)", x.code, yes.code, as(no,result))};
+        if (empty_literal(yes) && empty_literal(no)) track_list(x,NULL,0,true);
         if (reading_mode && x.type==STRING) {
             if (mode_count==MAX_LINES) fail("too many mode choices");
             mode_choices[mode_count++]=(ModeChoice){x.code,yes.code,no.code};
@@ -1128,7 +1134,7 @@ static char *assign(char *lhs, Expr rhs) {
     }
     if (rhs.type == NUMBER) return format("%s=slot_number(%s);", lhs, rhs.code);
     if (rhs.type == RANGE) return format("%s=range_count(%s);", lhs, rhs.code);
-    if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
+    if (text_list(rhs.type)) return format("%s=*(%s);", lhs, rhs.code);
     return stored_text(rhs.type) ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
 }
@@ -1462,6 +1468,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    check_list_types();
     check_event_streams();
     if (web_target && (focus_used || check_style_writes)) {
         check_web_actions();

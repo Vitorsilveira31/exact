@@ -4,6 +4,14 @@
 [[maybe_unused]] static const char *record_id(char *out,const Json *v) {
     return v && v->kind==J_STRING ? json_text(v) : decimal(out,json_num(v));
 }
+[[maybe_unused]] static const List *record_ids(List *out,const Json *values) {
+    out->count=0;
+    for (const Json *v=values ? values->first : NULL; v; v=v->next) {
+        char number[32];
+        if (!list_push(out,record_id(number,v))) break;
+    }
+    return out;
+}
 [[maybe_unused]] static const Json *record_id_option(Json *slot,char *out,const Json *v) {
     if (!v || v->kind!=J_NUMBER) return v;
     *slot=(Json){.kind=J_STRING,.text=decimal(out,v->number)};
@@ -20,6 +28,15 @@ static Json id_number_field(const char *key,const char *text) {
         return (Json){.key=key,.kind=J_NUMBER,.number=n};
     overflow=1;
     return (Json){.key=key,.kind=J_NULL};
+}
+[[maybe_unused]] static Json id_number_list(const char *key,ObjectStorage *o,const List *ids) {
+    Json field=strings_field(key,o,ids);
+    for (int i=0;i<field.count;++i) {
+        Json value=id_number_field(NULL,o->cells[i].text);
+        value.next=o->cells[i].next;
+        o->cells[i]=value;
+    }
+    return field;
 }
 [[maybe_unused]] static Json id_option_field(const char *key,const Json *v) {
     if (!v) return (Json){.key=key,.kind=J_NULL};

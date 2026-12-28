@@ -122,12 +122,36 @@ int main(void) {
     assert(!strcmp(ex_text(find_id("reply")),"43"));
 }
 ''')
+    def run_requests():
+        for host in ['web', 'linux', 'android']:
+            header.write_bytes(subprocess.check_output([compiler, '--target', host, app]))
+            subprocess.run([*cc, '-I', tmp, '-I', root, root / 'exact.c', probe,
+                            '-o', program, '-lm'], check=True)
+            subprocess.run([program], check=True)
+
     app.write_text(wire)
-    for host in ['web', 'linux', 'android']:
-        header.write_bytes(subprocess.check_output([compiler, '--target', host, app]))
-        subprocess.run([*cc, '-I', tmp, '-I', root, root / 'exact.c', probe,
-                        '-o', program, '-lm'], check=True)
-        subprocess.run([program], check=True)
+    run_requests()
+
+    # Check response projection, list-valued arguments and mutation replies
+    # using the same fixture and the same host boundary as the scalar tests.
+    app.write_bytes((root / 'tests/id-list-requests.contract').read_bytes())
+    helpers = probe.read_text().split('int main(void)', 1)[0]
+    probe.write_text(helpers + r'''int main(void) {
+    ex_init();
+    assert(ex_ready());
+    assert(!strcmp(ex_text(find_id("remote")),""));
+    answer(0,"[71,-2,0]");
+    answer(1,"{\"ids\":[42,0],\"labels\":[\"042\",\"42\"]}");
+    assert(!strcmp(ex_text(find_id("remote")),"71,-2,0"));
+    assert(!strcmp(ex_text(find_id("ids")),"42,0"));
+    assert(!strcmp(ex_text(find_id("labels")),"042,42"));
+    assert(ex_press(find_id("save")));
+    assert(!strcmp(ex_request_body(2),"{\"ids\":[71,-2,0],\"labels\":[\"042\"]}"));
+    answer(2,"[43,-7]");
+    assert(!strcmp(ex_text(find_id("reply")),"43,-7"));
+}
+''')
+    run_requests()
 
     # Extend the forwarded-ID example with a select and saved state.
     # These JSON values also come from the Rust static host's PERSIST_SLOTS.

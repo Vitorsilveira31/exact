@@ -3,12 +3,20 @@
 // out-of-range index must not satisfy a check for an absent optional field.
 static char *test_path_check(Expr root, bool wait) {
     Type t=root.type;
-    bool length=false;
+    bool length=false, direct=id_list(root.type);
     char *v=root.code, *valid="!boot_refused";
     while (take(".")) {
         t &= ~OPTIONAL;
+        if (direct) {
+            if (*p=='0' && digit(p[1])) fail("leading zero in observation index");
+            int index=integer();
+            valid=format("%s && (%s)->count>%d",valid,v,index);
+            v=format("list_text(%s,%d)",v,index);
+            t=list_item(t);
+            break;
+        }
         valid=format("%s && (%s)!=NULL",valid,v);
-        if ((t&ARRAY) || t==MATRIX || t==NUMBERS || t==LIST || t==NUMBER_OPTIONS) {
+        if ((t&ARRAY) || t==MATRIX || t==NUMBERS || text_list(t) || t==NUMBER_OPTIONS) {
             if (take("length")) {
                 length=true;
                 v=format("json_count(%s)",v);
@@ -19,7 +27,7 @@ static char *test_path_check(Expr root, bool wait) {
             int i=integer();
             valid=format("%s && json_count(%s)>%d",valid,v,i);
             v=format("json_item(%s,%d)",v,i);
-            t=t&ARRAY ? t&~ARRAY : t==MATRIX ? NUMBERS : t==LIST ? STRING :
+            t=t&ARRAY ? t&~ARRAY : t==MATRIX ? NUMBERS : text_list(t) ? list_item(t) :
               t==NUMBER_OPTIONS ? NUMBER|OPTIONAL : NUMBER;
             if (t&OPTIONAL) v=format("((%s)->kind==J_NULL?NULL:(%s))",v,v);
         } else {
@@ -40,15 +48,26 @@ static char *test_path_check(Expr root, bool wait) {
         if (!eq(op,"==") && !eq(op,"!=")) fail("expected an equality check");
         return format("(%s && (%s)%sNULL)",valid,v,op);
     }
-    if (!length) valid=format("%s && (%s)!=NULL",valid,v);
+    if (!length && !direct) valid=format("%s && (%s)!=NULL",valid,v);
     t &= ~OPTIONAL;
+    // Observations see the original carrier, including numeric JSON
+    // values and leading zeros in string IDs.
+    if (id_type(t)) {
+        if (!direct) v=format("record_id(%s,%s)",buffer(),v);
+        if (numeric_id(t)) {
+            v=format("parse_numeric(%s)",v);
+            valid=format("%s && (%s)!=NULL",valid,v);
+            t=NUMBER;
+        }
+    }
     bool choices=eq(op,"in");
     char *matches="0";
     do {
         char *cmp;
-        if (string_type(t)) {
+        if (stored_text(t)) {
             if (!choices && !eq(op,"==") && !eq(op,"!=")) fail("expected a text equality check");
-            cmp=format("%sequal(json_text(%s),%s)",eq(op,"!=")?"!":"",v,string());
+            char *text=id_type(t) ? v : format("json_text(%s)",v);
+            cmp=format("%sequal(%s,%s)",eq(op,"!=")?"!":"",text,string());
         } else if (t==NUMBER || t==BOOL) {
             cmp=format("(%s%s%s)",length?v:format("json_num(%s)",v),choices?"==":op,as(atom(),t));
         } else fail("expected a scalar observation");
@@ -61,9 +80,10 @@ static char *test_state_check(bool wait) {
     char *start=p;
     if (alpha(*p)) {
         Binding *b=resolve(name());
-        bool path=*p=='.';
+        bool path=*p=='.', index=path && digit(p[1]);
         p=start;
-        if (b && b->value.type>=RECORD && (path || (wait && (b->value.type&OPTIONAL))))
+        if (b && ((id_list(b->value.type) && index) ||
+                  (b->value.type>=RECORD && (path || (wait && (b->value.type&OPTIONAL))))))
             return test_path_check(primary(),wait);
     }
     return format("(!boot_refused && (%s))",as(expression(0),BOOL));
@@ -106,6 +126,7 @@ static void pure_assertion(void) {
         Expr rhs=expression(0);
         lhs=typed_empty(lhs,rhs.type);
         rhs=typed_empty(rhs,lhs.type);
+        if (id_value(lhs.type) || id_value(rhs.type)) id_operands(&lhs,&rhs,true);
         char *a=lhs.code, *b=as(rhs,lhs.type);
         if (string_type(lhs.type)) ok=format("equal(%s,%s)",a,b);
         else if (lhs.type==NUMBERS || lhs.type==BOOLS) ok=format("numbers_equal(%s,%s)",a,b);

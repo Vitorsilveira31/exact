@@ -1,0 +1,24 @@
+type Item = { id: Id<Item,number> }
+type Shelf = { ids: Id<Item,number>[], labels: Id<Item>[] }
+source readIds() -> Id<Item, number>[]:
+  url "https://requests.example/ids"
+source readShelf() -> Shelf:
+  url "https://requests.example/shelf"
+source save(ids: Id<Item,number>[], labels: Id<Item>[]) -> Id<Item, number>[]:
+  url "https://requests.example/write"
+  method "POST"
+  body json
+component App:
+  state labels: Id<Item>[] = [parseId<Item>("042")]
+  resource remote = readIds() as shape Id<Item, number>[] else empty()
+  resource shelf = readShelf() as shape Shelf else empty()
+  mutation saved as shape Id<Item, number>[]
+  action store:
+    send saved = save(remote, labels)
+  view:
+    column:
+      text remote.map(x => formatId(x)).join(",") testId="remote"
+      text shelf.ids.map(x => formatId(x)).join(",") testId="ids"
+      text shelf.labels.map(x => formatId(x)).join(",") testId="labels"
+      text (saved ?? []).map(x => formatId(x)).join(",") testId="reply"
+      button "Save" press=store testId="save"

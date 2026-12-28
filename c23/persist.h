@@ -59,6 +59,15 @@ void ex_persist_begin(void) {
     persist_staged = false;
 }
 
+// Number-backed IDs share the in-memory List representation with text.
+// Only the storage boundary translates their canonical spelling to JSON.
+static bool persist_text_list(int kind) {
+#ifdef EX_PERSIST_ID
+    if (kind == EX_PERSIST_ID) return true;
+#endif
+    return kind == J_STRING;
+}
+
 int ex_persist_load(int i, const char *bytes, int size) {
     if (!persist_loading || i < 0 || i >= EX_PERSIST) return 0;
 #ifdef EX_PERSIST_RECORDS
@@ -86,11 +95,17 @@ int ex_persist_load(int i, const char *bytes, int size) {
         }
         *(const Json **)s->edit = copy;
     } else if (t->bound) {
-        if (t->kind == J_STRING) {
+        if (persist_text_list(t->kind)) {
+            if (v->count > LIST_ROWS) return 0;
             List *list = s->edit;
             list->count = 0;
             for (const Json *p = v->first; p; p = p->next) {
-                if (!list_push(list,p->text)) { overflow=0; return 0; }
+                const char *text = p->text;
+#ifdef EX_PERSIST_ID
+                char number[32];
+                if (t->kind == EX_PERSIST_ID) text = decimal(number, p->number);
+#endif
+                if (!list_push(list, text)) { overflow = 0; return 0; }
             }
         } else *(Numbers *)s->edit = number_array(v);
     }
@@ -153,11 +168,12 @@ const char *ex_persist_json(int i) {
     } else if (t->bound) {
         const List *text = s->live;
         const Numbers *numbers = s->live;
-        int n = t->kind == J_STRING ? text->count : numbers->count;
+        bool strings = persist_text_list(t->kind);
+        int n = strings ? text->count : numbers->count;
         json_emit(&w, '[');
         for (int j = 0; j < n; ++j) {
             if (j) json_emit(&w, ',');
-            if (t->kind == J_STRING) json_quote(&w, list_text(text,j));
+            if (strings) persist_encode(&w, &(Json){.kind = J_STRING, .text = list_text(text,j)}, t, true);
             else json_encode(&w, &(Json){.kind = t->kind, .number = numbers->items[j]}, 0);
         }
         json_emit(&w, ']');

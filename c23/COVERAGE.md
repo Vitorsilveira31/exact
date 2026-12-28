@@ -253,8 +253,44 @@ without requiring identical diagnostic text. Recheck with
 the first argument supplied by a view gives an untyped action and an
 optional state their types. Explicit annotations produced identical C
 in all 15 comparisons. The inference pass covers direct calls, row
-variables and select values in these examples. Direct lists of IDs
-such as `Id<Item>[]` still need support.
+variables and select values in these examples.
+
+The [list checks](tests/id_lists.py) add 384 cases derived from the
+upstream functions, deck declarations and the Android module's
+`Moved.rest` field. Rust accepted 182 and refused 202. All three C23
+targets agreed on all 384 decisions, and Clang checked 364 generated
+models after deduplicating identical headers within each case.
+Run the full comparison from `c23` with
+`python3 -B tests/id_lists.py build/contract --rust "$RUST_EXACT" --syntax`.
+The default tests use the recorded decisions and do not invoke Rust.
+
+- `Id<Item>[]` and `Id<Item, number>[]` preserve their entity through
+  calls, optional values, keyed rows, filters, sorting and indexing.
+  Combining both carriers with `append`, `prepend` or `concat` produces
+  text IDs. `toggle`, `includes` and `indexOf` require the same carrier.
+- Simple writes can determine the element type of an initial `[]` even
+  when a derive reads the list before the action. More complex writes
+  still depend on declaration order. Explicit element types avoid that
+  dependency. The ordinary C23 list limit is 16 elements. Larger ID
+  lists and arbitrary nested ID arrays remain outside this check.
+- The [storage tests](tests/id_list_storage.c) check 9 valid and 13
+  invalid restores, including optional lists and fields inside records.
+  The [action test](tests/id_list_storage.py) checks displayed text and
+  indexed state before and after editing. It checks mixed-carrier
+  `append` inline. Rust accepts the corresponding separate derive at
+  compile time but refused that version at startup.
+- The [Chromium comparison](tests/id-list-web.mjs) matched 15 of 15
+  paired screenshots at 390 × 810. Twelve exercise keyed rows and
+  local storage, including `"007"`, `"7"`, numeric values, reload and a
+  mixed array rejected as a unit. Three cover [simulated HTTP
+  requests](tests/id-list-requests.contract) before and after reads
+  and a save. Both hosts sent numeric IDs as numbers and retained
+  the string `"042"`. These fixtures are separate from the app counts.
+
+The [numeric label checks](tests/scalar_text.py) use the scalar text
+case from LLP 1259. All three targets display numeric text, headings
+and button titles before and after a tap. Raw IDs require `formatId`.
+A boolean or list in the same text position is rejected.
 
 The [route checks](tests/id_routes.py) perform 17 visits on each target
 model. They check padded text IDs, signed and unsigned safe integers,

@@ -79,6 +79,9 @@ static int template_count;
 static bool projected_rows[MAX_NODES];
 static int record_depth;
 static int count;
+static char *scalar_text(Expr value) {
+    return value.type == NUMBER ? format("decimal(%s,%s)", buffer(), value.code) : as(value, STRING);
+}
 static int length(void) {
     bool quoted = take("\"");
     int n = integer();
@@ -711,30 +714,31 @@ static void view(int parent, int level, char *visible) {
                 continue;
             }
             bool records = (sequence.type & ARRAY) && !direct_record_key(item, index);
-            if (sequence.type == NUMBERS || sequence.type == BOOLS || records) {
-                Type element = records ? (Type)(sequence.type & ~ARRAY) : sequence.type==BOOLS ? BOOL : NUMBER;
+            bool ids=id_list(sequence.type);
+            if (sequence.type == NUMBERS || sequence.type == BOOLS || records || ids) {
+                Type element = records ? (Type)(sequence.type & ~ARRAY) :
+                               ids ? list_item(sequence.type) : sequence.type==BOOLS ? BOOL : NUMBER;
                 int size = EX_ROWS;
-                char *length;
+                char *length=ids ? format("(%s)->count",list) : NULL;
                 if (records) {
                     if (element < RECORD || (element & OPTIONAL)) fail("expected a list of records");
                     Shape *s = &shapes[element - RECORD];
                     if (s->period) fail("computed keys require bounded rows");
                     if (s->rows) size = s->rows;
                     length = format("json_count(%s)", list);
-                } else {
+                } else if (!ids) {
                     if (number_limit) size = number_limit;
                     if (numeric_response && extent==EX_KEYED_ROWS) size=extent;
                     if (!strncmp(list, "((Numbers){.count=", 18)) size = atoi(list + 18);
                     length = format("(%s).count", list);
                 }
                 if (size < 1 || size > (numeric_response && !records ? EX_KEYED_ROWS : EX_ROWS)) fail("computed keys must fit the view capacity");
-                int before = bound;
+                int before=bound, row_root=count, row_state=states;
                 Position key_at = position();
-                int row_root=count, row_state=states;
                 char *keys[EX_KEYED_ROWS];
                 for (int j = 0; j < size; ++j) {
                     restore(key_at);
-                    char *value = records ? format("json_item(%s,%d)", list, j) : format("(%s).items[%d]", list, j);
+                    char *value = format(records ? "json_item(%s,%d)" : ids ? "list_text(%s,%d)" : "(%s).items[%d]", list, j);
                     bind_iteration(item,(Expr){element,value},index,index?format("%d",j):NULL);
                     Expr key = expression(0);
                     if (!end()) fail("unexpected row key syntax");
@@ -1273,10 +1277,8 @@ static void view(int parent, int level, char *visible) {
             n->text=as(expression(0),STRING);
         }
         else if (eq(tag, "text") || (tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' && !tag[2])) {
-            if (tag[0] == 'h') {
-                n->heading = tag[1] - '0';
-                n->is_heading = true;
-            }
+            n->is_heading = tag[0] == 'h';
+            if (n->is_heading) n->heading = tag[1] - '0';
             space();
             const char *name_end=p;
             while(part(name_end))++name_end;
@@ -1287,19 +1289,18 @@ static void view(int parent, int level, char *visible) {
             }else{
                 n->kind = EX_TEXT;
                 char *copy=long_page_text();
-                Expr text=copy ? (Expr){STRING,copy} : expression(0);
-                n->text=web_target && text.type==NUMBER ? format("decimal(%s,%s)",buffer(),text.code)
-                                                        : as(text,STRING);
+                n->text=copy ? copy : scalar_text(expression(0));
             }
         } else if (eq(tag, "button")) {
             n->kind = EX_BUTTON;
             space();
-            char *at=p;
-            bool title=false;
-            if (alpha(*p)) {char *word=name();title=!take("=") && !eq(word,"autofocus") && !eq(word,"inert");p=at;}
-            if (title || *p == '"' || *p == '`' || *p == '(' ||
-                (alpha(*p) && p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")] == '.'))
-                n->text = as(atom(), STRING);
+            bool title = *p == '"' || *p == '`' || *p == '(' || digit(*p) || (*p == '-' && digit(p[1]));
+            if (alpha(*p)) {
+                char *at = p, *word = name();
+                title = *p == '.' || (!take("=") && !eq(word,"autofocus") && !eq(word,"inert"));
+                p = at;
+            }
+            if (title) n->text = scalar_text(atom());
         } else
             fail("unsupported tag '%s'", tag);
         attrs(n);
@@ -1437,7 +1438,7 @@ static void view(int parent, int level, char *visible) {
             }
             Position title=position();
             need("text");
-            n->text = as(expression(0), STRING);
+            n->text = scalar_text(expression(0));
             if (!end() && strncmp(p,"testId",6)) {
                 n->text=NULL;
                 n->rich=true;
