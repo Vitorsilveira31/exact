@@ -119,13 +119,17 @@ static void check_web_fallback(void) {
 
 // The sf/ namespace requires an exact Apple name with a portable path.
 // Unprefixed aliases have their own lookup in the Web publisher.
-static void check_web_symbol(const char *key) {
-    if (strncmp(key,"sf/",3)) return;
+static bool portable_sf_symbol(const char *key) {
     static Document schema;
     static const Json *symbols;
     if (!symbols) symbols=kernel_array(&schema,"symbols");
     for (const Json *row=symbols->first;row;row=row->next)
-        if (eq(key+3,json_text(json_item(row,1)))) return;
+        if (eq(key+3,json_text(json_item(row,1)))) return true;
+    return false;
+}
+
+static void check_web_symbol(const char *key) {
+    if (strncmp(key,"sf/",3) || portable_sf_symbol(key)) return;
     fail("web.static-required: imageSource symbol:%s has no licensed portable web glyph",key);
 }
 
@@ -151,7 +155,30 @@ static char *web_image_source(void) {
     return source;
 }
 
+// A form may observe focus bubbling from an input even when its submit
+// button cannot deliver it. Resolve the complete subtree after all mounts.
+static int focus_owner_line[MAX_NODES];
+static bool check_focus_owners;
+static void check_native_focus(void) {
+    enum { FIELD=1, CONTROL=2 };
+    unsigned char subtree[MAX_NODES]={0};
+    for (int i=count-1;i>=0;--i) {
+        const Node *n=&nodes[i];
+        if (n->kind==EX_INPUT) subtree[i]|=FIELD;
+        else if (n->kind==EX_BUTTON || n->kind==EX_TOGGLE || n->call ||
+                 (n->tag && (eq(n->tag,"link") || eq(n->tag,"select"))) ||
+                 style_value(n,"tabindex")) subtree[i]|=CONTROL;
+        if (n->parent>=0 && n->parent<i) subtree[n->parent]|=subtree[i];
+        if (subtree[i]==CONTROL && focus_owner_line[i]) {
+            line=focus_owner_line[i];
+            fail("[lower-attr-tag] %s cannot deliver %s from a non-field control",target,
+                 n->custom[15] ? "focusin" : "focusout");
+        }
+    }
+}
+
 static void check_target_modules(void) {
+    if (check_focus_owners) check_native_focus();
     if (web_target) check_fixed_inputs();
     if (web_target) check_web_fallback();
     if (web_target && route_count==1 && !routes[0].build && !client_routes &&
@@ -255,6 +282,16 @@ static void check_target_node(const Node *n, int node_line) {
     line=node_line;
     if (eq(target,"android")) check_android_node(n);
     char value[CAP];
+    if (native_model_target) {
+        if (n->custom[15] || n->custom[16]) {
+            focus_owner_line[n-nodes]=node_line;
+            check_focus_owners=true;
+        }
+        if (style_value(n,"scroll-behavior")) fail("%s does not admit style.scroll_behavior",target);
+        const char *transition=style_value(n,"transition");
+        if (transition && !decoded_bytes(transition,value))
+            fail("%s does not admit a computed `transition`",target);
+    }
     const char *presses=style_value(n,"-exact-return-presses");
     if (presses && !eq(target,"ios") && !eq(target,"macos")) {
         if (decoded_bytes(presses,value) && eq(value,"default"))
@@ -264,6 +301,13 @@ static void check_target_node(const Node *n, int node_line) {
     if (eq(target,"linux")) {
         if (n->tag && eq(n->tag,"video")) fail("The Linux host has no video player");
         if (style_value(n,"box-shadow")) fail("unsupported Linux style BoxShadow");
+        if (style_value(n,"-exact-layout-transition")) fail("linux does not admit style.layout_transition");
+        if (style_value(n,"aria-orientation")) fail("unsupported Linux property AccessibilityOrientation");
+        if (n->mask & EX_PAN) fail("linux does not admit handlers.event.pan");
+        // The GTK host also provides native icons for disclosure arrows.
+        if (n->icon && decoded_bytes(n->icon,value) && !strncmp(value,"symbol:sf/",10) &&
+            !eq(value,"symbol:sf/arrowtriangle.forward.fill") && !eq(value,"symbol:sf/arrowtriangle.down.fill") &&
+            !portable_sf_symbol(value+7)) fail("unsupported Linux Image source %s",value);
         // Like the Linux plan reader, only check direct literals.
         if (!n->svg && decoded_bytes(style_value(n,"href"),value) &&
             !(value[0]=='/' && value[1]!='/') && !linux_address(value,true))

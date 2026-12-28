@@ -35,6 +35,24 @@ JNIEXPORT void JNICALL Java_dev_exact_c23_Native_initLanguage(JNIEnv *env, jclas
     ex_init();
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_beginGeometry(JNIEnv *, jclass, jint source) {
+#ifdef EX_BOX_COUNT
+    return ex_read_boxes(source) != 0;
+#else
+    (void)source;
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_c23_Native_setGeometry(JNIEnv *, jclass, jint i,
+                                                            jfloat x, jfloat y, jfloat w, jfloat h) {
+#ifdef EX_BOX_COUNT
+    ex_box(i, x, y, w, h, w, h);
+#else
+    (void)i; (void)x; (void)y; (void)w; (void)h;
+#endif
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_count(JNIEnv *, jclass) {
     return ex_count();
 }

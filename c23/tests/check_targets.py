@@ -109,6 +109,29 @@ component Read:
 """
 
 
+def native_corpus(check):
+    def fixture(name):
+        return (corpus / (name + '.contract')).read_text()
+
+    for host in ('linux', 'android'):
+        check(host, fixture('focus-bubble'), 'non-field control')
+        check(host, fixture('scroll'), 'style.scroll_behavior')
+        check(host, fixture('motion-feel'), 'computed `transition`')
+        check(host, view('column transition="opacity 120ms"'))
+        # A form with both a field and a submit button can observe its fields.
+        form = ('component Form:\n  state count = 0\n  action entered(e: FocusEvent):\n'
+                '    count = count + 1\n  view:\n    column focusin=entered:\n'
+                '      input aria-label="Name"\n      button "Save"\n')
+        check(host, form)
+        check(host, form.replace('      input aria-label="Name"\n', ''), 'non-field control')
+    check('linux', fixture('grouped-touch'), 'symbol:sf/chevron.right')
+    check('linux', view('image "symbol:sf/chevron.forward" alt="More"'))
+    check('linux', fixture('viewport'), 'AccessibilityOrientation')
+    check('linux', fixture('precedence'), 'handlers.event.pan')
+    for name in ('motion', 'presence', 'shared-elements'):
+        check('linux', fixture(name), 'style.layout_transition')
+
+
 def test(compiler, rust, work):
     app = work / 'app.contract'
     total = refused = 0
@@ -135,6 +158,7 @@ def test(compiler, rust, work):
         return normal.stdout
 
     web_corpus(check)
+    native_corpus(check)
     for host in ('web', 'linux', 'android', 'windows', 'ios', 'macos'):
         check(host, alert, '' if host in ('ios', 'macos') else '-exact-return-presses')
         check(host, alert.replace(' -exact-return-presses="default"', ''))

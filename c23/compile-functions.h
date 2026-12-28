@@ -517,6 +517,7 @@ static Expr number_format_call(void) {
 #include "compile-unicode.h"
 #include "compile-elapsed.h"
 static bool trig_used,real_math;
+static bool geometry_action(void);
 static Expr call(char *id) {
     if (eq(id,"t")) return translated_text();
     if (eq(id,"formatDuration") || eq(id,"relativeTime")) return elapsed_call(eq(id,"relativeTime"));
@@ -544,10 +545,11 @@ static Expr call(char *id) {
             if(eq(shapes[k].name,"Frame"))return (Expr){RECORD+k,format("duo_frame(%s)",key)};
         fail("missing Frame");
     }
-    if (web_target && (eq(id,"frame") || eq(id,"measure"))) {
-        char *target=as(expression(0),STRING);
-        need(")");
+    if ((web_target || native_model_target) && (eq(id,"frame") || eq(id,"measure"))) {
         bool measure=eq(id,"measure");
+        if (native_model_target && !geometry_action()) fail("%s requires an action",id);
+        char *target=native_model_target && measure ? string() : as(expression(0),STRING);
+        need(")");
         if (measure) read_measure=true;
         else read_frame=true;
         return (Expr){geometry_shape(),format("element_geometry(%s,%d)",target,measure)};

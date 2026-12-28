@@ -20,6 +20,33 @@ static void initialize_model(void) {
     ex_init();
 }
 
+// Snapshot the mounted border boxes before the action changes the layout.
+// Translate into the content viewport so ancestor scrolling is included.
+static int action_source(GtkWidget **items, gpointer data) {
+    int source = GPOINTER_TO_INT(data);
+#ifdef EX_BOX_COUNT
+    ex_read_boxes(source);
+    GtkWidget *window = gtk_widget_get_toplevel(items[source]);
+    if (!GTK_IS_WINDOW(window)) return source;
+    GtkWidget *viewport = gtk_bin_get_child(GTK_BIN(window));
+    for (int i = 0; i < ex_count(); ++i) {
+        GtkWidget *w = items[i];
+        int x, y;
+        if (!w || !*ex_dom_id(i) || !gtk_widget_get_mapped(w) ||
+            !gtk_widget_translate_coordinates(w, viewport, 0, 0, &x, &y)) continue;
+        GtkStyleContext *style = gtk_widget_get_style_context(w);
+        GtkBorder margin;
+        gtk_style_context_get_margin(style, gtk_style_context_get_state(style), &margin);
+        int width = gtk_widget_get_allocated_width(w) - margin.left - margin.right;
+        int height = gtk_widget_get_allocated_height(w) - margin.top - margin.bottom;
+        ex_box(i, x + margin.left, y + margin.top, width, height, width, height);
+    }
+#else
+    (void)items;
+#endif
+    return source;
+}
+
 static bool system_dark;
 static bool full_redraw;
 

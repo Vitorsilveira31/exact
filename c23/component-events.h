@@ -214,7 +214,9 @@ int ex_field_focus(int node,int related,int entering) {
 #ifdef EX_NATIVE_DUAL_INPUT
     if (!entering && node==edit.node && (!ex_visible(node) || ex_disabled(node))) edit.node=-1;
 #endif
-    if (!ex_visible(node) || ex_kind(node)!=EX_INPUT || ex_disabled(node)) return 0;
+    if (!ex_visible(node) || ex_disabled(node)) return 0;
+    bool field=ex_kind(node)==EX_INPUT;
+    if (!field && ex_kind(node)!=EX_BUTTON) return 0;
     int direct=entering ? EX_FOCUS_EVENT : EX_BLUR_EVENT;
     int bubble=entering ? EX_FOCUS_IN : EX_FOCUS_OUT;
     struct { int node, kind; bool within; } route[sizeof nodes/sizeof *nodes+1];
@@ -223,7 +225,9 @@ int ex_field_focus(int node,int related,int entering) {
         route[count].node=node;
         route[count++].kind=direct;
     }
-    for (int i=node;i>=0;i=ex_parent(i)) if (ex_event_mask(i)&bubble) {
+    // Native buttons can receive direct focus and blur. Only fields
+    // deliver focusin/out to their enclosing form on these hosts.
+    for (int i=field ? node : -1;i>=0;i=ex_parent(i)) if (ex_event_mask(i)&bubble) {
         route[count].node=i;
         route[count++].kind=bubble;
     }

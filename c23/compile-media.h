@@ -9,6 +9,25 @@ static AssetDecl assets[MAX_ASSETS];
 static unsigned char media[MAX_MEDIA];
 static int asset_count, media_size;
 static bool has_images, has_svg_assets;
+// Android's compact button keeps only a symbol name. An image with
+// dimensions, fit or other properties needs its own node beside the title.
+static bool button_image_child(void) {
+    if (strncmp(p, "image", 5) || (p[5] != ' ' && p[5] != '\t')) return false;
+    if (!target || !eq(target, "android"))
+        return p[5] == ' ' && (album_used || (web_target && (strstr(p, " width=") || strstr(p, " height="))));
+    if (album_used) return true;
+    char *start = p;
+    need("image");
+    space();
+    bool compact = false;
+    if (!strncmp(p, "\"symbol:", 8)) {
+        string();
+        compact = end() || (take("aria-hidden") && take("=") && take("true") && end());
+    }
+    p = start;
+    return !compact;
+}
+
 static int asset_decl(int kind) {
     space();
     char *q = p;

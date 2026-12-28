@@ -444,7 +444,9 @@ static void attrs(Node *n) {
         }
         bool native_field=native_model_target && n->kind==EX_INPUT && uses_generic_host();
         bool group_focus=native_model_target && uses_generic_host() && (eq(k,"focusin") || eq(k,"focusout"));
-        if ((web_target || native_field || group_focus) && !duo && !caltrain) {
+        bool button_focus=target && eq(target,"android") && n->kind==EX_BUTTON &&
+                          uses_generic_host() && (eq(k,"focus") || eq(k,"blur"));
+        if ((web_target || native_field || group_focus || button_focus) && !duo && !caltrain) {
             const char *events[]={"focus","blur","focusin","focusout","keyup","keycapture"};
             int slot=-1;
             for (int j=0;j<6;++j) if (eq(k,events[j])) slot=13+j;

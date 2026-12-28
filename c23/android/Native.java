@@ -297,6 +297,8 @@ final class Native {
     static native byte[] placeholder(int node);
     static native byte[] id(int node);
     static native byte[] buttonStyle(int node);
+    static native boolean beginGeometry(int source);
+    static native void setGeometry(int node, float x, float y, float width, float height);
     static native int press(int node);
     static native int input(int node, byte[] text);
 

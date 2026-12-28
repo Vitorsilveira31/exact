@@ -469,11 +469,11 @@ static void provider_decl(char *binding, char *id) {
                 topology=viewport_density=true;
                 continue;
             }
-            if (web_target && eq(key,"devicePosture") && t==STRING) {
+            if ((web_target || native_model_target) && eq(key,"devicePosture") && t==STRING) {
                 topology=viewport_posture=true;
                 continue;
             }
-            if (web_target && t==NUMBER &&
+            if ((web_target || native_model_target) && t==NUMBER &&
                 (eq(key,"horizontalViewportSegments") || eq(key,"verticalViewportSegments"))) {
                 topology=viewport_segments=true;
                 continue;

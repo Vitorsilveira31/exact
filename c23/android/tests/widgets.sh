@@ -23,6 +23,11 @@ run_widget_test() {
     fi
     if test "$1" = input-hints; then source=tests/input-hints.contract; suite=InputHintsFixture; fi
     if test "$1" = password; then source=../host/windows/tests/password.contract; suite=InputHintsFixture; fi
+    case "$1" in corpus-let|corpus-insets)
+        source="../contract/corpus/${1#corpus-}.contract"
+        suite=ActionsFixture
+        ;;
+    esac
     if test "$1" = web-fixture/events; then suite=EventsFixture; fi
     if test "$1" = web-fixture/expr; then suite=ExprFixture; fi
     case "$1" in web-fixture/nodes|web-fixture/wprops) suite=ImageSourcesFixture ;; esac

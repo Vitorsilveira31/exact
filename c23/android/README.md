@@ -51,16 +51,16 @@ the platform's button colors and icon size through its Forma dials.
 With NDK r28c, `-Oz`, ARM64 and debug signing, the five APKs below
 passed signature verification and requested no permissions. All use
 the same application ID, so installing another example replaces the
-current one. Each includes the same uncompressed DEX of 561,440 bytes.
+current one. Each includes the same uncompressed DEX of 562,104 bytes.
 The APK size includes alignment and signing.
 
 | Example | APK bytes | `libexact.so` bytes |
 | --- | ---: | ---: |
-| Product Tabs | 639,498 | 57,184 |
-| Apple Appearance | 651,786 | 70,784 |
-| Apple Vectors | 643,594 | 63,536 |
-| Apple Text | 643,594 | 62,384 |
-| Forma Starter | 643,594 | 63,184 |
+| Product Tabs | 639,498 | 57,376 |
+| Apple Appearance | 651,786 | 70,992 |
+| Apple Vectors | 647,690 | 63,728 |
+| Apple Text | 643,594 | 62,576 |
+| Forma Starter | 643,594 | 63,392 |
 
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog

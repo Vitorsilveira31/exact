@@ -32,6 +32,9 @@ xvfb-run -a make -C c23 test-linux
 
 To run just the five [logical spacing cases](../README.md#logical-spacing),
 use `xvfb-run -a make -C c23 test-linux-box`.
+The [frame test](../tests/native-let-gtk.c) clicks the read button in
+the upstream `let.contract` before and after increasing the container's
+height. Run it with `xvfb-run -a make -C c23 test-linux-frame`.
 
 The tests mount GTK widgets, send input and check the resulting text,
 geometry, accessibility state and selected pixels. They substitute local

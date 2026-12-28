@@ -52,6 +52,11 @@ static void action_arguments(ActionCall *call, bool direct) {
 // Only a Web handler's reachable commands are lowered. Keep the action
 // references, including callbacks passed across component boundaries.
 static Action *current_action;
+static bool geometry_action(void) {
+    // A pure function stays outside the action even when inlined into it.
+    for (int i = 0; i < function_count; ++i) if (functions[i].active) return false;
+    return current_action != NULL;
+}
 static struct ActionLink {
     Action *target;
     struct ActionLink *next;

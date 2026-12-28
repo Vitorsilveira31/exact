@@ -200,7 +200,8 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
-		persist editor editor-multiline logical-box web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
+		persist editor editor-multiline logical-box corpus-let corpus-insets \
+		web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -221,7 +222,28 @@ test-account-model: build/contract
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/account/outcomes -DTEST_OUTCOMES tests/account-model.c exact.c -o build/gtk/account/outcomes/model -lm
 	build/gtk/account/outcomes/model
 
-test-compiler: build/contract test-android-images test-account-model
+.PHONY: test-native-corpus audit-contract-native
+test-native-corpus: build/contract
+	@set -e; dir=build/native-corpus; mkdir -p "$$dir"; \
+	for host in linux android; do \
+		cases="let segments"; \
+		if [ "$$host" = android ]; then cases="$$cases accessibility tabs insets"; fi; \
+		for name in $$cases; do \
+			case "$$name" in \
+				accessibility|tabs) test=native-button-images ;; \
+				segments) test=segments ;; \
+				*) test=native-$$name ;; \
+			esac; \
+			build/contract --target "$$host" "../contract/corpus/$$name.contract" > "$$dir/app.h"; \
+			$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c "tests/$$test.c" -o "$$dir/check" -lm; \
+			"$$dir/check" "$$name"; \
+		done; \
+	done
+
+audit-contract-native: build/contract
+	HOSTCC="$(HOSTCC)" python3 -B tests/native_corpus.py build/contract --rust "$(RUST_EXACT)"
+
+test-compiler: build/contract test-android-images test-account-model test-native-corpus
 	python3 -B tests/local_resource.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -483,6 +505,14 @@ test-linux-editor: build/contract
 		desktop/linux.c tests/editor-gtk.c exact.c -o build/gtk/editor/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	G_DEBUG=fatal-criticals build/gtk/editor/check
 
+.PHONY: test-linux-frame
+test-linux-frame: build/contract
+	mkdir -p build/gtk/geometry
+	build/contract --target linux ../contract/corpus/let.contract > build/gtk/geometry/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/geometry -DEX_MODERN_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/native-let-gtk.c exact.c -o build/gtk/geometry/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	G_DEBUG=fatal-criticals build/gtk/geometry/check
+
 .PHONY: test-linux-box
 test-linux-box: build/contract
 	@set -e; for name in inline original live class fallback; do \
@@ -584,7 +614,7 @@ test-linux-account-accessibility: test-linux-account
 	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
 	$(if $(RUST_IDP),G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check "$(RUST_IDP)")
 
-test-linux: test-linux-box test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-disabled test-linux-origin test-linux-local-resource
+test-linux: test-linux-box test-linux-frame test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-disabled test-linux-origin test-linux-local-resource
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

@@ -1413,7 +1413,9 @@ static void view(int parent, int level, char *visible) {
             }
             if (indent <= level) fail("missing button title");
             int child = indent;
-            if ((web_target && isupper((unsigned char)*p)) || !strncmp(p,"if ",3) || caltrain || shop_app || sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) || !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || ((album_used || (web_target && (strstr(p," width=") || strstr(p," height=")))) && !strncmp(p,"image ",6))) {
+            if ((web_target && isupper((unsigned char)*p)) || !strncmp(p,"if ",3) || caltrain || shop_app ||
+                    sheet_app || fieldbook || !strncmp(p, "svg ", 4) || !strncmp(p, "column", 6) ||
+                    !strncmp(p, "row", 3) || !strncmp(p,"box ",4) || !strncmp(p,"view ",5) || button_image_child()) {
                 n->rich = true;
                 view(index, child, "1");
                 continue;

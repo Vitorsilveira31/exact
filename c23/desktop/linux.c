@@ -584,7 +584,7 @@ static void activated(GtkWidget *w, gpointer data) {
     mark_time();
 #endif
     if (GTK_IS_RADIO_BUTTON(w) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w))) return;
-    int i = GPOINTER_TO_INT(data);
+    int i = action_source(widgets, data);
 #if defined(EX_SURFACES_HOST) || defined(EX_DUO_HOST)
     if (GTK_IS_BUTTON(w)) surface_command(w, i);
 #ifdef EX_DUO_HOST

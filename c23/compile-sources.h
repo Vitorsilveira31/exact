@@ -98,7 +98,7 @@ static Type record_type(void) {
         if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
             return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
     if (web_target && eq(ref.name,"AtomEvent")) return atom_shape();
-    if (web_target && eq(ref.name,"Geometry")) return geometry_shape();
+    if ((web_target || native_model_target) && eq(ref.name,"Geometry")) return geometry_shape();
     if (eq(ref.name,"InputEvent")) {
         if (shape_count==MAX_SHAPES) fail("too many shapes");
         shapes[shape_count]=(Shape){.name="InputEvent",.count=9,

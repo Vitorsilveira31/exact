@@ -3,6 +3,8 @@ package dev.exact.c23;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -66,6 +68,7 @@ public final class Main extends Activity {
     }
 
     private View[] views;
+    private boolean readsGeometry;
     private Material material;
     private Forma forma;
     private Motion motion;
@@ -212,6 +215,7 @@ public final class Main extends Activity {
             network.allowCoreThreadTimeOut(true);
         }
         views = new View[Native.count()];
+        readsGeometry = Native.beginGeometry(-1);
         if (Native.localChat() || Native.chatHistory()) chat = new LocalChat(this, sockets, views, forma);
         if (Native.playlist()) playlist = new Playlist(this, views, forma);
         sdui = Native.sdui();
@@ -738,11 +742,13 @@ public final class Main extends Activity {
         });
     }
 
-    // Android text controls send focus transitions but do not synthesize
+    // Android fields and buttons send focus transitions but do not synthesize
     // keydown, keyup or keycapture for keyboard or IME edits.
     private boolean fieldFocus(int i, int other, boolean entering) {
-        if (i < 0 || Native.kind(i) != Native.INPUT) return false;
-        Native.clock();
+        if (i < 0) return false;
+        int kind = Native.kind(i);
+        if (kind != Native.INPUT && kind != Native.BUTTON) return false;
+        prepareAction(i);
         return Native.fieldFocus(i, other, entering ? 1 : 0) != 0;
     }
 
@@ -775,9 +781,34 @@ public final class Main extends Activity {
                 || action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_UNSPECIFIED;
     }
 
+    private void prepareAction(int source) {
+        Native.clock();
+        sampleGeometry(source);
+    }
+
+    private void sampleGeometry(int source) {
+        if (!readsGeometry) return;
+        Native.beginGeometry(source);
+        float density = getResources().getDisplayMetrics().density;
+        Matrix matrix = new Matrix();
+        RectF box = new RectF();
+        for (int i = 0; i < views.length; i++) {
+            View view = views[i];
+            if (view == null || !view.isLaidOut() || !view.isShown() || Native.domId(i).length == 0) continue;
+            matrix.reset();
+            view.transformMatrixToGlobal(matrix);
+            page.transformMatrixToLocal(matrix);
+            box.set(0, 0, view.getWidth(), view.getHeight());
+            matrix.mapRect(box);
+            Native.setGeometry(i, box.left / density, box.top / density,
+                    box.width() / density, box.height() / density);
+        }
+    }
+
     private void commit(int i, Material.Field field) {
         if (refreshing || !field.edited) return;
         field.edited = false;
+        sampleGeometry(i);
         byte[] value = field.getText().toString().getBytes(StandardCharsets.UTF_8);
         if (Native.input(i, value) == 0 && value.length < 1024) {
             field.edited = true; // An unbound field keeps the user's edit across refreshes.
@@ -916,7 +947,7 @@ public final class Main extends Activity {
                         } else if (!settlesEdit(v, action)) return false;
                     }
                     commit(i, field);
-                    Native.clock();
+                    prepareAction(i);
                     boolean changed = dual && Native.fieldCommit(i) != 0;
                     boolean submitted = Native.submit(i) != 0;
                     if (changed || submitted) refresh();
@@ -944,7 +975,7 @@ public final class Main extends Activity {
                             button.setMinimumHeight(0);
                         if (!labelId.isEmpty()) button.inline(labelId);
                         button.setOnClickListener(v -> {
-                            Native.clock();
+                            prepareAction(i);
                             Native.press(i);
                             refresh();
                         });
@@ -960,7 +991,7 @@ public final class Main extends Activity {
                 } else if (Native.radio(i) != 0) text = material.new Radio();
                 else text = Native.isSwitch(i) != 0 ? new Switch(this) : material.new Mark();
                 text.setOnClickListener(v -> {
-                    Native.clock();
+                    prepareAction(i);
                     Native.press(i);
                     refresh();
                 });
@@ -1158,7 +1189,7 @@ public final class Main extends Activity {
                     if (refreshing || position < 0 || position >= values.size()) return;
                     String value = values.get(position);
                     if (value.isEmpty() || value.equals(decode(Native.text(i)))) return;
-                    Native.clock();
+                    prepareAction(i);
                     if (Native.input(i, value.getBytes(StandardCharsets.UTF_8)) != 0) refresh();
                 }
             });

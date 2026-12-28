@@ -19,10 +19,10 @@ combinations of source and platform and rejected 63. Use
 an app against the target rules. The experimental build also runs
 some examples that the upstream host rejects.
 
-For a separate [65-file Contract corpus](COVERAGE.md#standalone-compiler-fixtures),
-both Web checks accepted the same 35 files and refused the same 30.
-To repeat this comparison, run `make -C c23 check-contract-web RUST_EXACT=/absolute/path/to/exact`.
-The five extra C23 builds remain experimental.
+The [65 standalone Contracts](#standalone-contracts) are a separate
+compatibility check. The compilers agreed on 65 files on Web, 65 on
+Linux and 50 on Android. Rust accepts 15 Android inputs that C23
+cannot yet compile.
 
 | Pixel comparison | Original apps | Matching states |
 | --- | ---: | ---: |
@@ -46,6 +46,55 @@ Only the [Sentry example](desktop/README.md#sentry-local) opts into the
 local reporter. A Contract needs both the `local/reporter` package and
 `startReporting()` to enable it. The C23 adapter sends events only to
 `127.0.0.1:48761`. The other 38 originals build without it.
+
+### Standalone Contracts
+
+Each file from [contract/corpus](../contract/corpus) is checked as an
+isolated application, including fragments that lack an application root.
+Both compilers receive the same manifest and any required relative import.
+An agreement can mean that both reject the file.
+
+| Host | Both accept | Both reject | Only Rust accepts | Only C23 accepts |
+| --- | ---: | ---: | ---: | ---: |
+| Web | 35 | 30 | 0 | 0 |
+| Linux | 29 | 36 | 0 | 0 |
+| Android | 36 | 14 | 15 | 0 |
+
+The [native audit](tests/native_corpus.py) also compiled the C model for
+all 29 Linux and 36 Android acceptances. It prints each disagreement.
+The [Web publication tests](COVERAGE.md#standalone-compiler-fixtures)
+cover startup separately. Five additional experimental Web builds
+remain outside the accepted set.
+
+```sh
+make -C c23 check-contract-web RUST_EXACT=/absolute/path/to/exact
+make -C c23 audit-contract-native RUST_EXACT=/absolute/path/to/exact
+make -C c23 test-native-corpus
+```
+
+The remaining Android cases are listed here without the `.contract`
+extension. Their sources illustrate two separate gaps.
+
+* **Data and actions.** `empty-list`, `instance-args`, `instance`,
+  `list-construction`, `lists`, `now-screen`, `records`, `routes`, `search`
+  and `use/app` call external providers. Some also require additional
+  argument types or record operations. A Rust check can accept a provider
+  call before the application supplies its implementation.
+* **Drawing.** `canvas`, `surface-empty`, `surface-named`, `surface-short`
+  and `surface` need custom surfaces or bindings between their renderers
+  and the application.
+
+The seven [model checks](Makefile) cover `let` and `segments` on both native
+hosts and `accessibility`, `tabs` and `insets` on Android. GTK and Android
+also exercise the `read` button against actual widget dimensions. The GTK
+test changes the allocation before the second press. The tests cover
+button actions reading `frame()`. They do not establish intrinsic size
+measurement or geometry reads from every event source.
+
+The segment tests supply synthetic viewport data. Native adapters still
+need fold sensors and full layout support for segmented screens. The
+Android button tests verify image properties and actions in the C model.
+The native renderer still lacks some of the nested symbol artwork.
 
 ### Logical spacing
 

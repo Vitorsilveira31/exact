@@ -20,6 +20,9 @@ int ex_language(const char *tag);
 const char *ex_language_tag(void);
 EX_API(ex_init) void ex_init(void);
 EX_API(ex_ready) int ex_ready(void);
+// EX_BOX_COUNT apps read a snapshot of the last layout before dispatch.
+int ex_read_boxes(int source);
+void ex_box(int i, double x, double y, double width, double height, double natural_w, double natural_h);
 // An EX_PERSIST app stages validated JSON slots together. A refused apply
 // leaves the current model intact. Read each result before reusing the buffer.
 enum { EX_PERSIST_BYTES = 65536 };
@@ -169,6 +172,9 @@ EX_API(ex_key) int ex_key(int i,const char *key,int shift);
 EX_API(ex_wants_viewport) int ex_wants_viewport(void);
 int ex_page_online(int online);
 EX_API(ex_viewport) int ex_viewport(int width,int height,int reduced,int pointer);
+// Apps reading segment counts, posture or density accept one atomic sample.
+EX_API(ex_segments) int ex_segments(int width,int height,int reduced,int pointer,int transparency,
+                                    int folded,double horizontal,double vertical,double density);
 EX_API(ex_face_weight) int ex_face_weight(int j);
 EX_API(ex_face_italic) int ex_face_italic(int j);
 EX_API(ex_face_count) int ex_face_count(void);
