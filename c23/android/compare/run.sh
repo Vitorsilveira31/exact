@@ -65,7 +65,7 @@ render() {
         org.junit.runner.JUnitCore "$entry"
 }
 
-for app in hello apple-tabs apple-alerts notes apple-fields apple-list; do
+for app in hello apple-tabs apple-alerts notes apple-fields apple-list studio; do
     dir="$out/$app"
     mkdir "$dir"
     source="$root/apps/$app/app.contract"

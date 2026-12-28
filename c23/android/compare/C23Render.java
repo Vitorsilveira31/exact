@@ -54,6 +54,8 @@ public final class C23Render {
         Main main = controller.get();
         main.connections = url -> new Reply(url,requests);
         main.sockets = () -> { throw new AssertionError("unexpected socket"); };
+        LoopbackFixture studio = new LoopbackFixture();
+        if ("studio".equals(APP)) main.sockets = studio;
         controller.setup();
         try {
             ViewGroup content = main.findViewById(android.R.id.content);
@@ -99,6 +101,25 @@ public final class C23Render {
                 frames(2);
                 capture("returned","Amber 1.1");
                 assertTrue(requests.isEmpty());
+            } else if ("studio".equals(APP)) {
+                var board = studio.receive(4740);
+                assertTrue(board.out.toString("UTF-8").startsWith("GET /board HTTP/1.1"));
+                capture("initial","Exact Studio");
+                board.reply(200,BOARD);
+                awaitTag(root,"select-notes");
+                capture("board","Select");
+                tap(root,"select-notes");
+                var select = studio.receive(4740);
+                assertTrue(select.out.toString("UTF-8").startsWith("POST /select/notes HTTP/1.1"));
+                select.reply(409,"{}");
+                awaitTag(root,"refused-message");
+                capture("refused","select: HTTP 409 from http://127.0.0.1:4740");
+                var refresh = studio.receive(4740);
+                assertTrue(refresh.out.toString("UTF-8").startsWith("GET /board HTTP/1.1"));
+                refresh.reply(200,BOARD.replace("\"live\":false","\"live\":true"));
+                awaitTag(root,"deselect-notes");
+                capture("updated","Deselect");
+                assertTrue(studio.calls.isEmpty());
             } else if ("notes".equals(APP)) {
                 Reply req = next(requests,"notes.example");
                 assertEquals("/notes",req.getURL().getPath());
@@ -113,6 +134,25 @@ public final class C23Render {
                 req.reply(200,java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("notes"))));
                 awaitTag(root,"row-1");
                 capture("loaded","Groceries");
+                tap(root,"row-1");
+                req = next(requests,"notes.example");
+                assertEquals("/notes/1",req.getURL().getPath());
+                assertEquals("GET",req.getRequestMethod());
+                assertEquals("",label(root,"title"));
+                capture("pending-detail","Save");
+                req.reply(503,"{}");
+                awaitTag(root,"retry-detail");
+                capture("failed-detail","Couldn’t load this note. Retry");
+                tap(root,"retry-detail");
+                req = next(requests,"notes.example");
+                assertEquals("/notes/1",req.getURL().getPath());
+                assertEquals("GET",req.getRequestMethod());
+                capture("retrying-detail","Save");
+                var file = java.nio.file.Path.of(System.getProperty("notes")).resolveSibling("note-1.json");
+                req.reply(200,java.nio.file.Files.readString(file));
+                LoopbackFixture.await(() -> "Groceries".equals(label(root,"title")));
+                capture("detail","Groceries");
+                main.onBackPressed(); capture("back","Groceries");
             } else if ("apple-alerts".equals(APP)) {
                 capture("initial","Open alert");
                 assertEquals("none|0",label(root,"state"));

@@ -136,8 +136,23 @@ final class Material {
         }
     }
 
+    private static final int[] ACCESSIBILITY_BODY_SIZES = {28, 33, 40, 47, 53};
+
     private Button caption(int color, boolean control) {
         Button button = new Button(context) {
+            @Override protected void onMeasure(int width, int height) {
+                if (control && length() > 0 && MeasureSpec.getMode(width) != MeasureSpec.EXACTLY) {
+                    // core-layout's title_insets gives a plain control 12 dp on
+                    // either side, increasing at accessibility text sizes.
+                    int inset = 24;
+                    int body = sp(16);
+                    for (int step : ACCESSIBILITY_BODY_SIZES) if (body >= dp(step)) inset += 4;
+                    int desired = (int)Math.ceil(getPaint().measureText(getText().toString()))
+                            + dp(inset) + getPaddingLeft() + getPaddingRight();
+                    width = MeasureSpec.makeMeasureSpec(resolveSize(desired, width), MeasureSpec.EXACTLY);
+                }
+                super.onMeasure(width, height);
+            }
             @Override protected void onDraw(Canvas canvas) {
                 drawCaption(canvas, this);
             }
@@ -598,7 +613,7 @@ final class Material {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private String label = "";
         final boolean plain;
-        private final boolean canvasField;
+        final boolean canvasField;
         private boolean collapseInsets;
         private int baselineShift;
         final ColorStateList defaultHints;
@@ -639,6 +654,13 @@ final class Material {
         }
 
         @Override protected void onMeasure(int width, int height) {
+            if (canvasField && MeasureSpec.getMode(width) != MeasureSpec.EXACTLY) {
+                // engine/core/src/layout_seam.rs FIELD_SAMPLES. The width of
+                // an unstyled input is independent of the current draft.
+                int sample = (int)Math.ceil(getPaint().measureText("00000000000000000000"));
+                int desired = sample + getPaddingLeft() + getPaddingRight();
+                width = MeasureSpec.makeMeasureSpec(resolveSize(desired, width), MeasureSpec.EXACTLY);
+            }
             // The single-line overlay gets its line advance from the canvas.
             if (canvasField && MeasureSpec.getMode(height) != MeasureSpec.EXACTLY) {
                 int line = getLineHeight() + getPaddingTop() + getPaddingBottom();
@@ -667,8 +689,9 @@ final class Material {
             return collapseInsets ? 0 : super.getCompoundPaddingBottom() - baselineShift;
         }
         @Override public void scrollTo(int x, int y) {
-            // An empty unfocused overlay shows the hint at the line origin.
-            super.scrollTo(x, canvasField && !isFocused() && length() == 0 ? 0 : y);
+            // Keep unfocused single-line text and its hint at the same
+            // origin when a network response replaces the empty value.
+            super.scrollTo(x, canvasField && !isFocused() ? 0 : y);
         }
 
         void label(String value) {

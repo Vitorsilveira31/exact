@@ -1,14 +1,14 @@
 # Compare Android rendering with the Rust host
 
-The test compares 31 states from the repository's Hello, Apple Tabs,
-Apple Alerts, Notes, Apple Fields and Apple List contracts. Both JNI libraries run on
+The test compares 40 states from the repository's Hello, Apple Tabs,
+Apple Alerts, Notes, Apple Fields, Apple List and Studio contracts. Both JNI libraries run on
 Linux with the same API 35 Robolectric native graphics backend. The Kotlin
 host uses the light theme from the hybrid Android manifest and draws Rust
 scene deltas through ExactCanvasView. It mounts native EditText views
-through ExactFieldHost for the Apple Fields form and Apple List search.
+through ExactFieldHost for Apple Fields, Apple List, Notes and Studio.
 The Java host opens the C23 Activity and draws its content view.
-No fixture replaces either renderer. The test supplies the same product,
-notes and paginated list responses in memory and disables network access.
+No fixture replaces either renderer. The test supplies identical responses
+in memory to both hosts and disables network access.
 
 Follow the [widget test setup](../tests/README.md) to prepare JDK 21 and
 the offline Robolectric classpath. Also install Android SDK platform 36 for
@@ -34,7 +34,11 @@ then returns to the empty list with system Back. After delivery it checks
 the product list, details, Search, Saved, tab history, system Back, cover
 and uncover. Notes checks the list error after a 503 response and the
 loaded list after tapping Retry and delivering the original
-`apps/notes/data/notes.json`. Apple Fields checks the initial form and the
+`apps/notes/data/notes.json`. It then opens the first note and checks
+the pending request, a second 503, another retry, the native title field
+filled by `note-1.json` and the list after system Back.
+
+Apple Fields checks the initial form and the
 two states reached by tapping Next twice. The name field changes its
 padding and hint, the second hint changes from translucent red to blue
 and back to the default tint, and the draft switches to search and back.
@@ -47,6 +51,11 @@ row and jumps back to the top. Both hosts receive the four original JSON
 pages from `apps/apple-list/data`. The test sets scroll offsets directly
 and checks the labels and IDs of mounted rows, including rows buffered
 outside the viewport.
+
+Studio checks the initial view and a board with one card. Both hosts
+receive a 409 response to the selection request. The test compares the
+failure message and the refreshed board after the card becomes live.
+The mock supplies the board and the edit field remains empty.
 
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic

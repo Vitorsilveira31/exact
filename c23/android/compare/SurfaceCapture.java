@@ -13,6 +13,8 @@ public final class SurfaceCapture {
     public static final int HEIGHT = 920;
     public static final String QUALIFIERS = "w402dp-h920dp-notnight-mdpi";
     public static final String REPLY = "[{\"id\":31,\"title\":\"Canvas bag\"},{\"id\":45,\"title\":\"Flask\"}]";
+    public static final String BOARD = "{\"design\":\"original\",\"bounds\":{\"live\":1,\"refreshes\":2},\"cards\":["
+            + "{\"name\":\"notes\",\"host\":\"web\",\"live\":false,\"current\":true,\"refreshing\":false}]}";
     public static final String APP = System.getProperty("contract");
     public static final File OUT = new File(System.getProperty("outdir"));
 

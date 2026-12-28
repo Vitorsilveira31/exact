@@ -48,7 +48,7 @@ class RustRender {
                 { _, _ -> }, { _, _, _, _, _ -> error("Unexpected gesture") }, {})
             canvas.becomeGround()
             vectors.attach(scene)
-            val surface = if (APP == "apple-fields" || APP == "apple-list") {
+            val surface = if (APP == "apple-fields" || APP == "apple-list" || APP == "notes" || APP == "studio") {
                 val root = FrameLayout(activity)
                 root.addView(canvas)
                 fields = ExactFieldHost(activity, activity.packageName, root, scene, canvas,
@@ -96,7 +96,12 @@ class RustRender {
                 check(nodes.any { it.text == label }) { "No label '$label': $data" }
                 fields?.let {
                     it.sync(false)
-                    val expected = if (APP == "apple-fields") 3 else if (phase == "initial") 1 else 0
+                    val expected = when (APP) {
+                        "apple-fields" -> 3
+                        "studio" -> 1
+                        "notes" -> if (phase.endsWith("detail")) 1 else 0
+                        else -> if (phase == "initial") 1 else 0
+                    }
                     check(it.bindings.size == expected) { "Expected $expected native inputs, found ${it.bindings.size}" }
                 }
                 draw(surface, phase, data)
@@ -142,9 +147,25 @@ class RustRender {
                 capture("last", "160|5|true|4")
                 scrollTo(0)
                 capture("returned", "Amber 1.1")
+            } else if (APP == "studio") {
+                fun readStudio(method: String, path: String) =
+                    HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
+                        .single().also { check(it.url == "http://127.0.0.1:4740$path" && it.method == method) }
+                val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
+                capture("initial", "Exact Studio")
+                check(Native.completeHttp(handle, readStudio("GET", "/board").id, 200, headers,
+                    BOARD.toByteArray(), SystemClock.uptimeMillis()))
+                capture("board", "Select")
+                press("select-notes")
+                check(Native.completeHttp(handle, readStudio("POST", "/select/notes").id, 409, headers,
+                    "{}".toByteArray(), SystemClock.uptimeMillis()))
+                capture("refused", "select: HTTP 409 from http://127.0.0.1:4740")
+                check(Native.completeHttp(handle, readStudio("GET", "/board").id, 200, headers,
+                    BOARD.replace("\"live\":false", "\"live\":true").toByteArray(), SystemClock.uptimeMillis()))
+                capture("updated", "Deselect")
             } else if (APP == "notes") {
-                fun readNotes() = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
-                    .single().also { check(it.url == "https://notes.example/notes" && it.method == "GET") }
+                fun readNotes(path: String = "/notes") = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
+                    .single().also { check(it.url == "https://notes.example$path" && it.method == "GET") }
                 val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
                 check(Native.completeHttp(handle, readNotes().id, 503, headers, "{}".toByteArray(), SystemClock.uptimeMillis()))
                 capture("failed", "Couldn’t load the notes list. Retry")
@@ -152,6 +173,17 @@ class RustRender {
                 val reply = File(checkNotNull(System.getProperty("notes"))).readBytes()
                 check(Native.completeHttp(handle, readNotes().id, 200, headers, reply, SystemClock.uptimeMillis()))
                 capture("loaded", "Groceries")
+                press("row-1"); capture("pending-detail", "Save")
+                check(Native.completeHttp(handle, readNotes("/notes/1").id, 503, headers,
+                    "{}".toByteArray(), SystemClock.uptimeMillis()))
+                capture("failed-detail", "Couldn’t load this note. Retry")
+                press("retry-detail"); capture("retrying-detail", "Save")
+                val note = File(checkNotNull(System.getProperty("notes"))).resolveSibling("note-1.json")
+                check(Native.completeHttp(handle, readNotes("/notes/1").id, 200, headers,
+                    note.readBytes(), SystemClock.uptimeMillis()))
+                capture("detail", "Groceries")
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("back", "Groceries")
             } else if (APP == "apple-alerts") {
                 capture("initial", "Open alert")
                 check(scene.nodes.values.single { it.testId == "state" }.text == "none|0")

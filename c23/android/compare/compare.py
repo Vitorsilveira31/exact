@@ -7,8 +7,9 @@ import sys
 from PIL import Image
 
 PHASES = {
+    "studio": ("initial", "board", "refused", "updated"),
     "hello": ("initial",),
-    "notes": ("failed", "loaded"),
+    "notes": ("failed", "loaded", "pending-detail", "failed-detail", "retrying-detail", "detail", "back"),
     "apple-alerts": ("initial",),
     "apple-fields": ("initial", "full-name", "empty"),
     "apple-list": (

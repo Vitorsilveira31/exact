@@ -1084,8 +1084,13 @@ public final class Widgets {
         @Override public int getResponseCode() throws IOException {
             requests.add(this);
             try {
-                if (!ready.await(10, TimeUnit.SECONDS)) throw new IOException("No test response");
+                // The fixture can keep a page pending across several frames and
+                // virtual timer ticks. Wall time spent by Robolectric must not
+                // turn this into a failed HTTP response. Main.onDestroy interrupts
+                // any worker still waiting when the test exits.
+                ready.await();
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 throw new IOException(e);
             }
             return responseCode;

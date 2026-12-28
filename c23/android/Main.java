@@ -359,7 +359,8 @@ public final class Main extends Activity {
                 }
                 if (forms != null && forms.stretch(i, parent)) grow = 1;
                 if (frame != null && forma.has(i, "flex")) grow = Forma.number(forma.prop(i, "flex"));
-                if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0) grow = 1;
+                if (modern && row && Native.kind(i) == Native.INPUT && Native.width(i) == 0
+                        && !(view instanceof Material.Field && ((Material.Field)view).canvasField)) grow = 1;
                 if ((tour == null || reflow != null) && !(book != null && container instanceof Orientation.Wrap)
                         && row && i == parent + 1 && Native.kind(parent) == Native.ROW
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
@@ -859,7 +860,18 @@ public final class Main extends Activity {
                         ((Material.TopBar) views[parent]).title(text);
                     else {
                         text.setTypeface(Typeface.DEFAULT_BOLD);
-                        text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
+                        // kernel/tables/schema.json textStyles at a 16 sp body.
+                        if (forma.simpleColors) {
+                            text.setTextSize(level == 1 ? 27 : level == 2 ? 21 : level == 3 ? 19 : 16);
+                            // Native.singleLineMetrics rounds the line box up
+                            // before applying the viewport density.
+                            if (Native.fontSize(i) == 0 && !forma.has(i, "font-size")
+                                    && !forma.has(i, "line-height") && !forma.has(i, "min-height")) {
+                                var p = text.getPaint();
+                                float density = getResources().getDisplayMetrics().density;
+                                text.setMinHeight(dp((int)Math.ceil((p.descent() - p.ascent()) / density)));
+                            }
+                        } else text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
                     }
                 }
                 material.style(text, decode(Native.font(i)), decode(Native.color(i)));
@@ -945,6 +957,11 @@ public final class Main extends Activity {
                     && !(view instanceof Surfaces.Popover)
                     && !(views[parent] instanceof Charts.Rows)) {
                 int gap = hasChild[parent] ? dp(Native.gap(parent)) : 0;
+                // A main element flows as a block unless the author selects
+                // a layout that distributes gaps between its children.
+                if (gap > 0 && forma.simpleColors && "main".equals(decode(Native.tag(parent)))
+                        && !forma.has(parent, "flex-direction")
+                        && !forma.has(parent, "display")) gap = 0;
                 if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
                 if (duo == null && hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
                     gap = dp(8);
