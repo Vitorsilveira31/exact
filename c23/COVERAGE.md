@@ -25,7 +25,7 @@ adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
 matched 112 GTK window pairs at startup and after resizing. A separate
-Linux click test matched 102 of 116 frames with normal redraws. Both
+Linux click test matched 110 of 116 frames with normal redraws. Both
 hosts matched all 116 when asked to repaint the whole window.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
@@ -1382,17 +1382,15 @@ the system librsvg library for the affected artwork.
 The [click comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
 Apple Vectors matched 16/16, Apple Appearance 20/20, Apple Tabs 28/28,
-Apple Navigation 8/8, Product Tabs 16/16, Forma Starter 8/16 and Tier2
+Apple Navigation 8/8, Product Tabs 16/16, Forma Starter 16/16 and Tier2
 Text 6/12. The two navigation sequences exposed a second Back control,
 a stretched checkmark and an extra horizontal layout on the detail page.
 The GTK host now keeps a single title-bar Back button and respects the
-declared layout. The direct comparison was **102/116**. The 14 differing
-frames contain 751 differing RGB pixels across 84,572,100 tested pixels.
-The latest run repeated the 44 clicks in Product Tabs, Forma Starter and
-Tier2 Text. Four more frames matched after the radio button change.
-One more Tier2 Text frame matched as the Rust rendering varied between
-runs. The remaining differences cover 626 shadow pixels in Forma Starter
-and 125 pixels on text edges in Tier2 Text.
+declared layout. The direct comparison was **110/116**. The six differing
+frames contain 125 differing RGB pixels across 84,572,100 tested pixels,
+all on text edges in Tier2 Text. Limiting pointer redraws on native
+buttons to the face or symbol resolved the 626 shadow pixels in Forma
+Starter. Keyboard focus still requests a full button redraw.
 With `--full-redraw` on both GTK hosts, all **116/116** matched without
 an intervening resize. That option changes repaint cost. The comparison
 keeps incremental redraws as its default. In a separate 1× comparison

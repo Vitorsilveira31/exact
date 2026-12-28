@@ -445,7 +445,96 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     if (layer) cairo_surface_destroy(layer);
     return FALSE;
 }
+
+// GTK 4 tracks the face, symbol and shadow independently. GTK 3 requests
+// the entire widget clip for hover and click-focus changes, including the
+// unchanged shadow or the blank hit area around a frameless symbol.
+typedef struct {
+    GtkButton button;
+    GtkStateFlags painted;
+    bool focus_visible, restyling;
+} ExactFace;
+typedef GtkButtonClass ExactFaceClass;
+G_DEFINE_TYPE(ExactFace, exact_face, GTK_TYPE_BUTTON)
+
+static gboolean exact_face_draw(GtkWidget *w, cairo_t *cr) {
+    ExactFace *face = (ExactFace *)w;
+    face->painted = gtk_widget_get_state_flags(w);
+    face->focus_visible = gtk_widget_has_visible_focus(w);
+    return GTK_WIDGET_CLASS(exact_face_parent_class)->draw(w, cr);
+}
+
+// Adwaita can animate the image color for several frames after hover.
+static void exact_face_style(GtkWidget *w) {
+    ExactFace *face = (ExactFace *)w;
+    face->restyling = true;
+    GTK_WIDGET_CLASS(exact_face_parent_class)->style_updated(w);
+    face->restyling = false;
+}
+
+static bool face_pointer_update(GtkWidget *w) {
+    ExactFace *face = (ExactFace *)w;
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    if (rendering || !face->painted || face->focus_visible || gtk_widget_has_visible_focus(w) ||
+        !parent || GTK_IS_HEADER_BAR(parent) || g_object_get_data(G_OBJECT(parent), "opacity-groups") ||
+        gtk_widget_get_opacity(w) != 1) return false;
+    GtkStateFlags changes = gtk_widget_get_state_flags(w) ^ face->painted;
+    if (changes & ~(GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_ACTIVE | GTK_STATE_FLAG_FOCUSED)) return false;
+    if (changes & GTK_STATE_FLAG_PRELIGHT) return true;
+    // On focus transfer GTK invalidates the old button before clearing its focus flag.
+    GdkEvent *event = gtk_get_current_event();
+    if (!event) {
+        GtkStyleContext *style = gtk_widget_get_style_context(w);
+        return face->restyling && !changes && gtk_style_context_has_class(style, "icon-only");
+    }
+    bool click = event->type == GDK_BUTTON_PRESS || event->type == GDK_BUTTON_RELEASE;
+    gdk_event_free(event);
+    return click;
+}
+
+static void exact_face_damage(GtkWidget *w, const cairo_region_t *requested) {
+    GtkWidgetClass *base = GTK_WIDGET_CLASS(exact_face_parent_class);
+    GtkAllocation clip, area;
+    gtk_widget_get_clip(w, &clip);
+    cairo_region_get_extents(requested, &area);
+    if (cairo_region_num_rectangles(requested) == 1 && gdk_rectangle_equal(&clip, &area) &&
+        face_pointer_update(w)) {
+        GtkStyleContext *style = gtk_widget_get_style_context(w);
+        if (gtk_style_context_has_class(style, "native"))
+            gtk_widget_get_allocation(w, &area);
+        else if (gtk_style_context_has_class(style, "content") &&
+                 gtk_style_context_has_class(style, "icon-only") && gtk_bin_get_child(GTK_BIN(w)))
+            gtk_widget_get_clip(gtk_bin_get_child(GTK_BIN(w)), &area);
+        if (gdk_rectangle_intersect(&clip, &area, &area) && !gdk_rectangle_equal(&area, &clip)) {
+            cairo_region_t *dirty = cairo_region_create_rectangle(&area);
+            base->queue_draw_region(w, dirty);
+            cairo_region_destroy(dirty);
+            return;
+        }
+    }
+    base->queue_draw_region(w, requested);
+}
+
+static void exact_face_class_init(ExactFaceClass *klass) {
+    GTK_WIDGET_CLASS(klass)->queue_draw_region = exact_face_damage;
+    GTK_WIDGET_CLASS(klass)->draw = exact_face_draw;
+    GTK_WIDGET_CLASS(klass)->style_updated = exact_face_style;
+}
+
+static void exact_face_init(ExactFace *face) {
+    (void)face;
+}
 #endif
+
+static GtkWidget *ordinary_button(int i) {
+#ifdef EX_MODERN_HOST
+    if (!full_redraw && native_appearance(i) && !ex_rich_button(i) && !custom_command(i))
+        return g_object_new(exact_face_get_type(), NULL);
+#else
+    (void)i;
+#endif
+    return gtk_button_new();
+}
 
 static void update_button(GtkWidget *w, int i, const char *text) {
     GtkWidget *caption = g_object_get_data(G_OBJECT(w), "caption");

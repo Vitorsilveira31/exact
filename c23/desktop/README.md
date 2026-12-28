@@ -178,16 +178,16 @@ They exclude opening and resize checks.
 | --- | --- | --- | --- | --- |
 | Product Tabs, Reviews / Open / Sort / Upload | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 | Tier2 Text, 190 / 270 / 330 pt | 0 / 14 / 0 | 10 / 13 / 40 | 24 / 24 / 0 | 0 / 0 / 0 |
-| Forma Starter, task / note / list / add | 0 / 0 / 32 / 32 | 0 / 0 / 31 / 31 | 0 / 0 / 126 / 126 | 0 / 0 / 124 / 124 |
+| Forma Starter, task / note / list / add | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 | Apple Vectors, pressed / ready / disabled / enabled | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 
-**46 of 60** frames matched directly. Of the 48,284,100 pixels compared,
-751 differed at button shadows and text edges. We repeated the first
-three sequences. In Product Tabs, repainting only the row under an
-opaque radio button now leaves its face untouched. Sort and Upload
-matched at both scales. In Forma Starter, a deferred icon load leaves a
-gap in the shadow above it. After the List click the C23 host draws
-the entire shadow while GTK 4 retains the gap until a full repaint.
+**54 of 60** frames matched directly. Of the 48,284,100 pixels compared,
+125 differed at text edges. In Product Tabs, repainting only the row
+under an opaque radio button now leaves its face untouched. In Forma
+Starter, the full GTK 3 invalidation after List and Add redrew an
+adjacent shadow. Plain buttons now limit pointer redraws to their face
+or the frameless symbol. Keyboard focus still repaints the whole control.
+All 16 post-click frames matched in both redraw modes.
 
 For Tier2 Text, two runs of the Rust executable matched one another.
 On a third run, the 190 pt light view at 1× changed by 18 pixels on
@@ -255,10 +255,10 @@ at logical size before rasterization at the requested scale.
 | --- | ---: | ---: | ---: |
 | Apple Tabs | 28/28 | 28/28 | 18,144,000 |
 | Apple Navigation | 8/8 | 8/8 | 5,184,000 |
-| All seven examples | 102/116 | 116/116 | 84,572,100 |
+| All seven examples | 110/116 | 116/116 | 84,572,100 |
 
-The 751 differing pixels in the default run were confined to Tier2
-Text and Forma Starter. The totals exclude opening and
+The 125 differing pixels in the default run were confined to Tier2
+Text. The totals exclude opening and
 resize checks. The navigation sequences cover the indicated pages,
 leaving sheet gestures and live product data outside these comparisons.
 

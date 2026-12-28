@@ -1044,7 +1044,7 @@ static GtkWidget *make_widget(int i) {
         else if (ex_pressed(i) >= 0)
             w = gtk_toggle_button_new();
         else
-            w = gtk_button_new();
+            w = ordinary_button(i);
         GtkWidget *symbol = NULL;
 #ifdef EX_MODERN_HOST
         bool native = native_appearance(i);
