@@ -39,12 +39,12 @@ final class TerminalFixture {
         assertEquals(n, recent(one));
 
         long t = SystemClock.uptimeMillis();
-        assertEquals(14, Native.terminalSize(one.node), 0.01);
+        assertEquals(13, Native.terminalSize(one.node), 0.01);
         MeterFixture.touch(one, t, MotionEvent.ACTION_DOWN, 0);
         MeterFixture.touch(one, t, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 28);
         MeterFixture.touch(one, t, MotionEvent.ACTION_MOVE, 56);
         MeterFixture.touch(one, t, MotionEvent.ACTION_UP, 0);
-        assertEquals(28, Native.terminalSize(one.node), 0.01);
+        assertEquals(26, Native.terminalSize(one.node), 0.01);
 
         tap(root, "lines");
         for (int i = 2; i <= 5; i++) tap(root, "open");

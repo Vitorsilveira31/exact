@@ -969,7 +969,7 @@ static GtkWidget *make_widget(int i) {
 #if defined(EX_FLOW_HOST) || defined(EX_MAP_HOST) || defined(EX_HISTORY_HOST)
             g_object_set_data(G_OBJECT(w), "justify", GINT_TO_POINTER(!strcmp(property(i, "justify-content"), "space-between")));
 #else
-            if (ex_parent(i + 1) == i && ex_kind(i + 1) == EX_TEXT)
+            if (ex_parent(i + 1) == i && (ex_kind(i + 1) == EX_TEXT || ex_kind(i + 1) == EX_BUTTON))
 #endif
                 g_signal_connect_after(w, "size-allocate", G_CALLBACK(align_controls), GINT_TO_POINTER(ex_gap(i)));
             gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(w), GTK_SELECTION_NONE);

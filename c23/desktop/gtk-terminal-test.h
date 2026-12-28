@@ -13,9 +13,15 @@ static void check_terminals(void) {
     text("title-1", "shell 1: 10000 lines");
     int width = gtk_widget_get_allocated_width(area);
     int height = gtk_widget_get_allocated_height(area);
-    CHECK(width > 850 && height > 500);
+    CHECK(gtk_widget_get_allocated_width(window) == 540 && gtk_widget_get_allocated_height(window) == 480);
+    CHECK(width == 516 && height == 376);
+    GtkWidget *rest = find(window, "rest");
+    int x, y;
+    CHECK(rest && gtk_widget_translate_coordinates(rest, window, 0, 0, &x, &y) && x == 228 && y == 12);
     unsigned ground = pixel(area, width - 1, height - 1);
-    CHECK((ground & 0xf0f0f0) == 0x000010);
+    CHECK(ground == 0x0d0d12);
+    if (gtk_widget_get_scale_factor(area) == 1)
+        CHECK(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(area), "line-height")) == 17);
     tap("rest");
     modern_idle(80);
     char *newest = g_strdup(ex_terminal_row(node, 0, 15));
@@ -30,7 +36,7 @@ static void check_terminals(void) {
     CHECK(!strcmp(ex_terminal_row(node, 0, 15), newest));
     g_free(newest);
     g_signal_emit_by_name(zoom, "scale-changed", 2.);
-    CHECK(ex_terminal_size(node) == 28);
+    CHECK(ex_terminal_size(node) == 26);
     tap("open");
     tap("open");
     modern_idle(120);
@@ -40,7 +46,7 @@ static void check_terminals(void) {
     CHECK(gtk_widget_get_allocated_width(area) < width * .55);
     CHECK(gtk_widget_get_allocated_width(third) == width);
     CHECK(gtk_widget_get_allocated_height(third) > height * .35);
-    CHECK(ex_terminal_size(terminal_index("terminal-2")) == 14);
+    CHECK(ex_terminal_size(terminal_index("terminal-2")) == 13);
     tap("open");
     tap("open");
     modern_idle(80);
@@ -51,7 +57,7 @@ static void check_terminals(void) {
     modern_idle(250);
     CHECK(!find(window, "terminal-2"));
     text("title-5", "shell 5: 10000 lines");
-    CHECK(ex_terminal_size(terminal_index("terminal-1")) == 28);
+    CHECK(ex_terminal_size(terminal_index("terminal-1")) == 26);
     tap("measure");
     modern_idle(150);
     int frame = ex_terminal_frame(node);

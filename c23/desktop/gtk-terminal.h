@@ -86,26 +86,41 @@ static void measurement_grid(cairo_t *cr, int width, int height, int frame) {
 static gboolean terminal_draw(GtkWidget *area, cairo_t *cr, gpointer data) {
     int i = GPOINTER_TO_INT(data), frame = ex_terminal_frame(i);
     if (frame < 0) return TRUE;
-    cairo_set_source_rgb(cr, .05, .05, .07);
+    cairo_set_source_rgb(cr, 13. / 255, 13. / 255, 18. / 255);
     cairo_paint(cr);
-    cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, ex_terminal_size(i));
-    cairo_font_extents_t font;
-    cairo_font_extents(cr, &font);
-    cairo_text_extents_t glyph;
-    cairo_text_extents(cr, "0", &glyph);
-    int height = MAX(1, (int)ceil(font.height));
-    int width = MAX(1, (int)lround(glyph.x_advance));
+    // Measure a zero in device pixels, as in the Linux surface glyph provider.
+    // Grid rounds the ascent and descent separately before counting rows.
+    int scale = gtk_widget_get_scale_factor(area);
+    PangoContext *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+    cairo_font_options_t *options = cairo_font_options_create();
+    cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+    pango_cairo_context_set_font_options(context, options);
+    cairo_font_options_destroy(options);
+    g_autoptr(PangoLayout) layout = pango_layout_new(context);
+    g_object_unref(context);
+    PangoFontDescription *font = pango_font_description_from_string("monospace");
+    pango_font_description_set_absolute_size(font, ex_terminal_size(i) * scale * PANGO_SCALE);
+    pango_layout_set_font_description(layout, font);
+    pango_font_description_free(font);
+    pango_layout_set_text(layout, "0", 1);
+    int advance, line;
+    pango_layout_get_size(layout, &advance, &line);
+    int baseline = pango_layout_get_baseline(layout);
+    int top = MAX(1, PANGO_PIXELS_CEIL(baseline));
+    int height = top + MAX(0, PANGO_PIXELS_CEIL(line - baseline));
+    int width = MAX(1, PANGO_PIXELS(advance));
     g_object_set_data(G_OBJECT(area), "line-height", GINT_TO_POINTER(height));
-    int shown = MAX(1, gtk_widget_get_allocated_height(area) / height);
+    int shown = MAX(1, gtk_widget_get_allocated_height(area) * scale / height);
+    cairo_scale(cr, 1. / scale, 1. / scale);
     if (frame) measurement_grid(cr, width, height, frame);
     for (int row = 0; row < (frame ? 60 : shown + 1); ++row) {
         const char *text = ex_terminal_row(i, row, frame ? 60 : shown);
         if (!*text) continue;
         if (!frame && strstr(text, " 500 ")) cairo_set_source_rgb(cr, 1, 120. / 255, 110. / 255);
         else cairo_set_source_rgb(cr, 222. / 255, 222. / 255, 222. / 255);
-        cairo_move_to(cr, 0, row * height + ceil(font.ascent));
-        cairo_show_text(cr, text);
+        pango_layout_set_text(layout, text, -1);
+        cairo_move_to(cr, 0, row * height + top);
+        pango_cairo_show_layout_line(cr, pango_layout_get_line_readonly(layout, 0));
     }
     return TRUE;
 }
@@ -138,7 +153,7 @@ static void terminal_drag(GtkGestureDrag *gesture, double dx, double dy, gpointe
     TerminalTouch *touch = data;
     GtkWidget *area = widgets[touch->node];
     int line = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(area), "line-height"));
-    if (line) ex_terminal_scroll(touch->node, (touch->last - dy) / line);
+    if (line) ex_terminal_scroll(touch->node, (touch->last - dy) * gtk_widget_get_scale_factor(area) / line);
     touch->last = dy;
     gtk_widget_queue_draw(area);
 }
@@ -181,7 +196,6 @@ static GtkWidget *terminal_widget(int i) {
         gtk_widget_set_vexpand(box, TRUE);
         gtk_widget_set_size_request(box, -1, 240);
         g_signal_connect_after(box, "size-allocate", G_CALLBACK(terminal_layout), GINT_TO_POINTER(i));
-        gtk_window_set_default_size(GTK_WINDOW(gtk_widget_get_toplevel(widgets[0])), 1000, 760);
         return box;
     }
     if (strcmp(ex_tag(i), "canvas")) return NULL;

@@ -33,7 +33,7 @@ static Terminal *mount_terminal(int i, double ms) {
             }
         }
         if (mounted) continue;
-        *v=(Terminal){.node=-1,.mode=-1,.size=14,.top=-1,.last=ms,.start=ms};
+        *v=(Terminal){.node=-1,.mode=-1,.size=13,.top=-1,.last=ms,.start=ms};
         copy_text(v->name,property(i,"name"));
         return v;
     }
@@ -166,7 +166,7 @@ int ex_terminal_frame(int i) {
 }
 double ex_terminal_size(int i) {
     Terminal *v=terminal_at(i);
-    return v?v->size:14;
+    return v?v->size:13;
 }
 void ex_terminal_zoom(int i,double factor) {
     Terminal *v=terminal_at(i);
@@ -186,7 +186,7 @@ void ex_terminal_scroll(int i,double lines) {
 #else
 int ex_terminal_tick(int i,double ms) { (void)i; (void)ms; return 0; }
 int ex_terminal_frame(int i) { (void)i; return -1; }
-double ex_terminal_size(int i) { (void)i; return 14; }
+double ex_terminal_size(int i) { (void)i; return 13; }
 void ex_terminal_zoom(int i,double factor) { (void)i; (void)factor; }
 void ex_terminal_scroll(int i,double lines) { (void)i; (void)lines; }
 const char *ex_terminal_row(int i,int row,int shown) { (void)i; (void)row; (void)shown; return ""; }

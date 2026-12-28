@@ -52,6 +52,7 @@ static bool native_appearance(int i) {
     for (int n = 0; n < ex_style_count(i); ++n) {
         const char *key = ex_style_key(i, n);
         if (!strcmp(key, "width") && ex_kind(ex_parent(i)) == EX_ROW && button_share(i)) continue;
+        if (!strcmp(key, "flex-shrink") && !strcmp(ex_style_value(i, n), "0")) continue;
         if (!strcmp(key, "commandfor") || !strcmp(key, "command") || !strcmp(key, "pointer-events")) continue;
         if (!strcmp(key, "border-radius") && ex_inherited_dial(i, ex_style_value(i, n), system_dark)) continue;
         return false;

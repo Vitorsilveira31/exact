@@ -214,6 +214,7 @@ static void terminal(void) {
     int i=find("terminal-1");
     CHECK(i>0 && EQ(style(i,"name"),"shell 1") && EQ(style(i,"work"),"lines"));
     ex_terminal_tick(i,0);
+    CHECK(ex_terminal_size(i)==13);
     CHECK(ex_terminal_tick(i,100) && text("shell 1: 10000 lines")>=0);
     CHECK(strstr(ex_terminal_row(i,19,20),"#9999"));
     ex_terminal_scroll(i,-20);
