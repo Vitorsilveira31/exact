@@ -59,7 +59,7 @@ typedef struct {
     int row_limit;
     char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
     char *loaded, *resized;
-    bool frame_source, frame_sandbox, pan_event;
+    bool frame_source, frame_sandbox, pan_event, tap_event;
     char *row_key, *release, *drop;
     Type row_key_type, choice, choice_handler;
     int release_mask;
@@ -286,9 +286,9 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         do {
             char *key=name();need(":");
             Type t;
-            Expr fallback=prop_type(&t);
             int at=0;
             while(at<argc && !eq(key,keys[at])) ++at;
+            Expr fallback=prop_type(&t,at<argc ? &args[at] : NULL);
             if(shop_app && at==argc && (eq(key,"visitId") || eq(key,"handle"))) {
                 char *visit=format("nav_top(%s)",active_stack);
                 bind(key,(Expr){STRING,eq(key,"visitId")?format("decimal(%s,%s->id)",buffer(),visit):
@@ -343,10 +343,10 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             char *key = name();
             need(":");
             Type t;
-            Expr fallback=prop_type(&t);
             int i = 0;
             while (i < argc && !eq(keys[i], key))
                 ++i;
+            Expr fallback=prop_type(&t,i<argc ? &args[i] : NULL);
             if (i==argc) {
                 if (outlet) fallback=outlet_argument(outlet,key,t,fallback);
                 if (!fallback.code) fail("missing prop '%s'",key);

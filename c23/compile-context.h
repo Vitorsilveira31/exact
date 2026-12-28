@@ -152,6 +152,7 @@ typedef struct {
     Position after;
     Type type;
     Expr fallback;
+    bool typed_callback;
 } PropDefault;
 static PropDefault prop_defaults[MAX_LINES];
 static int prop_default_count;
@@ -168,7 +169,20 @@ static Expr noop_default(Action signature) {
     return callback_value((ActionCall){a,0,""});
 }
 
-static Expr prop_type(Type *t) {
+// An action prop receives the unbound suffix of a partially applied action.
+// Bare action props keep their legacy wildcard behavior.
+static void check_callback_prop(const Action *signature,const Expr *arg) {
+    if (!arg) return;
+    if (arg->type!=CALLBACK) fail("type-action-signature: expected an action");
+    ActionCall call=callback_call(*arg);
+    if (signature->count!=call.action->count-call.count)
+        fail("type-action-signature: wrong remaining argument count for '%s'",call.action->name);
+    for (int i=0;i<signature->count;++i)
+        if (!worker_compatible(signature->types[i],call.action->types[call.count+i]))
+            fail("type-action-signature: wrong argument %d for '%s'",i,call.action->name);
+}
+
+static Expr prop_type(Type *t,const Expr *arg) {
     space();
     char *start=p;
     for (int j=0;j<prop_default_count;++j) {
@@ -176,6 +190,7 @@ static Expr prop_type(Type *t) {
         if (def->start!=start) continue;
         restore(def->after);
         *t=def->type;
+        if (def->typed_callback) check_callback_prop(callback_call(def->fallback).action,arg);
         return def->fallback;
     }
     // A stack row is one built-in Entry. Its list and a user-declared
@@ -187,7 +202,12 @@ static Expr prop_type(Type *t) {
     }
     if (take("?")) *t|=OPTIONAL;
     Action signature={.name=""};
-    if (*t==CALLBACK) callback_signature(&signature);
+    space();
+    bool typed_callback=*t==CALLBACK && *p=='(';
+    if (typed_callback) {
+        callback_signature(&signature);
+        check_callback_prop(&signature,arg);
+    }
     if (!take("=")) return (Expr){0};
     if (prop_default_count==MAX_LINES) fail("too many prop defaults");
     int outer=scope;
@@ -195,7 +215,7 @@ static Expr prop_type(Type *t) {
     Expr value=*t==CALLBACK ? noop_default(signature)
         : component_argument(typed_empty(expression(0),*t),*t);
     scope=outer;
-    prop_defaults[prop_default_count++]=(PropDefault){start,position(),*t,value};
+    prop_defaults[prop_default_count++]=(PropDefault){start,position(),*t,value,typed_callback};
     return value;
 }
 
@@ -208,7 +228,7 @@ static void index_defaults(Position header) {
         do {
             name();
             need(":");
-            prop_type(&t);
+            prop_type(&t,NULL);
         } while (take(","));
         need(")");
     }
@@ -225,7 +245,7 @@ static void index_defaults(Position header) {
         if (strchr(p,'=')) {
             name();
             need(":");
-            prop_type(&t);
+            prop_type(&t,NULL);
             next();
         } else skip_line();
     }
@@ -243,7 +263,7 @@ static enum ParameterKind parameter_kind(Component *def, char *key) {
             need(":");
             if (eq(param,key)) return take("action") ? ACTION_PARAMETER : VALUE_PARAMETER;
             Type t;
-            prop_type(&t);
+            prop_type(&t,NULL);
         } while (take(","));
         need(")");
     }

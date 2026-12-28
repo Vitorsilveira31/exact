@@ -521,7 +521,7 @@ static void action(int level) {
     bound = saved;
 }
 
-enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT, ATOM_INPUT };
+enum { PRESS, INPUT, CHANGE, RANGE_INPUT, FOCUS_INPUT, WHEEL_INPUT, POINTER_INPUT, HOVER_INPUT, RESIZE_INPUT, SNAP_INPUT, SELECT_INPUT, COMPOSE_INPUT, TOGGLE_INPUT, INTERSECT_INPUT, SCROLL_INPUT, ATOM_INPUT, TAP_INPUT };
 static const char *event_payload;
 static int press_action;
 static bool web_clicks;
@@ -597,7 +597,14 @@ static char *invoke_handler(int event, bool direct, Type *choice) {
             ++n;
         }
     }
-    if (event==INTERSECT_INPUT || event==SCROLL_INPUT) {
+    if (event==TAP_INPUT) {
+        if (n<a->count) {
+            if (n+1!=a->count || !tap_event_type || a->types[n]!=tap_event_type)
+                fail("type-handler-payload: expected a final TapEvent in '%s'",id);
+            args=format("%s%s&tap",args,n?",":"");
+            ++n;
+        }
+    } else if (event==INTERSECT_INPUT || event==SCROLL_INPUT) {
         if (event==SCROLL_INPUT) {
             if (n+2>a->count || a->types[n]!=NUMBER || a->types[n+1]!=NUMBER)
                 fail("expected scroll offsets in '%s'",id);

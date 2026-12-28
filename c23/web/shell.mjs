@@ -40,6 +40,7 @@ const layoutPans = indices.some(i => ex.ex_event_mask(i)&32);
 const photoHandles = gestureStyles.has('transformDragFor');
 const haptics = gestureStyles.has('-exact-press-haptic');
 const gestures = layoutPans || photoHandles || gestureStyles.has('reorderFor') || indices.some(i=>ex.ex_gesture_mask(i));
+const taps = gestures && indices.some(i=>ex.ex_gesture_mask(i)&(1<<4));
 const identity = Array.from({length: ex.ex_request_count()}, (_, i) => read(ex.ex_request_url(i)))
   .includes('local:processIdentity');
 const notes = sources && read(ex.ex_request_url(0))==='https://notes.example/notes';
@@ -350,11 +351,15 @@ if (heightHandles) {
   resize+='\n'+readFileSync('../web/src/height-drag.js','utf8');
   css+=':where([data-exact-height-target]){box-sizing:border-box}:where([data-exact-height-handle]){touch-action:pan-x pinch-zoom}[data-exact-hold-height]{transition:height 0s!important}';
 }
-if (photoHandles) {
+if (photoHandles || taps) {
   const runtime=readFileSync('../web/src/motion-runtime.js','utf8');
-  const start=runtime.indexOf('function observePhotoGeometry('), end=runtime.indexOf('function bindPhotoHandle(');
-  if (start<0 || end<=start) throw Error('Missing upstream photo geometry observer');
-  resize+='\n'+runtime.slice(start,end);
+  function geometry(from,to) {
+    const start=runtime.indexOf('function '+from+'('), end=runtime.indexOf(to,start);
+    if (start<0 || end<=start) throw Error('Missing upstream '+from);
+    resize+='\n'+runtime.slice(start,end);
+  }
+  if (photoHandles) geometry('observePhotoGeometry','function bindPhotoHandle(');
+  if (taps) geometry('tapPosition','/*}else{*//*}tap*/');
 }
 const segments=flags.includes('#define EX_VIEWPORT_SEGMENTS 1');
 const posture=flags.includes('#define EX_VIEWPORT_POSTURE 1');
@@ -509,7 +514,7 @@ if (ex.ex_build_page || snapshots) {
     PERSIST_ORIGIN: !settings || settings.some(slot => !slot?.tab),
     PERSIST: persist, SOURCE: sources, VISIT_READS: !!ex.ex_request_visit, ROUTED: routed, STACK_FRAMES: stacked, SHEETS: sheets, DIALOGS: dialogs, PHOTOS: photos, ALTERNATE_IMAGES: alternates, EARLY_IMAGES: early, IDENTITY: identity, NOTES: notes,
     METER: meter, TIMERS: timers, LISTS: lists, PROJECTED: flags.includes('#define EX_PROJECTED_') &&
-      Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures,
+      Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures, TAPS: taps,
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata,

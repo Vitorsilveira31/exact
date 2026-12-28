@@ -7,10 +7,10 @@ import subprocess
 import tempfile
 
 
-def accepts(command, app, rust=False):
+def accepts(command, app, rust=False, env=None):
     result = subprocess.run([*command, app], text=True,
                             stdout=subprocess.PIPE if rust else subprocess.DEVNULL,
-                            stderr=subprocess.PIPE)
+                            stderr=subprocess.PIPE, env=env)
     log = (result.stdout or '') + result.stderr
     # The CLI can return 0 while explicitly skipping the app.ts check.
     if rust and 'contract-ts-tools-missing' in log:

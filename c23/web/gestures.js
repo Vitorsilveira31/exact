@@ -73,6 +73,79 @@ function panVelocity(samples,now) {
   return stt>0 ? clamp(stx/stt,-12000,12000) : 0;
 }
 
+// A tap is recognized from pointer samples, not the browser's mouse-only
+// dblclick. Slop stays in viewport coordinates. Only the last release is
+// converted to the padding edge by the upstream Web host's tapPosition.
+function tapTargets(ex,read) {
+  const targets=new Map(), waiting=new Map();
+  let live=true;
+  window.addEventListener('pagehide',()=>{ live=false; waiting.clear(); });
+  function key(i) {
+    if (!ex.ex_visible(i) || ex.ex_disabled(i)) return null;
+    const row=read(ex.ex_row_key(i));
+    if (!row) return i;
+    let root=i;
+    while (ex.ex_parent(root)>=0 && read(ex.ex_row_key(ex.ex_parent(root)))===row)
+      root=ex.ex_parent(root);
+    return JSON.stringify([ex.ex_parent(root),row,i-root]);
+  }
+  function row(i) {
+    const target=targets.get(i);
+    if (!target) return;
+    const before=target.key;
+    target.key=key(i);
+    if (target.key===before) return;
+    target.down=null;
+    // A keyed item can move to another compiled slot on this update.
+    if (!waiting.has(before)) return;
+    for (const j of targets.keys()) if (key(j)===before) return;
+    waiting.delete(before);
+  }
+  function attach(el,i,spec,send) {
+    const tap=spec.replace(/\s/g,'').split(/;|,(?=[a-z-]+\()/)
+      .find(s=>s.startsWith('tap(') && number(s,'taps',1)>=2);
+    if (!tap) return;
+    const required=number(tap,'taps',1), slop=number(tap,'slop',4);
+    const duration=number(tap,'max-duration',0.35)*1000, gap=number(tap,'gap',0.30)*1000;
+    const target={key:key(i)};
+    targets.set(i,target);
+    if (!el.style.touchAction) el.style.touchAction=tap.includes('scroll=block') ? 'pinch-zoom' : 'manipulation';
+    el.addEventListener('pointerdown',e=>{
+      const id=target.key;
+      if (!live || id===null || e.button || el.closest('[inert],[hidden]')) return;
+      const prev=waiting.get(id);
+      waiting.delete(id);
+      const continuing=prev && e.timeStamp-prev.time<=gap;
+      if (target.down || (continuing && distance(prev,point(e))>40)) {
+        target.down=null;
+        return;
+      }
+      const down=target.down={...point(e),time:e.timeStamp};
+      const hooks=new AbortController();
+      const sample=event=>{
+        if (event.pointerId!==e.pointerId) return;
+        if (event.type==='lostpointercapture' && event.target!==el) return;
+        const valid=live && down===target.down && distance(down,point(event))<=slop &&
+          event.timeStamp-down.time<=duration;
+        if (valid && event.type==='pointermove') return;
+        hooks.abort();
+        if (down===target.down) target.down=null;
+        if (!valid || event.type!=='pointerup') return;
+        const count=continuing ? prev.count+1 : 1;
+        if (count<required) waiting.set(id,{...point(event),count,time:event.timeStamp});
+        else {
+          const [x,y]=tapPosition(el,event);
+          if (Number.isFinite(Math.fround(x)) && Number.isFinite(Math.fround(y))) send(4,x,y);
+        }
+      };
+      for (const type of ['pointermove','pointerup','pointercancel','lostpointercapture'])
+        window.addEventListener(type,sample,{capture:true,signal:hooks.signal});
+      if (e.isTrusted && e.target===el) el.setPointerCapture(e.pointerId);
+    });
+  }
+  return {attach,row};
+}
+
 function attachGesture(el, spec, send, owner=el) {
   const swipe = spec.startsWith('swipe('), photo = spec.startsWith('photo-transform(');
   const clauses=spec.replace(/\s/g,'').split(';');
@@ -87,7 +160,6 @@ function attachGesture(el, spec, send, owner=el) {
   let active, timer;
   el.style.userSelect = 'none';
   el.style.touchAction = swipe ? 'pan-y' : 'none';
-  if (photo) el.addEventListener('dblclick', () => send(4));
   el.addEventListener('pointerdown', e => {
     if (el.matches(':disabled') || el.closest('[inert],[hidden]')) return;
     if (e.button || points.size>=(photo?2:1)) return;
@@ -223,7 +295,7 @@ function attachGesture(el, spec, send, owner=el) {
     const a = active;
     active = null;
     const preview = {translate:el.style.translate,height:el.style.height,scale:el.style.scale};
-    Object.assign(owner.style,a.original);
+    if (a.moved) Object.assign(owner.style,a.original);
     if (!cancelled && a.moved) {
       const velocity = a.anchor ? panVelocity : dragVelocity;
       const [vx,vy,vs] = a.samples.map(s=>velocity(s,e.timeStamp));
@@ -354,6 +426,7 @@ function attachReorder(lists, drop) {
 export function gestures(ex,read,write,refresh) {
   const lists = new Map();
   const swipes = new Map();
+  const taps = TAPS && tapTargets(ex,read);
   attachReorder(lists,(to,key,before,from)=>{
     // All three NUL-terminated arguments share one C scratch buffer.
     const a = write(key,0,340), b = write(before,340,680), c = write(from,680);
@@ -373,6 +446,7 @@ export function gestures(ex,read,write,refresh) {
         if ((mask & (1<<kind)) && ex.ex_gesture(i,kind,x,y,scale,vx,vy,vs)) refresh();
       };
       if (spec && mask) attachGesture(el,spec,send);
+      if (TAPS && spec && (mask&(1<<4))) taps.attach(el,i,spec,send);
       if (LAYOUT_PANS && (ex.ex_event_mask(i)&32)) {
         attachLayoutPan(el,'pan',({detail})=>{ if (ex.ex_pointer(i,32,...detail)) refresh(); });
         if (mask & (1<<10)) attachLayoutPan(el,'pancancel',()=>send(10));
@@ -406,6 +480,7 @@ export function gestures(ex,read,write,refresh) {
       if (attrs['data-reorderfor']) el.tabIndex=0;
     },
     row(el,i) {
+      if (TAPS) taps.row(i);
       if (swipes.has(i)) {
         const key = read(ex.ex_row_key(i));
         if (key !== swipes.get(i)) {

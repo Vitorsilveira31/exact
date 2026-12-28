@@ -189,7 +189,10 @@ static unsigned gesture_clause(char *name,char *args,GestureGraph *graph) {
 
 static void check_gesture_spec(const Node *n) {
     char spec[CAP];
-    if (!decoded_bytes(style_value(n,"gesture"),spec)) return;
+    if (!decoded_bytes(style_value(n,"gesture"),spec)) {
+        if (n->tap_event) fail("lower-gesture-handler: dblclick with a TapEvent needs a literal tap gesture");
+        return;
+    }
     unsigned supported=0;
     GestureGraph graph={0};
     for (char *at=spec;at;) {

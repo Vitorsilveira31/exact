@@ -4,6 +4,17 @@ Use [the C23 compiler](README.md#build-an-app) to check a Contract for a target.
 The results below cover the [original examples](COVERAGE.md) and
 [63 nested entry points](COVERAGE.md#nested-compiler-comparison).
 
+Each row counts one decision per input per host across Web, Linux and
+Android. The same program can be accepted on one host and refused on another.
+
+| Inputs | Both accept | Both refuse | Disagree |
+| --- | ---: | ---: | ---: |
+| 39 apps and 63 nested entry points | 243 | 63 | 0 |
+| 65 [standalone Contracts](README.md#standalone-contracts) | 115 | 80 | 0 |
+| 9 [additional fixtures](#additional-contract-fixtures) | 15 | 12 | 0 |
+| 578 [invalid Contracts](#invalid-contracts) | 0 | 1,734 | 0 |
+| **Total** | **373** | **1,889** | **0** |
+
 ## Top-level compiler comparison
 
 The [survey](tests/nested_targets.py) can check all 39 original
@@ -113,6 +124,45 @@ against the rejection corpus without invoking Rust.
 ```sh
 python3 -B tests/rejections.py build/contract --all --rust "$RUST_EXACT"
 ```
+
+## Additional Contract fixtures
+
+The [fixture test](tests/fixture_targets.py) reads the nine original
+[Contract test files](../contract/tests/fixtures) as isolated apps. It
+uses the same minimal app identity for both compilers. On Web both
+accepted six and refused three. Linux accepted four and refused five.
+Android accepted five and refused four. The C23 generator also emits
+`section-reorder` for Linux and Android as an experimental extension.
+
+### Tap coordinates
+
+In [Tap Positions](../contract/tests/fixtures/tap-positions.contract),
+two instances of the same photo component take different actions. The first
+reports the local horizontal tap coordinate. The second adds seven.
+The [model test](tests/tap_positions.py) exercises both axes and a partially
+applied action. The [Android test](android/tests/TapPositionsFixture.java)
+sends the second tap through Robolectric and reads the resulting label.
+Both compilers refuse this gesture on Linux.
+
+The [Chromium test](tests/tap-positions.mjs) also covers
+[Mounted Taps](../web/tests/fixtures/mounted-taps.contract). It exercises
+mouse and touch input, a transformed target, cancellation and keyed row
+replacement. All six screenshots matched the Rust Web build. These are
+additional fixtures outside the top-level app screenshot count. The tests
+do not cover every combination of competing gesture recognizers.
+
+The Rust publisher uses a separate motion module for these two Contracts.
+For a prebuilt reference, set `EXACT_WEB_TAP_MOTION_WASM` to the absolute
+path of the upstream `exact-web-motion` module built with the
+`tap-position` feature. The ordinary motion module lacks the tap position
+export. C23 builds require neither module. From `c23/`, run
+
+~~~sh
+python3 -B tests/fixture_targets.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/tap_positions.py build/contract --rust "$RUST_EXACT"
+EXACT_WEB_MOTION_WASM="$EXACT_WEB_TAP_MOTION_WASM" bun tests/tap-positions.mjs --compare
+bash android/tests/widgets.sh tap-positions
+~~~
 
 ## Reused route groups
 

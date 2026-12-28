@@ -189,6 +189,22 @@ final class Forma {
         }
     }
 
+    // TapEvent starts at the padding edge, inside the painted border.
+    // View.getPadding* includes the content inset, which is not subtracted.
+    float paddingEdge(int node, String side) {
+        String mode = prop(node, "border-" + side + "-style");
+        if (mode.isEmpty()) mode = prop(node, "border-style");
+        if ("none".equals(mode) || "hidden".equals(mode)) return 0;
+        String width = prop(node, "border-" + side + "-width");
+        if (width.isEmpty()) width = prop(node, "border-width");
+        if (width.isEmpty()) {
+            String[] border = prop(node, "border").trim().split("\\s+", 3);
+            if (border.length < 2 || "none".equals(border[1]) || "hidden".equals(border[1])) return 0;
+            width = border[0];
+        }
+        return px(resolve(node, width));
+    }
+
     private float px(String length) {
         if (length.endsWith("rem")) {
             float rem = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, metrics);

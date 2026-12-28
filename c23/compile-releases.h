@@ -49,7 +49,15 @@ static bool release_attr(Node *n, char *key) {
         need("=");
         if (n->release_mask&(1<<k)) fail("duplicate %s",key);
         char *call;
-        if (k==EX_PAN_RELEASE) call=pan_release(n);
+        if (k==EX_DOUBLE_CLICK && tap_event_type) {
+            call=handler(TAP_INPUT);
+            if (event_payload) {
+                n->tap_event=true;
+                call=format("{Json f[]={{.key=\"offsetX\",.kind=J_NUMBER,.number=x},"
+                            "{.key=\"offsetY\",.kind=J_NUMBER,.number=y}};"
+                            "Json tap=provider_object(f,2);%s}",call);
+            }
+        } else if (k==EX_PAN_RELEASE) call=pan_release(n);
         else if (k==EX_TRANSFORM_RELEASE || (k>=EX_HEIGHT_RELEASE && k<=EX_TRANSFORM_GEOMETRY)) {
             Action *a=find_action(name());
             int argc=k==EX_TRANSFORM_RELEASE ? 6 : k==EX_TRANSFORM_GEOMETRY ? 4 : 2;

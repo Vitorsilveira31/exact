@@ -207,7 +207,7 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
-		persist editor editor-multiline logical-box corpus-let corpus-insets \
+		persist editor editor-multiline tap-positions logical-box corpus-let corpus-insets \
 		worker-use worker-instance worker-instance-args worker-list-construction worker-lists \
 		worker-empty-list worker-records worker-now-screen worker-search worker-routes \
 		surface-empty surface-short surface-named surface canvas \
@@ -265,6 +265,7 @@ audit-contract-native: build/contract
 test-compiler: build/contract test-android-images test-account-model test-native-corpus
 	python3 -B tests/local_resource.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	python3 -B tests/fixture_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/rejections.py build/contract --all $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/view_checks.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/style_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -274,6 +275,7 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	python3 -B tests/providers_check.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/collection_checks.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/route_fragments.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/tap_positions.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/action_cycles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -499,6 +501,7 @@ test-web:
 	$(BUN) tests/snapshots.mjs
 	$(BUN) tests/markdown.mjs
 	$(BUN) tests/controls.mjs
+	$(BUN) tests/tap-positions.mjs
 	$(BUN) tests/contract-views.mjs
 	$(BUN) tests/local-read.mjs
 	$(BUN) tests/route-icons.mjs

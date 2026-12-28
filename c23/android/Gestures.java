@@ -3,6 +3,7 @@ package dev.exact.c23;
 import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.drawable.BitmapDrawable;
 import android.view.MotionEvent;
 import android.view.View;
@@ -202,9 +203,27 @@ final class Gestures {
         }
 
         private void send(int kind) {
+            send(kind, x, y);
+        }
+
+        private void send(int kind, float offsetX, float offsetY) {
             Native.clock();
-            if (Native.gesture(node, kind, x, y, scale, vx, vy, vs) != 0) refresh.run();
+            if (Native.gesture(node, kind, offsetX, offsetY, scale, vx, vy, vs) != 0) refresh.run();
             else settle(true);
+        }
+
+        // Android has already mapped the last lift through view transforms.
+        // A descendant ScrollView can also be forwarding a handoff gesture.
+        private void doubleTap(View target, MotionEvent event) {
+            float[] point = {event.getX(), event.getY()};
+            if (target != view) {
+                Matrix local = new Matrix();
+                target.transformMatrixToGlobal(local);
+                view.transformMatrixToLocal(local);
+                local.mapPoints(point);
+            }
+            send(DOUBLE, (point[0] - style.paddingEdge(node, "left")) / density,
+                    (point[1] - style.paddingEdge(node, "top")) / density);
         }
 
         private final Runnable hold = () -> {
@@ -326,7 +345,7 @@ final class Gestures {
                     if (tapped != 0 && previousTime - tapped <= ViewConfiguration.getDoubleTapTimeout()
                             && Math.hypot(tapX - downX, tapY - downY) <= doubleTapSlop) {
                         tapped = 0;
-                        send(DOUBLE);
+                        doubleTap(target, e);
                         return true;
                     }
                     tapX = downX;

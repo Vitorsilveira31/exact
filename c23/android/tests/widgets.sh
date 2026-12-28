@@ -22,6 +22,7 @@ run_widget_test() {
         suite=SettingsFixture
     fi
     if test "$1" = input-hints; then source=tests/input-hints.contract; suite=InputHintsFixture; fi
+    if test "$1" = tap-positions; then source=../contract/tests/fixtures/tap-positions.contract; suite=TapPositionsFixture; fi
     if test "$1" = password; then source=../host/windows/tests/password.contract; suite=InputHintsFixture; fi
     case "$1" in worker-use|worker-empty-list|worker-instance|worker-instance-args|worker-list-construction|worker-lists|worker-now-screen|worker-records|worker-routes|worker-search)
         source="../contract/corpus/${1#worker-}.contract"
