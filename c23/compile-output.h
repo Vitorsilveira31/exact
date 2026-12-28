@@ -272,6 +272,12 @@ static void generate(void) {
             printf("%s[%d,\"%s\"]",j?",":"",routes[j].pane_node,routes[j].name);
         puts("]");
     }
+    if (page_focus_slot>=0 && !fieldbook) puts("#define EX_PAGE_FOCUS 1");
+    if (resetting && !guard_pending) puts("#define EX_ROUTE_RESET 1");
+    if (window_commands) {
+        if (!router) fail("openWindow needs a router");
+        puts("#define EX_WINDOW_COMMANDS 1");
+    }
     if (saved_navigation || guard_pending || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
     if (web_target && scroll_action && !live_list && !reflow_used) puts("#define EX_WEB_SCROLL 1");
     if (web_target && json_member(json_member(manifest,"web"),"snapshots")) {
@@ -492,6 +498,7 @@ static void generate(void) {
     if (segment_gates) printf("SegmentGate segment_gates[%d];\n",segment_gates);
     if (viewport_segments || viewport_posture || viewport_density) puts("ViewportSegments segments;");
     if (online_used) puts("bool online;");
+    if (page_focus_slot>=0 && !fieldbook) puts("bool page_focus;");
     if (geo_used) puts("GeoData geo;");
     if (listen_used) puts("EchoData listener;");
     if (presentation) puts("int dialog,prevented;");
@@ -508,6 +515,7 @@ static void generate(void) {
     if (remote_mutations && template_headers) puts("HeaderValues headers[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     if (guard_pending) puts("int guard_reset; bool recheck,guard_wait;");
+    else if (resetting) puts("int reset_id;");
     for (int i = 0; i < states; ++i) {
         if (mounts[i].end && !editing_state[i]) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
         // Keep only self-contained scalar values. In particular a JSON
@@ -523,7 +531,15 @@ static void generate(void) {
         puts(field[i]);
     }
     puts("} model, pending, previous;");
-    if (linked || timed_commands || (scroll_commands && generic_host)) puts("#define EX_CONTROL_COMMANDS 1");
+    if (window_commands) {
+        const char *epoch=guard_pending ? "guard_reset" : resetting ? "reset_id" : NULL;
+        puts("static void request_window(const char *address,int reuse){");
+        if (epoch) printf("if(pending.%s!=model.%s)return;\n",epoch,epoch);
+        printf("const int modes[]={");
+        for (int j=0;j<route_count;++j) printf("%d,",routes[j].window);
+        puts("}; route_window(&pending.effects,route_table,modes,address,reuse);}");
+    }
+    if (linked || timed_commands || window_commands || (scroll_commands && generic_host)) puts("#define EX_CONTROL_COMMANDS 1");
     if (linked) {
         puts("static void control_effect(const char *kind,const char *key,const char *value){"
              "Json arg={.key=key,.kind=J_STRING,.text=value};"
@@ -586,6 +602,7 @@ static void generate(void) {
     if(shop_app)puts("shop_init(shop_data);");
     if (storm_used) puts("storm_init();");
     if (online_used) puts("model.online=true;");
+    if (page_focus_slot>=0 && !fieldbook) puts("model.page_focus=true;");
     if (declared_splits) puts("model.split_room=390;");
     if (viewport_used) puts("model.viewport=(Viewport){.width=390,.height=844};");
     if (geo_used) puts("geo_init(&model.geo);");
@@ -674,7 +691,7 @@ static void generate(void) {
     if (guard_route && !guard_pending) {
         Binding *b=lookup(guard_id);
         if (!b || b->value.type!=BOOL || strncmp(b->value.code,"model.s",7))
-            fail("expected a boolean state for a synchronous guard");
+            fail("expected a boolean state for a synchronous guard or a pending component for a source");
         printf("if(!(%s)&&equal(nav_top(%s)->name,\"%s\")) {",b->value.code,active_stack,guard_route->name);
         if (route_query(guard_redirect,"next")) {
             printf("char target[CAP]; nav_path(target,route_table,\"%s\",(const char*[]){NULL},"
@@ -938,7 +955,7 @@ static void generate(void) {
         printf("case -1: %s return 1;\n", back_call ? back_call :
                "nav_apply(route_table,&pending.nav,pending.tabs,NAV_BACK,\"\");");
         if (navigate_call) printf("case -2: %s return 1;\n", navigate_call);
-        else if (split_outlet || guard_pending) puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
+        else if (split_outlet || guard_route || window_commands) puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_OPEN,value);");
         else puts("case -2: return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,value);");
     }
     for (int i = 0; i < count; ++i) {

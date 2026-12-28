@@ -467,7 +467,7 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     page.name = table.routes[index].name;
     page.pattern = table.routes[index].pattern;
     page.tab = s->name;
-#ifdef EX_ROUTE_GUARD
+#if defined(EX_ROUTE_GUARD) || defined(EX_ROUTE_RESET)
     if (op == NAV_RESET) {
         // Guarded routers here have one stack. Validate the destination
         // before clearing it and mint all visit ids above the old cursor.

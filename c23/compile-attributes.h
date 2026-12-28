@@ -1444,6 +1444,15 @@ static void check_attrs(Node *n) {
     if (n->gap && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON)
         fail("padding and gap require a container");
 }
+// Keyboard shortcuts and menu placement leave the native frame intact.
+static bool styled_caption(const Node *n) {
+    if (!web_target || n->icon || n->class_name || n->class_choice || n->button_style) return true;
+    for (int i=0;i<n->style_count;++i) {
+        const char *key=n->styles[i].key;
+        if (!eq(key,"aria-keyshortcuts") && !eq(key,"-exact-menu")) return true;
+    }
+    return false;
+}
 static void check_disclosure(int i) {
     if (i+1>=count || !nodes[i+1].tag || !eq(nodes[i+1].tag,"summary"))
         fail("details must start with a summary");

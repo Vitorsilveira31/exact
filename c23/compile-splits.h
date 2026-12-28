@@ -48,8 +48,8 @@ static void render_outlet(int parent,int level,char *visible) {
         RouteDecl *r=&routes[j];
         if (!r->component) continue;
         restore(start);
-        p=r->param ? format("%s=top(%s).params.%s)",r->param,router,r->param) :
-            eq(r->name,"notfound") && !r->build ? format("url=top(%s).url)",router) : ")";
+        // outlet_argument supplies url only if the component requests it.
+        p=r->param ? format("%s=top(%s).params.%s)",r->param,router,r->param) : ")";
         char *current=format("equal(nav_top(%s)->name,\"%s\")",active_stack,r->name);
         if (guard_pending)
             current=format("(!model.guard_wait&&equal(nav_recent(%s,\"%s\")->name,\"%s\")%s)",

@@ -420,6 +420,12 @@ int main(void) {
 
 
     def test_guarded_routes(self):
+        for source in ("host/linux/tests/desktop/guarded.contract",
+                       "android/hybrid/tests/fixtures/multi-window/app.contract"):
+            sync = (c23.parent / source).read_text()
+            self.generate(sync, "--web")
+            self.generate(sync.replace("window=reuse", "window=single"), "--web")
+            self.generate(sync.replace("window=reuse", "window=invalid"), "--web", refusal="expected 'new'")
         app = (c23.parent / "web/tests/fixtures/turn-blur-guard.contract").read_text()
         self.generate(app, "--web")
         for change, why in (

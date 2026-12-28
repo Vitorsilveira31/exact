@@ -145,7 +145,7 @@ if (gestureStyles.has('markup')) {
     +'[data-exact-layout=i]>span>[role=none]::marker{font-variant-numeric:inherit}}';
 }
 const bundledVideo=!player && indices.some(i=>tag(i)==='video');
-const dynamic = bundledVideo || linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
+const dynamic = bundledVideo || linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || !!ex.ex_page_focus || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
@@ -451,6 +451,7 @@ if (ex.ex_build_page || snapshots) {
     EXIT_ROWS: movement.exit,
     TRANSITION_ROWS: movement.transitions,
     PAGE_ONLINE: !!ex.ex_page_online,
+    PAGE_FOCUS: !!ex.ex_page_focus,
     UTC_OFFSETS: !!offsets, WALL_TIME: !!ex.ex_wall, COLOR_SCHEME: !!ex.ex_viewport_dark,
     WATCH_VIEWPORT: !!ex.ex_wants_viewport() && !train && !duo && !files && !sheet,
     WATCH_SEGMENTS: segments, WATCH_POSTURE: posture, WATCH_DENSITY: density,
@@ -472,6 +473,7 @@ if (ex.ex_build_page || snapshots) {
     WEB_SCROLL: flags.includes('#define EX_WEB_SCROLL 1'),
     RESPONSE_LIMIT: Number(flags.match(/^#define EX_PROJECTED_RESPONSE (\d+)$/m)?.[1] || 65535),
     CONTROL_COMMANDS: flags.includes('#define EX_CONTROL_COMMANDS 1'),
+    WINDOW_COMMANDS: flags.includes('#define EX_WINDOW_COMMANDS 1'),
     WINDOW_FOCUS: flags.includes('#define EX_FOCUS 1'),
     FOCUS_TARGET: flags.includes('#define EX_TARGETS 1'),
     PERSIST_SETTINGS: settings, PERSIST_NAMED: !!settings,

@@ -97,6 +97,12 @@ if (READ_BOXES) {
   for (const event of ['click','input','change','keydown','focus','blur','pointerenter','pointerleave'])
     document.addEventListener(event,sampleBoxes,true);
 }
+if (PAGE_FOCUS) {
+  ex.ex_page_focus(+document.hasFocus());
+  const update=()=>{ if (ex.ex_page_focus(+document.hasFocus())) refresh(); };
+  window.addEventListener('focus',update);
+  window.addEventListener('blur',update);
+}
 if (PAGE_ONLINE) {
   ex.ex_page_online(+navigator.onLine);
   const update=()=>{ if (ex.ex_page_online(+navigator.onLine)) refresh(); };

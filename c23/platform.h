@@ -335,6 +335,24 @@ typedef struct {
 #endif
 }
 
+#ifdef EX_WINDOW_COMMANDS
+static void route_window(EffectQueue *q,RouteTable table,const int *modes,const char *address,int reuse) {
+    Visit target={0};
+    nav_url(&target,address);
+    int i=nav_match(table,target.url);
+    if (i<0 || overflow || target.url[1]=='/') {overflow=1;return;}
+    int policy=modes[i];
+    if (reuse<0) reuse=policy==1 || policy==2;
+    Json fields[]={
+        {.key="url",.kind=J_STRING,.text=target.location},
+        {.key="name",.kind=J_STRING,.text=table.routes[i].name},
+        {.key="reuse",.kind=J_BOOL,.number=reuse},
+        {.key="single",.kind=J_BOOL,.number=policy==2},
+    };
+    Json record=provider_object(fields,4);
+    emit_effect(q,"openWindow",&record);
+}
+#endif
 [[maybe_unused]] static double range_value(const char *s) {
     static Document d;
     int n=0;

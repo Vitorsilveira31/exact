@@ -63,6 +63,8 @@ function scroll(ex,read,doc,items,{id,key,block,inline,behavior,row,offset}) {
   }
 }
 
+import { openRoute } from './route-windows.js';
+
 // Run local presentation commands only after the new view is mounted.
 // Pop before synchronous focus/blur listeners can re-enter the host.
 export function deliverCommands(ex,read,doc,items) {
@@ -72,6 +74,8 @@ export function deliverCommands(ex,read,doc,items) {
     if (typeof BUNDLED_VIDEO!=='undefined' && BUNDLED_VIDEO && kind==='fastSeek') {
       const hit=target(ex,read,doc,items,args);
       if (hit) mediaSeek([hit.el,args.seconds]);
+    } else if (typeof WINDOW_COMMANDS!=='undefined' && WINDOW_COMMANDS && kind==='openWindow') {
+      openRoute(doc.defaultView,args);
     } else if (kind==='focus') {
       if (args.id===undefined) doc.defaultView?.focus();
       else focusTarget(ex,read,doc,items,args.id);

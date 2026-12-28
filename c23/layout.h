@@ -30,6 +30,14 @@ typedef struct {
     record=provider_object(&field,1);
     return &record;
 }
+#ifdef EX_PAGE_FOCUS
+static const Json *page_focus_record(bool focused) {
+    static Json field,record;
+    field=(Json){.key="hasFocus",.kind=J_BOOL,.number=focused};
+    record=provider_object(&field,1);
+    return &record;
+}
+#endif
 typedef struct { Json fields[7],record; } ViewportFields;
 static const Json *viewport_fields(const Viewport *v,ViewportFields *out) {
     static const char *ptr[] = {"fine", "coarse", "none"};

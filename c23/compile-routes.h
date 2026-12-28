@@ -28,7 +28,7 @@ typedef struct {
     QueryDecl *query;
     int queries;
     char *name, *pattern, *detents, *component;
-    int parent, tab;
+    int parent, tab, window;
     bool build, never;
     char *pattern_text, *param, *empty;
     int width, min_width, min_pane, max_pane, pane_node, empty_node;
@@ -43,6 +43,14 @@ static bool declared_splits, split_outlet;
 static RouteDecl *screen_route;
 static char *guard_pending, *guard_id, *guard_target, *guard_test;
 static RouteDecl *guard_route, *guard_redirect;
+static bool resetting;
+static void window_mode(RouteDecl *r) {
+    if (!web_target || !take("window")) return;
+    need("=");
+    if (take("reuse")) r->window=1;
+    else if (take("single")) r->window=2;
+    else {need("new");r->window=3;}
+}
 static unsigned guard_sources;
 static char *router, *back_call, *navigate_call;
 static char *active_stack = "(&model.tabs[model.nav.selected])";
@@ -229,7 +237,10 @@ static void route_block(int level, int parent) {
                 else name();
             }
         }
+        window_mode(r);
+        space();
         if (isupper((unsigned char)*p)) r->component=name();
+        if (!r->window) window_mode(r);
         if (take("render")) {
             need("=");
             if (web_target && take("client")) client_routes=true;
@@ -247,8 +258,7 @@ static void route_block(int level, int parent) {
         }
         next();
         if (web_target && indent>level && take("when")) {
-            if (!guard_pending && r->component) fail("a guarded outlet needs a pending component");
-            if (guard_route || (parent<0 && (!guard_pending || index==0))) fail("expected a single guarded leaf route");
+            if (guard_route || index==0) fail("expected a single guarded leaf route");
             guard_route=r;
             guard_id=name();
             need("else"); need("redirect");
@@ -386,7 +396,7 @@ static char *restore_router(int slot) {
 }
 static char *nav_operation(void) {
     char *op = name();
-    char *verb = guard_pending && eq(op,"reset") ? "NAV_RESET" : eq(op, "back")      ? "NAV_BACK"
+    char *verb = web_target && eq(op,"reset") ? "NAV_RESET" : eq(op, "back")      ? "NAV_BACK"
                  : eq(op, "select")  ? "NAV_SELECT"
                  : eq(op, "push")    ? "NAV_PUSH"
                  : eq(op, "replace") ? "NAV_REPLACE"
@@ -418,6 +428,10 @@ static char *nav_operation(void) {
     need(")");
     if (eq(op,"reset")) {
         if (*load) fail("reset needs the active router");
+        if (tabbed) fail("reset expects a single stack");
+        resetting=true;
+        if (!guard_pending)
+            return format("if(nav_apply(route_table,&pending.nav,pending.tabs,NAV_RESET,%s))pending.reset_id=pending.nav.next;",arg);
         return format("if(nav_apply(route_table,&pending.nav,pending.tabs,NAV_RESET,%s)){"
                       "pending.guard_reset=pending.nav.next; pending.recheck=true;}",arg);
     }
@@ -448,7 +462,7 @@ static char *nav_statement(void){
         return format("pending.nav=preview%d_nav;for(int j=0;j<%d;++j) pending.tabs[j]=preview%d[j];",
                       slot,tab_count,slot);
     }
-    if((guard_pending && eq(op,"reset")) || eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
+    if((web_target && eq(op,"reset")) || eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
         return nav_operation();
     char *cond=as(expression(-1),BOOL);
     need("?");

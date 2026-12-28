@@ -1456,7 +1456,7 @@ static void view(int parent, int level, char *visible) {
                 n->label_id=NULL;
                 // Keep separately identified and multi-node labels as child nodes. A plain button keeps
                 // browser chrome and centers all visible parts of its title.
-                n->rich=!web_target || n->icon || n->style_count || n->class_name || n->class_choice || n->button_style;
+                n->rich=styled_caption(n);
                 if (!n->rich) {
                     put_style(n,"display","\"flex\"");
                     put_style(n,"align-items","\"center\"");

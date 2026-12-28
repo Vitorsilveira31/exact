@@ -11,6 +11,7 @@ static char *storm_counter;
 static int provider_count;
 static Type geo_type;
 static bool viewport_used, transparency_used, online_used, device_fact[MAX_PROVIDERS];
+static int page_focus_slot=-1;
 static bool viewport_segments, viewport_posture, viewport_density;
 static int viewport_gates,segment_gates;
 static bool device_binding(char *name) {
@@ -215,12 +216,14 @@ static void provider_decl(char *binding, char *id) {
             provider_reads[i]="page_online_record(model.online)";
         } else {
             provider_field(result,"hasFocus",BOOL);
-            fieldbook=true;
-            provider_reads[i]="book_page()";
+            page_focus_slot=i;
+            provider_reads[i]="page_focus_record(model.page_focus)";
         }
         device_fact[i]=true;
         pending_reads[i]=failed_reads[i]="0";
-    } else if (fieldbook && eq(id,"listNotes")) {
+    } else if (page_focus_slot>=0 && eq(id,"listNotes")) {
+        fieldbook=true;
+        provider_reads[page_focus_slot]="book_page()";
         char *folder=as(expression(0),STRING);need(",");
         char *term=as(expression(0),STRING);need(",");
         char *page=as(expression(0),NUMBER);need(",");
