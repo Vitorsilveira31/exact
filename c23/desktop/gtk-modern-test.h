@@ -469,8 +469,11 @@ static void check_apple_list(void) {
     text("row-0", "Tile 0");
     CHECK(!find(window, "row-29"));
     key(rows, GDK_KEY_End, 0);
-    modern_idle(50);
+    // Reach-end is an idle callback. A busy main loop can still have
+    // no HTTP work to drain when the second End would otherwise fire.
+    for (int n = 0; !g_atomic_int_get(&second_page) && n < 100; ++n) modern_idle(20);
     drain_requests();
+    text("state", "60|3|true|1");
     key(rows, GDK_KEY_End, 0);
     modern_idle(350);
     drain_requests();
