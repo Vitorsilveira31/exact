@@ -101,7 +101,7 @@ static void property_sidecar(void) {
     property_source = path;
     path = property_path;
     line = 0;
-    property_script = calloc(sizeof source, 1);
+    property_script = calloc(1, sizeof source);
     if (!property_script) fail("cannot allocate property source");
     size_t bytes = read_contract(property_script);
     p = NULL;
