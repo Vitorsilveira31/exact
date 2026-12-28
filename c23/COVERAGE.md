@@ -96,6 +96,25 @@ directories with fresh output paths. Diagnostics differ between engines.
 | `notes/release` | No secret-bearing Authorization header support | Refuses the origin collection |
 | `web-fixture/refusals` | Unresolved relaunch action | Four expected diagnostics in [the upstream test](../web/tests/collection.rs) |
 
+**Published Web views.** Chromium matched **59 of 59** opening PNGs
+for the nested apps that Rust could publish. The [comparison](tests/nested-frames.mjs)
+copies each original directory without its build cache. It keeps the
+sibling manifest if present and supplies a minimal identity otherwise.
+Each pair uses a 390 × 810 light viewport with reduced motion. The
+[shadow example](../apps/web-fixture/shadow/app.contract) also matched
+after pressing the button and in both states in dark mode.
+
+The four unavailable Rust references are the three entries above
+and [Sheet Editor](../apps/apple-navigation/sheet-editor/app.contract).
+Its C23 startup passes. Rust rejects `-exact-return-presses="default"`
+in this standalone Web build. Its [C23 interactions](tests/controls.mjs)
+remain separate from the visual results.
+
+~~~sh
+CHROMIUM_PATH=/usr/bin/chromium make -s -C c23 compare-nested-web \
+  RUST_EXACT=/absolute/path/to/exact WASM_OPT=-O0
+~~~
+
 The [browser checks](tests/controls.mjs) cover form events and validation,
 assets, switching tabs, route history, nested sheets, keyed row updates,
 scroll position, delayed mounts and component styles. Additional scripts
@@ -126,12 +145,13 @@ state only. It does not ask for coordinates.
   transport accepts static custom X- headers and retains its original
   origin restrictions.
 
-To repeat the two extra comparisons, pass each script the corresponding
+To repeat the extra comparisons, pass each script the corresponding
 Rust build. Run from `c23/` with the Web dependencies installed.
 
 ~~~sh
 bun tests/expr.mjs /absolute/path/to/expr/index.html
 bun tests/static-pages.mjs /absolute/path/to/static-blog
+bun tests/snapshots.mjs /absolute/path/to/products
 ~~~
 
 ## Language checks
@@ -461,6 +481,20 @@ paint before activation, responsive color and scheme changes, and
 conditional root layouts. The compiler checks literal alternatives in
 direct layout conditionals. More complex expressions can require a
 runtime check.
+
+**Markdown.** The [static comparison](tests/markdown-corpus.mjs)
+matched the visible text, block height, link labels, destinations,
+targets and relationships of all **1,090** original [inputs](../web/tests/fixtures/markdown-inputs.json).
+It renders up to 125 inputs per document at 390 pixels wide with
+JavaScript disabled. All nine full-page PNG pairs were byte-identical.
+This covers the Web text renderer. It does not establish parity for
+native Markdown editors or interactive changes to arbitrary documents.
+
+~~~sh
+cd c23
+RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium \
+  bun tests/markdown-corpus.mjs
+~~~
 [Query changes](tests/query-window.mjs) exercise visit identity, remounting,
 fragment focus and scroll.
 
