@@ -65,6 +65,40 @@ public final class C23Render {
                 capture("initial","Next");
                 tap(root,"advance"); capture("full-name","Next");
                 tap(root,"advance"); capture("empty","Next");
+            } else if ("apple-list".equals(APP)) {
+                Reply req = next(requests,"list.example");
+                assertEquals("/rows/1",req.getURL().getPath());
+                assertEquals("GET",req.getRequestMethod());
+                assertNotNull(root.findViewWithTag("search"));
+                capture("initial","0|2|false|0");
+                tap(root,"close-search");
+                assertNull(root.findViewWithTag("search"));
+                capture("closed","0|2|false|0");
+                var data = java.nio.file.Path.of(System.getProperty("listData"));
+                req.reply(200,java.nio.file.Files.readString(data.resolve("page-1.json")));
+                awaitTag(root,"row-1-0");
+                capture("loaded","Amber 1.1");
+                Lists rows = root.findViewWithTag("rows");
+                for (int n = 2; n <= 4; n++) {
+                    int top = 440 + (n - 2) * 40 * 44;
+                    rows.port.scrollTo(0,top);
+                    frames(2);
+                    assertEquals(top,rows.port.getScrollY());
+                    capture("loading-" + n,(n-1)*40 + "|" + n + "|false|" + (n-1));
+                    req = next(requests,"list.example");
+                    assertEquals("/rows/" + n,req.getURL().getPath());
+                    assertEquals("GET",req.getRequestMethod());
+                    req.reply(200,java.nio.file.Files.readString(data.resolve("page-" + n + ".json")));
+                    awaitTag(root,"row-" + n + "-0");
+                    capture("loaded-" + n,n*40 + "|" + (n+1) + "|" + (n == 4) + "|" + (n-1));
+                }
+                rows.port.scrollTo(0,6160);
+                frames(2);
+                capture("last","160|5|true|4");
+                rows.port.scrollTo(0,0);
+                frames(2);
+                capture("returned","Amber 1.1");
+                assertTrue(requests.isEmpty());
             } else if ("notes".equals(APP)) {
                 Reply req = next(requests,"notes.example");
                 assertEquals("/notes",req.getURL().getPath());

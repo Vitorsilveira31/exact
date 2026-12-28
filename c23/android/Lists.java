@@ -19,14 +19,14 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static dev.exact.c23.Native.decode;
 
 // ScrollView owns touch tracking, fling and accessibility. The inner view
-// spans the whole list. Virtualized lists create just the rows intersecting
-// the viewport, using the C prefix offsets for both layout and seeking.
+// spans the whole list. Virtualized lists mount a window of rows, using
+// the C prefix offsets for both layout and seeking.
 final class Lists extends FrameLayout {
     private final Forma forma;
     private final int node;
     private final Lists outer;
     private final int owner;
-    private final boolean horizontal, virtual;
+    private final boolean horizontal, virtual, canvasRows;
     private final boolean observeEnd;
     private boolean nearEnd;
     private final Runnable arrival = this::reach;
@@ -63,11 +63,12 @@ final class Lists extends FrameLayout {
         density = getResources().getDisplayMetrics().density;
         horizontal = forma.prop(node, "overflow-x").equals("scroll");
         virtual = notes || forma.prop(node, "virtualized").equals("true");
+        canvasRows = virtual && !horizontal && forma.simpleColors && Native.kind(node + 1) == Native.TEXT;
         observeEnd = catalog || (Native.eventMask(node) & Native.REACHEND) != 0;
         rows = new Rows(context);
         port = horizontal ? new HorizontalScrollView(context) : new Vertical(context);
         port.setHorizontalScrollBarEnabled(horizontal && !forma.prop(node, "scrollbar-width").equals("none"));
-        port.setVerticalScrollBarEnabled(!horizontal);
+        port.setVerticalScrollBarEnabled(!horizontal && !canvasRows);
         port.addView(rows, horizontal ? WRAP_CONTENT : MATCH_PARENT, horizontal ? MATCH_PARENT : WRAP_CONTENT);
         addView(port, MATCH_PARENT, MATCH_PARENT);
         port.setOnScrollChangeListener((v, x, y, previousX, previousY) -> {
@@ -128,6 +129,7 @@ final class Lists extends FrameLayout {
         if (count != n) {
             nearEnd = false;
             removeCallbacks(arrival);
+            if (n == 0) rows.lastStart = -1;
             rows.clear();
             count = n;
             extent = dp(Native.listOffset(node, n));
@@ -144,6 +146,7 @@ final class Lists extends FrameLayout {
     void unmount() {
         nearEnd = false;
         removeCallbacks(arrival);
+        rows.lastStart = -1;
         if (count == 0) return;
         rows.clear();
         count = extent = 0;
@@ -279,6 +282,10 @@ final class Lists extends FrameLayout {
         String tag = decode(Native.id(i));
         if (!tag.isEmpty()) view.setTag(tag);
         int side = dp(Native.paddingX(i));
+        // A plain vertical list provides list-row-inset for unauthored
+        // sides. Forma applies each explicit edge after these defaults.
+        if (canvasRows && i == node + 1 && side == 0 && !forma.has(i, "padding")
+                && !forma.has(node, "listStyle")) side = dp(16);
         view.setPadding(side, dp(Native.paddingTop(i)), side, dp(Native.padding(i)));
         forma.apply(i, view);
     }
@@ -480,6 +487,13 @@ final class Lists extends FrameLayout {
         if (conversation || queue || notes || browse || catalog) return message(root, end, row);
         if (Native.kind(root) == Native.TEXT) {
             TextView label = new TextView(getContext());
+            if (canvasRows) {
+                // A plain list row inherits the same type and ink as
+                // an ordinary text node on the canvas.
+                label.setTextColor(forma.ink);
+                label.setTextSize(16);
+                label.setIncludeFontPadding(false);
+            }
             text(root, label);
             decorate(root, label);
             pressable(label, root, row);
@@ -543,8 +557,30 @@ final class Lists extends FrameLayout {
 
     final class Rows extends ViewGroup {
         private final SparseArray<View> mounted = new SparseArray<>();
+        private int lastStart = -1;
+        private double above, below;
 
         Rows(Context context) { super(context); }
+
+        // core-plan/src/lists.rs directional_lead and state/list/feedback/window.rs.
+        // Use viewport units. A fling grows the window ahead of the reader.
+        // Preserve the lead when another page changes only the content height.
+        private void updateWindow(int start) {
+            int step = start - lastStart;
+            double travel = Math.abs((double)step) / span();
+            if (lastStart < 0) {
+                above = below = 1;
+            } else if (travel > 3) {
+                above = .25;
+                below = .35;
+            } else if (step != 0) {
+                double ramp = Math.min(1.5, travel / .45);
+                double lead = Math.max(1, Math.max(ramp, Math.min(3.2, travel * 1.35)));
+                above = step < 0 ? lead : 1;
+                below = step > 0 ? lead : 1;
+            }
+            lastStart = start;
+        }
 
         void clear() {
             removeAllViews();
@@ -571,8 +607,11 @@ final class Lists extends FrameLayout {
             if (count == 0 || span() <= 0 || getWidth() <= 0 || getHeight() <= 0 || !activate()) return;
             try {
                 int start = Math.max(0, Math.min(scroll, extent - span()));
-                int first = virtual ? containing(start) : 0;
-                int end = virtual ? Math.min(count, containing(start + span() - 1) + 1) : count;
+                if (canvasRows) updateWindow(start);
+                int leading = (int)Math.ceil(span() * above);
+                int trailing = (int)Math.ceil(span() * below);
+                int first = virtual ? containing(Math.max(0, start - leading)) : 0;
+                int end = virtual ? Math.min(count, containing(start + span() + trailing - 1) + 1) : count;
                 for (int j = mounted.size() - 1; j >= 0; j--) {
                     int row = mounted.keyAt(j);
                     if (row < first || row >= end) {

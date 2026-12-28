@@ -48,7 +48,7 @@ class RustRender {
                 { _, _ -> }, { _, _, _, _, _ -> error("Unexpected gesture") }, {})
             canvas.becomeGround()
             vectors.attach(scene)
-            val surface = if (APP == "apple-fields") {
+            val surface = if (APP == "apple-fields" || APP == "apple-list") {
                 val root = FrameLayout(activity)
                 root.addView(canvas)
                 fields = ExactFieldHost(activity, activity.packageName, root, scene, canvas,
@@ -63,8 +63,18 @@ class RustRender {
 
             fun capture(phase: String, label: String) {
                 var count = 0
+                var measureList = APP == "apple-list" && phase == "loaded"
                 while (true) {
-                    val delta = Native.takeDelta(handle) ?: break
+                    val delta = Native.takeDelta(handle)
+                    if (delta == null) {
+                        if (!measureList) break
+                        measureList = false
+                        // The first scene only contains the bootstrap rows.
+                        // Report the top of the list to measure its viewport.
+                        val rows = scene.nodes.values.single { it.testId == "rows" }
+                        check(Native.scroll(handle, rows.id, rows.scrollY, SystemClock.uptimeMillis()))
+                        continue
+                    }
                     check(++count <= 32) { "Scene failed to settle" }
                     val flight = Native.inFlightSeq(handle)
                     canvas.syncAccessibilityTrackingBeforeDelta()
@@ -86,7 +96,8 @@ class RustRender {
                 check(nodes.any { it.text == label }) { "No label '$label': $data" }
                 fields?.let {
                     it.sync(false)
-                    check(it.bindings.size == 3) { "Missing native input overlay" }
+                    val expected = if (APP == "apple-fields") 3 else if (phase == "initial") 1 else 0
+                    check(it.bindings.size == expected) { "Expected $expected native inputs, found ${it.bindings.size}" }
                 }
                 draw(surface, phase, data)
             }
@@ -103,6 +114,34 @@ class RustRender {
                 capture("initial", "Next")
                 press("advance"); capture("full-name", "Next")
                 press("advance"); capture("empty", "Next")
+            } else if (APP == "apple-list") {
+                val data = File(checkNotNull(System.getProperty("listData")))
+                val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
+                fun readPage(n: Int) = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
+                    .single().also { check(it.url == "https://list.example/rows/$n" && it.method == "GET") }
+                capture("initial", "0|2|false|0")
+                val request = readPage(1)
+                press("close-search"); capture("closed", "0|2|false|0")
+                check(Native.completeHttp(handle, request.id, 200, headers,
+                    data.resolve("page-1.json").readBytes(), SystemClock.uptimeMillis()))
+                capture("loaded", "Amber 1.1")
+                fun scrollTo(top: Int) {
+                    val rows = scene.nodes.values.single { it.testId == "rows" }
+                    check(rows.moveScroll(rows.scrollX, top.toFloat()))
+                    canvas.scrolledLocally(rows)
+                    check(Native.scroll(handle, rows.id, rows.scrollY, SystemClock.uptimeMillis()))
+                }
+                for (n in 2..4) {
+                    scrollTo(440 + (n - 2) * 40 * 44)
+                    capture("loading-$n", "${(n - 1) * 40}|$n|false|${n - 1}")
+                    check(Native.completeHttp(handle, readPage(n).id, 200, headers,
+                        data.resolve("page-$n.json").readBytes(), SystemClock.uptimeMillis()))
+                    capture("loaded-$n", "${n * 40}|${n + 1}|${n == 4}|${n - 1}")
+                }
+                scrollTo(6160)
+                capture("last", "160|5|true|4")
+                scrollTo(0)
+                capture("returned", "Amber 1.1")
             } else if (APP == "notes") {
                 fun readNotes() = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
                     .single().also { check(it.url == "https://notes.example/notes" && it.method == "GET") }

@@ -1,14 +1,14 @@
 # Compare Android rendering with the Rust host
 
-The test compares 20 states from the repository's Hello, Apple Tabs,
-Apple Alerts, Notes and Apple Fields contracts. Both JNI libraries run on
+The test compares 31 states from the repository's Hello, Apple Tabs,
+Apple Alerts, Notes, Apple Fields and Apple List contracts. Both JNI libraries run on
 Linux with the same API 35 Robolectric native graphics backend. The Kotlin
 host uses the light theme from the hybrid Android manifest and draws Rust
-scene deltas through ExactCanvasView. In Apple Fields it also mounts the
-three native EditText views through ExactFieldHost.
+scene deltas through ExactCanvasView. It mounts native EditText views
+through ExactFieldHost for the Apple Fields form and Apple List search.
 The Java host opens the C23 Activity and draws its content view.
-No fixture replaces either renderer. The test supplies the same product
-and notes responses in memory and disables network access.
+No fixture replaces either renderer. The test supplies the same product,
+notes and paginated list responses in memory and disables network access.
 
 Follow the [widget test setup](../tests/README.md) to prepare JDK 21 and
 the offline Robolectric classpath. Also install Android SDK platform 36 for
@@ -39,6 +39,15 @@ two states reached by tapping Next twice. The name field changes its
 padding and hint, the second hint changes from translucent red to blue
 and back to the default tint, and the draft switches to search and back.
 
+Apple List checks the native search input, its removal while the first
+request is pending and the first 40 records. The test scrolls to trigger
+each of the three remaining requests and compares both the pending and
+loaded states. After all 160 records have loaded it scrolls to the last
+row and jumps back to the top. Both hosts receive the four original JSON
+pages from `apps/apple-list/data`. The test sets scroll offsets directly
+and checks the labels and IDs of mounted rows, including rows buffered
+outside the viewport.
+
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic
 coordinates are in each host's coordinate system and are excluded from
@@ -47,6 +56,6 @@ the text and ID counts.
 The viewport is 402 by 920 at mdpi with light mode, font scale 1 and no
 system insets. This checks the app content surface on a Linux JVM. A device
 can differ in fonts, graphics drivers, density, system chrome and input.
-Apple Alerts is captured before any dialog opens. Dialog windows, keyboard
-and text editing are outside this comparison. The C23 APK for each app is
+Apple Alerts is captured before any dialog opens. Dialog windows, keyboard,
+text editing and fling gestures are outside this comparison. The C23 APK for each app is
 independent of the test code and the Rust host.
