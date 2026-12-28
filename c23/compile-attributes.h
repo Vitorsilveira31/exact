@@ -299,6 +299,13 @@ static bool style_attr(Node *n, char *key) {
                  web_target && eq(key,"-exact-mode") ? mode_expression() :
                  n->kind == EX_BUTTON && paint_key(key) ? look_expression(&n->paint_reads, false) : atom();
         optional_style = false;
+        if (web_target && eq(key,"orientationlock"))
+            fail("web.static-required: orientationlock needs host support");
+        if (web_target && eq(key,"markup")) {
+            char reader[CAP];
+            if (!decoded_bytes(x.code,reader) || !eq(reader,"markdown"))
+                fail("web.static-required: markup needs the constant markdown reader");
+        }
         if (web_target && eq(key,"line-clamp")) direct_style_slot(key,x.code);
         if (shadow) {
             reading_mode=false;
@@ -1369,6 +1376,7 @@ static void disabled_look(Node *n) {
 }
 static void check_attrs(Node *n) {
     apply_class(n);
+    if (n->pan_event) check_pan_release(n,style_value(n,"gesture"));
     check_box_edges(n);
     if (web_target) check_link_atoms(n);
     // LLP 1104 D2. The native button draws its own face. A shadow

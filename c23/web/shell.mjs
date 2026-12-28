@@ -75,7 +75,8 @@ const grouped = indices.some(i => tag(i)==='list' && Array.from({length:ex.ex_st
   (_,j)=>read(ex.ex_style_key(i,j))).includes('listStyle'));
 let kernel;
 const schema=()=>kernel??=JSON.parse(readFileSync('../kernel/tables/schema.json','utf8'));
-const roles=!duo && !train && wasm.includes('-exact-') ? browserRoles(schema().colors,wasm) : null;
+const roles=!duo && !train && (wasm.includes('-exact-') || wasm.includes('LinkText')) ?
+  browserRoles(schema().colors,wasm) : null;
 const symbols = {};
 const alternates=flags.includes('#define EX_CHANGING_IMAGES 1');
 const designImages=new Map(JSON.parse(flags.match(/^#define EX_IMAGE_SYMBOLS (.+)$/m)?.[1] || '[]'));

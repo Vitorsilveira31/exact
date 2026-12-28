@@ -209,7 +209,10 @@ export function attachRows(ex,index,host,read,write,refresh,virtual,marker) {
       // A measured composite owns its natural layout inside a separate
       // virtual position. Its children and handlers stay keyed to the data.
       if (virtual) {
-        row.composite ??= grouped || buttons || ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
+        // Position the slot across the port. A button inside it keeps
+        // its own preferred width, including on fixed-height lists.
+        row.composite ??= grouped || ex.ex_kind(index+1)===3 ||
+          ex.ex_kind(index+1)<=1 && ex.ex_height(index+1)>0 && roots[0].childElementCount>1;
         next.set(key,row);
         continue;
       }

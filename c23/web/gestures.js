@@ -12,11 +12,74 @@ function frame(points) {
   return b ? { x:(a.x+b.x)/2, y:(a.y+b.y)/2, span:distance(a,b) } : { ...a, span:0 };
 }
 
+// A PanEvent identifies the winning clause, not the node. A layout pan
+// has no gesture declaration and keeps using attachLayoutPan below.
+function declaredPans(clauses) {
+  const pans=[];
+  for (const [index,s] of clauses.entries()) {
+    if (!/^pan(?:\(|$)/.test(s)) continue;
+    const axis=s.match(/^pan\((x|y|horizontal|vertical)\b/)?.[1];
+    const slop=+(s.match(/[(,]slop=([.\d]+)/)?.[1]??4);
+    const cross=number(s,'cross-slop',Infinity);
+    const waits=clauses.some(rule=>{
+      const pair=rule.match(/^sequence\((\d+),(\d+)\)$/);
+      return pair && +pair[2]===index && clauses[+pair[1]]?.startsWith('long-press');
+    });
+    pans.push({index,axis,slop,cross,waits});
+  }
+  return pans;
+}
+
+// With cross-slop, compare where each boundary was reached along the
+// segment. One sample can cross both boundaries.
+function panThreshold(pan,prev,dx,dy) {
+  const vertical=pan.axis==='y' || pan.axis==='vertical';
+  const [along,across]=vertical ? [dy,dx] : [dx,dy];
+  if (pan.cross===Infinity) {
+    if (Math.hypot(dx,dy)<pan.slop) return;
+    return !pan.axis || Math.abs(across)<=Math.abs(along)+1e-9;
+  }
+  function reached(from,to,limit) {
+    if (Math.abs(to)<limit) return Infinity;
+    from*=Math.sign(to);
+    return from>=limit ? 0 : (limit-from)/(Math.abs(to)-from);
+  }
+  const a=reached(vertical?prev.y:prev.x,along,pan.slop);
+  const b=reached(vertical?prev.x:prev.y,across,pan.cross);
+  if (a!==Infinity || b!==Infinity) return a<=b;
+}
+
+// Declared pans use motion/src/velocity.rs. Its weighted fit uses absolute
+// seconds. Changing the origin to release time (as layout pans do) can
+// round a different way, and a Contract may display the raw velocity.
+function panVelocity(samples,now) {
+  now/=1000;
+  const recent=samples.filter(([t])=>now-t<=0.1);
+  if (recent.length<2) return 0;
+  let sw=0,st=0,sx=0;
+  for (const [t,x] of recent) {
+    const w=1-(now-t)/0.1;
+    sw+=w;
+    st+=w*t;
+    sx+=w*x;
+  }
+  const mt=st/sw,mx=sx/sw;
+  let stt=0,stx=0;
+  for (const [t,x] of recent) {
+    const w=1-(now-t)/0.1,dt=t-mt;
+    stt+=w*dt*dt;
+    stx+=w*dt*(x-mx);
+  }
+  return stt>0 ? clamp(stx/stt,-12000,12000) : 0;
+}
+
 function attachGesture(el, spec, send, owner=el) {
   const swipe = spec.startsWith('swipe('), photo = spec.startsWith('photo-transform(');
-  const hold = spec.startsWith('long-press('), height = spec.startsWith('height-drag(');
+  const clauses=spec.replace(/\s/g,'').split(';');
+  const pans=declaredPans(clauses);
+  const hold=clauses.find(s=>/^long-press(?:\(|$)/.test(s)), height = spec.startsWith('height-drag(');
   const sheet = spec.startsWith('detents(');
-  if (!(swipe || photo || hold || height || sheet)) return;
+  if (!(swipe || photo || hold || pans.length || height || sheet)) return;
   const stops = height ? spec.match(/detents=([-0-9. ]+)/)[1].split(/ +/).map(Number) :
     sheet ? spec.split(',').slice(1).map(Number).filter(Number.isFinite) : [];
   const knee = number(spec,'knee',64), resistance = number(spec,'resistance',0.2);
@@ -45,15 +108,26 @@ function attachGesture(el, spec, send, owner=el) {
         active.cx=rect.x+rect.width/2-active.x;
         active.cy=rect.y+rect.height/2-active.y;
       }
+      if (pans.length) {
+        active.start=point(e);
+        active.previous={x:0,y:0};
+        active.candidates=pans.slice();
+      }
       if (hold) timer = setTimeout(() => {
         active.held = true;
         send(5);
-      },number(spec,'duration',0.5)*1000);
+      },number(hold,'duration',0.4)*1000);
     }
     active.last = frame(points);
     sample(e);
   });
   function sample(e) {
+    if (pans.length) {
+      const origin=active.anchor || active.start;
+      dragSample(active.samples[0],e.timeStamp/1000,e.clientX-origin.x);
+      dragSample(active.samples[1],e.timeStamp/1000,e.clientY-origin.y);
+      return;
+    }
     [active.x,active.y,active.scale].forEach((n,i)=>dragSample(active.samples[i],e.timeStamp,n));
   }
   function move(e) {
@@ -61,6 +135,35 @@ function attachGesture(el, spec, send, owner=el) {
     points.set(e.pointerId,point(e));
     const a = active, p = frame(points);
     const dx = p.x - a.last.x, dy = p.y - a.last.y;
+    if (hold && !a.held && distance(p,a.start || a.last)>number(hold,'slop',10)) clearTimeout(timer);
+    if (pans.length) {
+      sample(e);
+      if (!a.anchor) {
+        // A lift may carry the last movement but cannot begin a pan.
+        if (e.type==='pointerup') return;
+        const x=p.x-a.start.x,y=p.y-a.start.y;
+        for (const pan of a.candidates) {
+          const accepted=panThreshold(pan,a.previous,x,y);
+          if (accepted===false) a.candidates=a.candidates.filter(c=>c!==pan);
+          if (!accepted || (pan.waits && !a.held)) continue;
+          a.anchor=p;
+          a.clause=pan.index;
+          // The crossing sample absorbs the slop. Earlier velocity
+          // samples must stay in the same coordinate system.
+          for (const row of a.samples[0]) row[1]-=x;
+          for (const row of a.samples[1]) row[1]-=y;
+          break;
+        }
+        a.previous={x,y};
+        if (!a.anchor) return;
+      }
+      a.x=p.x-a.anchor.x;
+      a.y=p.y-a.anchor.y;
+      a.moved=true;
+      owner.style.translate=a.x+'px '+a.y+'px';
+      return;
+    }
+    if (hold) return;
     if (!(dx || dy || p.span !== a.last.span)) return;
     if (photo && !a.started && !p.span) {
       // A single finger can still tap. The first sample outside the
@@ -71,10 +174,6 @@ function attachGesture(el, spec, send, owner=el) {
       return;
     }
     if (p.span) a.started = true;
-    if (hold && !a.held) {
-      if (distance(p,a.last)>10) clearTimeout(timer);
-      return;
-    }
     if (swipe) {
       a.x += dx;
       const min = spec.startsWith('swipe(right') ? 0 : -knee;
@@ -126,7 +225,8 @@ function attachGesture(el, spec, send, owner=el) {
     const preview = {translate:el.style.translate,height:el.style.height,scale:el.style.scale};
     Object.assign(owner.style,a.original);
     if (!cancelled && a.moved) {
-      const [vx,vy,vs] = a.samples.map(s=>dragVelocity(s,e.timeStamp));
+      const velocity = a.anchor ? panVelocity : dragVelocity;
+      const [vx,vy,vs] = a.samples.map(s=>velocity(s,e.timeStamp));
       if (swipe) {
         const direction = a.x < 0 ? 1 : 2;
         const allowed = !spec.startsWith(direction === 1 ? 'swipe(right' : 'swipe(left');
@@ -136,7 +236,7 @@ function attachGesture(el, spec, send, owner=el) {
         if (commit) send(direction);
       }
       if (photo) send(3,a.x,a.y,a.scale,vx,vy,vs);
-      if (hold && a.held) send(6,0,0,1,vx,vy);
+      if (a.anchor) send(6,a.x,a.y,1,vx,vy,a.clause);
       if (height || sheet) send(height?7:8,0,near(stops,a.y+vy*0.15),1,0,vy);
     }
     if (owner===el && a.moved && !matchMedia('(prefers-reduced-motion:reduce)').matches) {

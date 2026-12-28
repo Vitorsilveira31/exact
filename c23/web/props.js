@@ -115,7 +115,7 @@ export function describe(ex, read, i, roles) {
   if (kind===3) {
     attrs.type = 'button';
     for (let j=0; j<ex.ex_style_count(i); ++j) {
-      if (read(ex.ex_style_key(i,j))==='reorderFor') bare=true;
+      if (['reorderFor','scroll-snap-align'].includes(read(ex.ex_style_key(i,j)))) bare=true;
       if (read(ex.ex_style_key(i,j))==='display' && read(ex.ex_style_value(i,j))==='block') bare=true;
       if (read(ex.ex_style_key(i,j))==='appearance') bare = read(ex.ex_style_value(i,j))==='none';
       if (read(ex.ex_style_key(i,j))==='command' && read(ex.ex_style_value(i,j))==='request-close') bare = true;
@@ -314,8 +314,8 @@ export function describe(ex, read, i, roles) {
       const inset=style.left && style.right || style.top && style.bottom;
       style.display=sized || grid || inset ? 'block' : 'flex';
     }
-    else if (!sized && tag!=='stretched-caption' && !parentTag &&
-      ex.ex_kind(parent)===1 && ex.ex_height(parent)>0) style.display='flex';
+    else if (!sized && tag!=='stretched-caption' && !parentTag && ex.ex_kind(parent)===1)
+      style.display='flex';
   }
   if (markup==='markdown') style.position ||= 'relative';
   // Markdown editors always opt out of platform chrome (lower/src/fields.rs).

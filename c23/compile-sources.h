@@ -46,7 +46,7 @@ static ResourceDecl resources[MAX_REQUESTS];
 static int shape_count, source_count, resource_count;
 static bool numeric_response;
 static bool graphql_used;
-static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type;
+static Type geometry_type, focus_event_type, wheel_event_type, pointer_event_type, snap_event_type, pan_event_type;
 static Type intersection_event_type,scroll_event_type;
 static Type input_event_type,composition_event_type,toggle_event_type;
 static bool read_frame, read_measure;
@@ -133,6 +133,13 @@ static Type record_type(void) {
             .fields={"snapTargetBlock","snapTargetInline"},.types={target,target}};
         snap_event_type=(Type)(RECORD+shape_count++);
         return snap_event_type;
+    }
+    if (web_target && eq(ref.name,"PanEvent")) {
+        if (shape_count==MAX_SHAPES) fail("too many shapes");
+        shapes[shape_count]=(Shape){.name="PanEvent",.count=3,
+            .fields={"dx","dy","clause"},.types={NUMBER,NUMBER,NUMBER}};
+        pan_event_type=(Type)(RECORD+shape_count++);
+        return pan_event_type;
     }
     if (web_target && eq(ref.name,"PointerEvent")) {
         if (shape_count==MAX_SHAPES) fail("too many shapes");

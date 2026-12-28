@@ -9,7 +9,7 @@ static int nav_hex(unsigned char c) {
 
 // Use the application's declared providers regardless of import order or spelling.
 static const Json *manifest;
-static bool reporter_package, location_package;
+static bool reporter_package, location_package, camera_package;
 static void read_manifest(void) {
     const char *file = strrchr(path, '/');
     file = file ? file + 1 : path;
@@ -36,6 +36,7 @@ static void read_manifest(void) {
             entry |= eq(json_text(item), "local/item-entry");
             location_package |= eq(json_text(item),"@exact/location");
             reporter_package |= eq(json_text(item), "local/reporter");
+            camera_package |= eq(json_text(item), "local/camera");
         }
         shop_app = code && entry;
     }

@@ -4,6 +4,8 @@
 export function browserRoles(colors,wasm) {
   const roles={};
   for (const [name,,native,,day,night,neutralDay,neutralNight] of colors) {
+    if (name==='LinkText' && wasm.includes(name))
+      roles[name]='var(--exact-linktext,var(--exact-accent,light-dark('+neutralDay+','+neutralNight+')))';
     const role='-exact-'+name;
     if (!/^[a-z]/.test(name) || !wasm.includes(role)) continue;
     let fallback='light-dark('+day+','+night+')';

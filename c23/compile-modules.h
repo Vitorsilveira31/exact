@@ -114,6 +114,7 @@ static void module_import(void) {
         stock_type=imported_shape((Shape){.name="Count",.count=4,
             .fields={"code","quantity","total","summary"},.types={STRING,STRING,STRING,STRING}});
     } else if(take("\"local/camera\"")) {
+        if (web_target && manifest && !camera_package) fail("add local/camera to packages in app.json");
         exports=scanner;
         camera_module=true;
         for(int i=0;i<n;++i)

@@ -325,7 +325,10 @@ compare-web-frames:
 compare-nested-web:
 	$(BUN) tests/nested-frames.mjs
 
-.PHONY: compare-engine-web
+.PHONY: compare-host-web compare-engine-web
+compare-host-web:
+	$(BUN) tests/host-contracts.mjs
+
 compare-engine-web:
 	$(BUN) tests/engine-frames.mjs
 	$(BUN) tests/declared-source.mjs

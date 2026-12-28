@@ -56,7 +56,7 @@ typedef struct {
     int row_limit;
     char *on_close,*on_cancel,*dialog_binding,*focused,*blurred,*change;
     char *loaded, *resized;
-    bool frame_source, frame_sandbox;
+    bool frame_source, frame_sandbox, pan_event;
     char *row_key, *release, *drop;
     Type row_key_type;
     int release_mask;
@@ -578,7 +578,7 @@ static bool stretches(const char *align,bool inherited) {
 }
 static void row_captions(int index) {
     const Node *row=&nodes[index];
-    if (!web_target || row->kind!=EX_ROW || row->tag || (!row->height && !row->dimensions[1])) return;
+    if (!web_target || row->kind!=EX_ROW || row->tag) return;
     bool taller=false;
     for (int i=index+1;i<count;++i) {
         const Node *child=&nodes[i];

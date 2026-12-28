@@ -49,6 +49,23 @@ class Imports(unittest.TestCase):
         self.assertEqual(named, anonymous)
         self.assertIn(b'aria-colindex', named)
 
+    def test_pan_release_payload(self):
+        source = (c23.parent / "host/linux/trials/gtk/hold.contract").read_text()
+        hold = 'gesture="long-press(duration=0.35); pan; sequence(0, 1)" longpress=lift'
+        self.generate(source, "--web")
+        # contract/lower/src/dataset_tests.rs allows bound arguments and
+        # directional clauses. A layout pan supplies no travel or index.
+        bound = source.replace("place(vx:", "place(id: number, vx:").replace(
+            "panrelease=place", "panrelease=place(7)")
+        pans = 'gesture="pan(x, cross-slop=30); pan(y, slop=30, cross-slop=12)"'
+        self.generate(bound.replace(hold, pans), "--web")
+        move = "  action move(x: number, y: number):\n    speed = x - y\n"
+        source = source.replace("  action reset:", move + "  action reset:")
+        for value in ("", 'gesture="tap(taps=2)"', 'gesture=(holds == 0 ? "pan(x)" : "pan(y)")',
+                      'gesture="pan" pan=move'):
+            with self.subTest(value=value):
+                self.generate(source.replace(hold, value), "--web", refusal="panrelease with a PanEvent")
+
     def test_mode_pins(self):
         fixture = c23.parent / "web/tests/fixtures/mode-viewport"
         app = (fixture / "app.contract").read_text()
