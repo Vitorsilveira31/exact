@@ -71,6 +71,11 @@ public final class C23Render {
                 Reply req = next(requests,"products.example");
                 assertEquals("/items",req.getURL().getPath());
                 capture("initial","Products");
+                tap(root,"pending"); capture("pending-detail","Product detail");
+                tap(root,"cover"); capture("covered-detail","Covered products");
+                tap(root,"uncover"); capture("uncovered-detail","Product detail");
+                main.onBackPressed(); capture("pending-return","Products");
+                assertNull(root.findViewWithTag("row-31"));
                 req.reply(200,REPLY);
                 awaitTag(root,"row-31");
                 capture("loaded","Canvas bag");

@@ -25,8 +25,11 @@ EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compa
 
 Each run saves fresh PNGs and tab-separated diagnostic files under
 `c23/build/android-comparison.*`. It checks the initial screens of Hello and
-Apple Alerts and nine states for Apple Tabs. These cover loading, the product list,
-details, Search, Saved, tab history, system Back, cover and uncover.
+Apple Alerts and thirteen states for Apple Tabs. While the response is
+pending, the test opens a detail from the header, covers and uncovers it,
+then returns to the empty list with system Back. After delivery it checks
+the product list, details, Search, Saved, tab history, system Back, cover
+and uncover.
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic
 coordinates are in each host's coordinate system and are excluded from

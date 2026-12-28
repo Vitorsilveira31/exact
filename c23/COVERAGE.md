@@ -18,7 +18,7 @@ app's imports, providers or UI work on its target platform. See
 22 apps, including the original 84. A separate [Web test suite](#standalone-web-sources)
 matched the first frame for all 223 standalone contracts accepted by Rust.
 The [native comparisons](#native-comparisons)
-include GTK windows on Linux and eleven Android views from three apps on
+include GTK windows on Linux and 15 Android states from three apps on
 Robolectric. Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
@@ -828,10 +828,13 @@ the original ARM64 APKs byte for byte.
 | Original app | Identical RGBA pairs | States |
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
-| apple-tabs | 9/9 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
+| apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
 
-All 4,068,240 pixels, visible label counts and test ID counts matched.
+All 5,547,600 pixels, visible label counts and test ID counts matched.
+Four states exercise navigation before the product reply arrives.
+The test opens a detail, covers and uncovers it, then uses system Back
+to return to the pending list. Some states share the same image.
 The viewport was 402 × 920 at mdpi in light mode with font scale 1
 and zero system insets. The test uses a controlled product response.
 It excludes open dialogs, system bars, hardware, device fonts and other screen sizes.

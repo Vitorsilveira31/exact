@@ -91,6 +91,14 @@ class RustRender {
                 val requests = checkNotNull(Native.takeHttpRequests(handle))
                 val req = HttpTransport.decodeRequestsFrame(requests).single()
                 check(req.url == "https://products.example/items" && req.method == "GET")
+                // Leave the request unanswered while the user opens a detail,
+                // covers it, and returns to the still-empty product list.
+                press("pending"); capture("pending-detail", "Product detail")
+                press("cover"); capture("covered-detail", "Covered products")
+                press("uncover"); capture("uncovered-detail", "Product detail")
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("pending-return", "Products")
+                check(scene.nodes.values.none { it.testId == "row-31" })
                 val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
                 check(Native.completeHttp(handle, req.id, 200, headers, REPLY.toByteArray(), SystemClock.uptimeMillis()))
                 capture("loaded", "Canvas bag")
