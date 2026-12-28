@@ -1,6 +1,7 @@
 """Compare the client windows of two trusted, local Exact Linux builds.
 
-Use an app with a stable, nonblank opening screen and no network requests.
+Use an app with a stable, nonblank opening screen. Pass --offline to
+compare empty or failed reads without contacting remote services.
 Xvfb isolates the display. The binaries still run as the current user.
 """
 
@@ -41,7 +42,7 @@ def stable_frame(window, expected, output):
     raise RuntimeError(f"Window {window} did not settle at {expected or 'its opening size'}")
 
 
-def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False):
+def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False, launcher=()):
     with TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, XDG_RUNTIME_DIR=home,
                    XDG_DATA_HOME=home, XDG_CACHE_HOME=home, GSETTINGS_BACKEND="memory",
@@ -58,7 +59,7 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                 f"[Settings]\ngtk-theme-name=Adwaita\n{motion}"
                 f"gtk-application-prefer-dark-theme={str(scheme == 'dark').lower()}\n"
             )
-        with subprocess.Popen([binary], cwd=home, env=env) as app:
+        with subprocess.Popen([*launcher, binary], cwd=home, env=env) as app:
             try:
                 window = xdo("search", "--sync", "--onlyvisible", "--pid", str(app.pid)).splitlines()[-1]
                 xdo("windowfocus", window, "mousemove", "1500", "1000")
@@ -100,6 +101,8 @@ def main():
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--reduced-motion", action="store_true",
                         help="disable GTK animations in both programs before comparing every pixel")
+    parser.add_argument("--offline", action="store_true",
+                        help="allow only Unix sockets in each app process (requires libseccomp.so.2)")
     parser.add_argument("--in-xvfb", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.in_xvfb:
@@ -110,13 +113,19 @@ def main():
         command = ["xvfb-run", "-a", "-s", screen,
                    sys.executable, __file__, "--in-xvfb", *sys.argv[1:]]
         return subprocess.call(command, env=dict(os.environ, MAGICK_THREAD_LIMIT="1"))
+    launcher = ()
+    if args.offline:
+        launcher = (sys.executable, "-I", Path(__file__).resolve().with_name("offline-linux.py"))
+        # Fail before waiting for an X11 window if this kernel cannot isolate a client.
+        if subprocess.run([*launcher, "--check"], timeout=10).returncode:
+            parser.error("cannot run --offline; neither client was started")
     if args.out:
         args.out.mkdir(parents=True)
     passed = True
     for scheme, size in [("light", (390, 810)), ("dark", (1024, 810))]:
         pixels = tuple(value * args.scale for value in size)
-        rust = capture(args.rust.resolve(), "rust", scheme, pixels, args.out, args.scale, args.reduced_motion)
-        c23 = capture(args.c23.resolve(), "c23", scheme, pixels, args.out, args.scale, args.reduced_motion)
+        rust = capture(args.rust.resolve(), "rust", scheme, pixels, args.out, args.scale, args.reduced_motion, launcher)
+        c23 = capture(args.c23.resolve(), "c23", scheme, pixels, args.out, args.scale, args.reduced_motion, launcher)
         for index, state in enumerate(("opening", "resized")):
             passed &= compare(f"{scheme} {state}", rust[index], c23[index])
     return 0 if passed else 1

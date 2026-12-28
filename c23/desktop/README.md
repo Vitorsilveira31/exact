@@ -100,7 +100,15 @@ GTK's zoom gesture. The tests inject zoom events without a touch panel.
 For a visual check, build the same app with both toolchains. Use trusted
 local executables with a stable, nonblank opening screen. The test runs
 them as your user on a private Xvfb display with separate temporary home
-directories. It does not intercept network traffic. Hello works offline.
+directories. By default, it leaves network access unchanged. Hello works
+offline.
+
+To compare the opening view when remote reads fail, add `--offline` to
+the comparison command. This mode requires Linux seccomp support and
+`libseccomp.so.2`. Each client and its children can open only Unix sockets,
+so local X11 remains available. The filter leaves Xvfb and the capture
+tools unchanged. The check stops if it cannot apply the filter. Use
+trusted binaries even in this mode. Local services remain accessible.
 
 Install the matching Exact Linux presenter and GTK 4 for the Rust build.
 The comparison also needs Python 3 with Pillow, ImageMagick’s `import`,
