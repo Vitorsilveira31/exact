@@ -151,6 +151,9 @@ public final class Main extends Activity {
         // can still redirect it to a field before the first frame.
         if (forma.simpleColors) {
             page.setFocusableInTouchMode(true);
+            // When a route disappears, ScrollView otherwise grants focus
+            // to the first input on the next screen and opens its cursor.
+            page.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
             page.requestFocus();
         }
         if (Native.faceCount() > 1) tour = new Tour(this, forma, this::refresh);

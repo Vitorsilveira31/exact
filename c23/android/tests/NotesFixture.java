@@ -16,7 +16,7 @@ final class NotesFixture {
         return Files.readString(Path.of("../apps/notes/data", file + ".json"));
     }
 
-    private static Reply read(BlockingQueue<Reply> requests, String path) throws Exception {
+    static Reply read(BlockingQueue<Reply> requests, String path) throws Exception {
         Reply reply = next(requests, "notes.example");
         assertEquals("GET", reply.getRequestMethod());
         assertEquals(path, reply.getURL().getFile());
@@ -24,7 +24,7 @@ final class NotesFixture {
         return reply;
     }
 
-    private static Reply save(BlockingQueue<Reply> requests, String id, String value) throws Exception {
+    static Reply save(BlockingQueue<Reply> requests, String id, String value) throws Exception {
         Reply reply = next(requests, "notes.example");
         assertEquals("PATCH", reply.getRequestMethod());
         assertEquals("/notes/" + id, reply.getURL().getFile());

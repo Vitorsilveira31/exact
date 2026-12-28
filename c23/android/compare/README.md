@@ -1,6 +1,6 @@
 # Compare Android rendering with the Rust host
 
-The test compares 40 states from the repository's Hello, Apple Tabs,
+The test compares 53 states from the repository's Hello, Apple Tabs,
 Apple Alerts, Notes, Apple Fields, Apple List and Studio contracts. Both JNI libraries run on
 Linux with the same API 35 Robolectric native graphics backend. The Kotlin
 host uses the light theme from the hybrid Android manifest and draws Rust
@@ -37,14 +37,20 @@ loaded list after tapping Retry and delivering the original
 `apps/notes/data/notes.json`. It then opens the first note and checks
 the pending request, a second 503, another retry, the native title field
 filled by `note-1.json` and the list after system Back.
+The test opens note 2, edits its title to `Ideas, sorted`, verifies the
+PATCH request, handles HTTP 500 and retries with the original saved note
+and list responses. It checks the new title on the list, opens another
+detail and verifies that system Back cancels the outstanding read.
 
 Apple Fields checks the initial form and the
 two states reached by tapping Next twice. The name field changes its
 padding and hint, the second hint changes from translucent red to blue
 and back to the default tint, and the draft switches to search and back.
 
-Apple List checks the native search input, its removal while the first
-request is pending and the first 40 records. The test scrolls to trigger
+Apple List checks the native search input while page 1 is pending. The
+test enters `blue`, waits for the debounce timer, verifies the GET and
+supplies `search.json`. Closing search after a second edit cancels the
+new timer. Both hosts then receive the first 40 records. The test scrolls to trigger
 each of the three remaining requests and compares both the pending and
 loaded states. After all 160 records have loaded it scrolls to the last
 row and jumps back to the top. Both hosts receive the four original JSON
@@ -55,7 +61,8 @@ outside the viewport.
 Studio checks the initial view and a board with one card. Both hosts
 receive a 409 response to the selection request. The test compares the
 failure message and the refreshed board after the card becomes live.
-The mock supplies the board and the edit field remains empty.
+The test deselects the card, edits `note.ink` to `#ff6600`, checks the
+POST body and compares the refusal and the successful retry.
 
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic
@@ -65,6 +72,8 @@ the text and ID counts.
 The viewport is 402 by 920 at mdpi with light mode, font scale 1 and no
 system insets. This checks the app content surface on a Linux JVM. A device
 can differ in fonts, graphics drivers, density, system chrome and input.
-Apple Alerts is captured before any dialog opens. Dialog windows, keyboard,
-text editing and fling gestures are outside this comparison. The C23 APK for each app is
-independent of the test code and the Rust host.
+The test sets input values on the native EditText views with the keyboard
+closed. Apple Alerts is captured before any dialog opens. Dialog windows,
+keyboard interaction, IME composition and fling gestures are outside this
+comparison. The C23 APK for each app is independent of the test code and
+the Rust host.

@@ -26,7 +26,7 @@ The [native comparisons](#native-comparisons)
 matched 112 GTK window pairs at startup and after resizing. A separate
 Linux click test matched 61 of 80 frames with normal redraws. Both
 hosts matched all 80 when asked to repaint the whole window.
-On Android, 40 states from seven apps matched in Robolectric.
+On Android, 53 states from seven apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
@@ -1091,20 +1091,22 @@ the plans in the original ARM64 APKs byte for byte.
 | hello | 1/1 | Opening screen |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
-| notes | 7/7 | List and detail errors, retries, editable note and Back |
+| notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
-| apple-list | 11/11 | Search, four original pages, pending and loaded rows, end of list and return to the top |
-| studio | 4/4 | Loading, board, refused selection and refreshed live card |
+| apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
+| studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 14,793,600 pixels, label counts and test ID counts matched.
+All 19,601,520 pixels, label counts and test ID counts matched.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
-The 40-state total includes the previous Hello, Apple Tabs and Apple
-Alerts comparisons and 25 states across the four apps with input fields.
+The most recent run captured 35 pairs for Notes, Studio and Apple List.
+The other 18 pairs are from previous runs on the same setup.
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.
 The Java host now preserves those colors and caption sizes and aligns
-the text of a filled input when it loses focus.
+the text of a filled input when it loses focus. Returning to the list
+and opening another note keeps focus on the page until a field requests
+it. This prevents an extra cursor from appearing in the title.
 Four states exercise navigation before the product reply arrives.
 The test opens a detail, covers and uncovers it, then uses system Back
 to return to the pending list. Some states share the same image.

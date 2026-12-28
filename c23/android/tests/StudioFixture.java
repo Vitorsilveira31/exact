@@ -15,7 +15,7 @@ import static org.junit.Assert.*;
 final class StudioFixture extends LoopbackFixture {
     private static final String OK = "{\"accepted\":true}";
 
-    private Peer pending(String operation) throws Exception {
+    Peer pending(String operation) throws Exception {
         Peer peer = receive(4740);
         String request = peer.out.toString("UTF-8");
         assertTrue(request, request.startsWith(operation + " HTTP/1.1\r\n"));

@@ -7,13 +7,19 @@ import sys
 from PIL import Image
 
 PHASES = {
-    "studio": ("initial", "board", "refused", "updated"),
+    "studio": (
+        "initial", "board", "refused", "updated", "deselected", "edited", "locked", "accepted",
+    ),
     "hello": ("initial",),
-    "notes": ("failed", "loaded", "pending-detail", "failed-detail", "retrying-detail", "detail", "back"),
+    "notes": (
+        "failed", "loaded", "pending-detail", "failed-detail", "retrying-detail", "detail", "back",
+        "second-detail", "edited-detail", "failed-save-detail", "saved-detail", "updated",
+        "leaving-detail", "cancelled",
+    ),
     "apple-alerts": ("initial",),
     "apple-fields": ("initial", "full-name", "empty"),
     "apple-list": (
-        "initial", "closed", "loaded", "loading-2", "loaded-2", "loading-3", "loaded-3",
+        "initial", "search", "changed", "closed", "loaded", "loading-2", "loaded-2", "loading-3", "loaded-3",
         "loading-4", "loaded-4", "last", "returned",
     ),
     "apple-tabs": (

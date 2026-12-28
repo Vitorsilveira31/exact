@@ -52,7 +52,16 @@ class RustRender {
                 val root = FrameLayout(activity)
                 root.addView(canvas)
                 fields = ExactFieldHost(activity, activity.packageName, root, scene, canvas,
-                    onDispatchText = { _, _, _, _, _, _ -> error("Unexpected edit") },
+                    onDispatchText = { id, rev, gen, value, secure, settled ->
+                        check(!secure && scene.nodes[id]?.testId == when (APP) {
+                            "notes" -> "title"
+                            "studio" -> "colour"
+                            "apple-list" -> "search"
+                            else -> error("Unexpected edit")
+                        })
+                        check(Native.text(handle, rev, id, gen, value, secure, SystemClock.uptimeMillis()))
+                        settled(gen, true, Native.fieldEditQueued(handle, rev, id, gen))
+                    },
                     onDispatchEnd = { _, _, _, _, _, _ -> error("Unexpected submit") },
                     onDispatchFocus = { _, _, _, _ -> })
                 root
@@ -100,7 +109,7 @@ class RustRender {
                         "apple-fields" -> 3
                         "studio" -> 1
                         "notes" -> if (phase.endsWith("detail")) 1 else 0
-                        else -> if (phase == "initial") 1 else 0
+                        else -> if (phase in setOf("initial", "search", "changed")) 1 else 0
                     }
                     check(it.bindings.size == expected) { "Expected $expected native inputs, found ${it.bindings.size}" }
                 }
@@ -126,7 +135,25 @@ class RustRender {
                     .single().also { check(it.url == "https://list.example/rows/$n" && it.method == "GET") }
                 capture("initial", "0|2|false|0")
                 val request = readPage(1)
+                val search = checkNotNull(fields).bindings.values.single().view
+                search.setText("blue")
+                capture("search", "blue")
+                check(Native.takeHttpRequests(handle) == null)
+                // The Rust owner clock uses monotonic time outside Robolectric.
+                val timer = DoubleArray(3)
+                val token = Native.nextDeadline(handle, timer)
+                check(token != 0L && timer[0] in 0.0..300.0 && timer[2] == 0.0)
+                Thread.sleep(kotlin.math.ceil(timer[0]).toLong() + 1L)
+                check(Native.wakeDeadline(handle, token, SystemClock.uptimeMillis()) == 1)
+                val find = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle))).single()
+                check(find.url == "https://list.example/search/blue" && find.method == "GET")
+                check(Native.completeHttp(handle, find.id, 200, headers,
+                    data.resolve("search.json").readBytes(), SystemClock.uptimeMillis()))
+                search.setText("later")
+                capture("changed", "later")
+                check(Native.nextDeadline(handle, timer) != 0L)
                 press("close-search"); capture("closed", "0|2|false|0")
+                check(Native.nextDeadline(handle, timer) == 0L)
                 check(Native.completeHttp(handle, request.id, 200, headers,
                     data.resolve("page-1.json").readBytes(), SystemClock.uptimeMillis()))
                 capture("loaded", "Amber 1.1")
@@ -163,6 +190,28 @@ class RustRender {
                 check(Native.completeHttp(handle, readStudio("GET", "/board").id, 200, headers,
                     BOARD.replace("\"live\":false", "\"live\":true").toByteArray(), SystemClock.uptimeMillis()))
                 capture("updated", "Deselect")
+                fun submit(path: String, reply: String) {
+                    val post = readStudio("POST", path)
+                    if (path == "/edit") {
+                        val body = org.json.JSONObject(post.body.decodeToString())
+                        check(body.get("token") == "note.ink" && body.get("value") == "#ff6600" && body.length() == 2)
+                    }
+                    check(Native.completeHttp(handle, post.id, 200, headers,
+                        reply.toByteArray(), SystemClock.uptimeMillis()))
+                    check(Native.completeHttp(handle, readStudio("GET", "/board").id, 200, headers,
+                        BOARD.toByteArray(), SystemClock.uptimeMillis()))
+                }
+                press("deselect-notes")
+                submit("/deselect/notes", ACCEPTED)
+                capture("deselected", "Select")
+                check(scene.nodes.values.none { it.testId == "refused-message" })
+                checkNotNull(fields).bindings.values.single().view.setText("#ff6600")
+                capture("edited", "#ff6600")
+                press("edit"); submit("/edit", LOCKED)
+                capture("locked", "Choose another token")
+                press("edit"); submit("/edit", ACCEPTED)
+                capture("accepted", "#ff6600")
+                check(scene.nodes.values.none { it.testId == "edit-refused-message" })
             } else if (APP == "notes") {
                 fun readNotes(path: String = "/notes") = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
                     .single().also { check(it.url == "https://notes.example$path" && it.method == "GET") }
@@ -184,6 +233,40 @@ class RustRender {
                 capture("detail", "Groceries")
                 check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
                 capture("back", "Groceries")
+                fun deliver(id: Long, status: Int, filename: String? = null) {
+                    val bytes = filename?.let { note.resolveSibling(it).readBytes() } ?: "{}".toByteArray()
+                    check(Native.completeHttp(handle, id, status, headers, bytes, SystemClock.uptimeMillis()))
+                }
+                fun save(): Long {
+                    press("save")
+                    val request = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle))).single()
+                    check(request.method == "PATCH" && request.url == "https://notes.example/notes/2")
+                    val body = org.json.JSONObject(request.body.decodeToString())
+                    check(body.get("id") == "2" && body.get("title") == "Ideas, sorted" && body.length() == 2)
+                    return request.id
+                }
+                press("row-2")
+                deliver(readNotes("/notes/2").id, 200, "note-2.json")
+                capture("second-detail", "Ideas")
+                val title = checkNotNull(fields).bindings.values.single().view
+                title.setText("Ideas, sorted")
+                capture("edited-detail", "Ideas, sorted")
+                deliver(save(), 500)
+                deliver(readNotes().id, 200, "notes.json")
+                capture("failed-save-detail", "The note couldn't be saved.")
+                deliver(save(), 200, "note-2-saved.json")
+                deliver(readNotes().id, 200, "notes-saved.json")
+                capture("saved-detail", "Ideas, sorted")
+                check(scene.nodes.values.none { it.testId == "error" })
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("updated", "Ideas, sorted")
+                press("row-1"); capture("leaving-detail", "Save")
+                val pending = readNotes("/notes/1").id
+                check(Native.back(handle, SystemClock.uptimeMillis(), canvas.lastPredictiveBackExpectedVisit()))
+                capture("cancelled", "Ideas, sorted")
+                val cancelled = java.nio.ByteBuffer.wrap(checkNotNull(Native.takeAbortedHttp(handle)))
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                check(cancelled.int == 1 && cancelled.long == pending && !cancelled.hasRemaining())
             } else if (APP == "apple-alerts") {
                 capture("initial", "Open alert")
                 check(scene.nodes.values.single { it.testId == "state" }.text == "none|0")
