@@ -15,12 +15,21 @@ app's imports, providers or UI work on its target platform. See
 [Open the list of compiler differences](WEB_FIXTURES.md) for individual files.
 
 **Visual comparisons with Rust.** Chromium matched all 138 pairs across
-22 apps, including the original 84. A separate [Web test suite](#standalone-web-sources)
-matched the first frame for all 223 standalone contracts accepted by Rust.
+22 apps, including the original 84. The [Web test suite](#standalone-web-sources)
+and the [engine survey](#engine-web-fixtures) together cover 347 standalone
+files. Both compilers accepted the same 290 and refused the same 57.
+All 290 first frames matched in Chromium. The engine survey also matched
+22 frames after actions.
 The [native comparisons](#native-comparisons)
-include 80 GTK window pairs on Linux and 17 Android states from four apps on
+include 112 GTK window pairs on Linux and 20 Android states from five apps on
 Robolectric. Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
+
+| Platform | Apps checked for behavior | Apps with Rust images | Apps without paired images |
+| --- | ---: | ---: | ---: |
+| Web | 39 | 22 | 17 |
+| Linux | 39 | 14 | 25 |
+| Android (Robolectric) | 39 | 5 | 34 |
 
 | App | Checks |
 | --- | --- |
@@ -234,9 +243,18 @@ from that denominator.
 
 | Execution | Programs | Tests | Assertions |
 | --- | ---: | ---: | ---: |
-| Same checks in C23 and the Rust CLI | 144 | 430 | 1,218 |
-| C23 inline runner only | 55 | 107 | 245 |
-| C23 with generated test data | 57 | 73 | 208 |
+| Entire file checked in C23 and the Rust CLI | 146 | 433 | 1,223 |
+| Other C23 inline files | 54 | 105 | 243 |
+| C23 with generated test data | 56 | 72 | 205 |
+
+The Rust CLI also ran 26 selected tests with 80 assertions in 18 files
+from the last two groups. The selection uses original test names and
+fresh sessions, so a rejected step in a different test cannot interrupt
+the comparison. Across the three groups, **164 files, 459 tests and
+1,303 assertions passed in both engines**. The table counts each test
+once. The mode test uses its original design file. Two clipboard tests
+declare the write permission in the temporary manifest and inspect the
+commands without accessing a system clipboard.
 
 A further 37 programs contain 39 scripts with no authored assertions.
 The suite executes all of them, covering all 294 inline programs. It
@@ -455,6 +473,67 @@ The next checks exercise behavior beyond the decision to publish.
   has no inline test. It uses the same identifier for a renderer,
   local state and row and match bindings. The headless host observes
   the arguments without drawing a custom surface.
+
+## Engine Web fixtures
+
+The [engine survey](tests/engine-frames.mjs) treats all 93 original
+`.contract` files under [engine](../engine) as separate inputs. Each gets
+the same minimal manifest and file name. The comparison checks acceptance
+with the upstream Rust CLI and the C23 compiler. In Chromium it compares
+the entire PNG at 390 × 810 with reduced motion and a fixed clock at startup.
+
+| Outcome | Files |
+| --- | ---: |
+| Both accepted, built and produced identical first frames | 67 |
+| Both refused | 26 |
+| Rust refused and C23 generated a header | 0 |
+| Rust accepted and C23 refused | 0 |
+
+The compilers agree on all 93 acceptance decisions. The nine corrected
+refusals cover three unnamed dialogs under `api/tests/completions`,
+`line-clamp`, the `link` and `panel` product fixtures, `display-toggle`,
+`length-alias` without its design file and `live-font`. A separate check
+restores the original `app.forma` for `length-alias`. Both engines render
+the same PNG, and the C23 style test checks the resolved 12 px radius.
+The survey does not check diagnostic wording or every valid combination
+of features in an arbitrary app.
+
+Another **17 pairs** match after interacting with eight fixtures.
+They cover four scoped hint targets, a nested scroll, grid placement,
+changing a keyed diary, optional section footers, disabled and destructive
+buttons, display changes and repeated evaluation of the expression suite.
+The grid and scroll tests also assert coordinates so a missing move
+cannot pass just because the boxes have no color.
+The [declared source test](tests/declared-source.mjs) adds **five** more
+pairs after actions. Its opening frame already appears among the 67.
+It covers concurrent GraphQL writes, partial data with errors, replies
+out of order and recovery. The limit is 64 active parallel sends per
+mutation. The original [native list callbacks](tests/native_lists.py)
+also run with empty and populated slots.
+
+The [timeout test](tests/source-timeouts.mjs) replays the 15 original
+[request scenarios](../engine/core-engine/tests/timeouts/cases.json)
+plus the two `with` cases on a routed page. Each runs before the headers
+arrive and again with a body stream open, for **34 passes on each engine**.
+The test replaces fetch, keeps the original HTTPS addresses and uses
+Playwright's clock. It covers queued and parallel sends, timeouts,
+unlimited uploads, late replies, suspension, live retries and pagination.
+The C23 implementation supports a final scalar GET context outside the
+address and headers. Pagination supports GET with one string parameter,
+an optional string field for the next cursor and up to 32 total request
+slots. Computed cursors, paginated POSTs, `failureMore` and server-held
+conditional live reads remain outside this coverage.
+
+The [math test](tests/real-math.mjs) checks six functions against the
+upstream Web kernels over 51,936 binary64 results, including signed zero.
+The [time tests](tests/elapsed.mjs) check 99 WebAssembly outputs, including
+skipped and repeated local times, and reject three invalid calls.
+Duration and relative time labels currently use English unit names.
+
+~~~sh
+export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
+make -s -C c23 compare-engine-web WASM_OPT=-O0
+~~~
 
 ## Standalone Web sources
 
@@ -920,12 +999,13 @@ captures stayed identical across runs. The Rust captures at 190 and
 270 pt changed on a single scan line at y=347.
 These post-click samples are outside the table.
 
-All 24 additional comparisons at `--scale 2` matched for Apple
-Text, Apple Images, Apple List, Apple Tabs, Product Tabs and Web Fixture.
+All **56 additional comparisons** at `--scale 2` matched for the same
+14 apps. Together the 112 pairs compare 116,461,800 RGB pixels.
 Apple List and Apple Tabs again used `--offline`. Product Tabs used
-the same icon and motion settings as above. Web Fixture used
-the system librsvg library to render vector artwork at device scale.
-These runs are separate from the default scale table.
+the same icon and motion settings as above. The high-density checks
+exposed differences in text and SVG rendering in Apple Appearance and
+Apple Vectors. The C23 host now uses device-scale text rendering and
+the system librsvg library for the affected artwork.
 
 ### Android
 
@@ -941,8 +1021,9 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
 | notes | 2/2 | HTTP 503 error and list after Retry with the original notes.json |
+| apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
 
-All 6,287,280 pixels, visible label counts and test ID counts matched.
+All 7,396,800 pixels, visible label counts and test ID counts matched.
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.
 Both were corrected in the Java host.
@@ -951,13 +1032,13 @@ The test opens a detail, covers and uncovers it, then uses system Back
 to return to the pending list. Some states share the same image.
 The viewport was 402 × 920 at mdpi in light mode with font scale 1
 and zero system insets. The test controls product and note responses.
-It excludes open dialogs, system bars, hardware, device fonts and other screen sizes.
+It excludes open dialogs, the software keyboard, system bars, hardware,
+device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
 with controlled inputs and have no Rust dependency.
 The Rust JNI library used here lacks the head metadata needed by Koma
-and the dynamic colors needed by Product Tabs. Apple Fields needs the
-editable field layer beyond the canvas. These apps are outside the
-Android image count.
+and the dynamic colors needed by Product Tabs. These two apps are outside
+the Android image count.
 
 ## Remaining Web references
 

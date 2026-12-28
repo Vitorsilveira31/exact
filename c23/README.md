@@ -14,6 +14,11 @@ remaining language and provider gaps. The C23 compiler accepts the same
 223 standalone Web sources as Rust in the current 254-file survey.
 All 223 produced identical first frames in the Chromium comparison.
 The tests cover 93 of those files with interactions as well.
+The separate [engine survey](COVERAGE.md#engine-web-fixtures) covers all
+67 Rust-accepted first frames, another 22 frames after interactions and
+34 request scenarios per engine. The compilers agree on all 93 inputs,
+including 26 refusals. A separate test also checks a design token with
+the original `app.forma`.
 An [additional survey](COVERAGE.md#other-example-entry-points) checks
 12 example roots in files with other names, including the text, language
 and editable record examples. It covers 11 matching opening views and
@@ -122,6 +127,7 @@ export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
 make -s -C c23 compare-web-controls WASM_OPT=-O0
 make -s -C c23 compare-web-frames WASM_OPT=-O0
 make -s -C c23 compare-nested-web WASM_OPT=-O0
+make -s -C c23 compare-engine-web WASM_OPT=-O0
 ~~~
 
 After [setting up Robolectric](android/tests/README.md), run
@@ -130,8 +136,8 @@ Tests use controlled responses for sample
 addresses such as products.example and list.example. These domains do not
 provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
-Hello, Apple Tabs, Apple Alerts and Notes against the original Kotlin
-renderer and Rust JNI. The four apps matched in 17 states on Robolectric.
+Hello, Apple Tabs, Apple Alerts, Apple Fields and Notes against the original
+Kotlin renderer and Rust JNI. All five matched in 20 states on Robolectric.
 
 The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only
@@ -224,7 +230,15 @@ permission dialogs and available capture surfaces.
   messages and linked feedback. SDK profiling, replay, native symbol
   upload, logs, metrics and offline queues are not implemented.
 
-## Queued HTTP mutations
+## Declared HTTP requests
+
+The Web target reads `timeout` in milliseconds on an API or source.
+An individual source can override the API default or use `timeout none`.
+The deadline includes reading the body. A timed-out request reports
+`timeout` and an offline request reports `offline`. The original
+[timeouts example](../engine/core-engine/tests/timeouts/app.contract)
+exercises these settings, live reads, pagination and failure handlers.
+See the [supported forms](COVERAGE.md#engine-web-fixtures) for current limits.
 
 The [saves fixture](../apps/web-fixture/saves/app.contract) uses a declared
 HTTP source. A queued mutation can have one request in flight and 64
@@ -233,6 +247,12 @@ The next request starts after the answer and any successful continuation.
 The host test supplies responses locally, including offline, HTTP and
 response shape errors. This queue is in memory. It applies to declared
 HTTP mutations, independently of the Shop sample's local data provider.
+
+Web also supports [parallel mutations](../engine/core-plan/tests/fixtures/declared-source.contract).
+Up to 64 sends for one mutation can run concurrently. Each send has its
+own body, headers and timeout. An older reply arriving last cannot
+overwrite a newer result. The mutation stays pending while any send
+remains active.
 
 ## Local page examples
 
