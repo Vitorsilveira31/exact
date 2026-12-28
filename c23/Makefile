@@ -21,7 +21,7 @@ build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
 build/contract: compile-unicode.h compile-elapsed.h
 build/contract: compile-ids.h compile-inference.h compile-list-state.h
 build/contract: compile-control-input.h compile-fragments.h
-build/contract: compile-origin.h compile-account.h compile-identity.h
+build/contract: compile-origin.h compile-account.h compile-identity.h compile-check.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
@@ -40,6 +40,11 @@ build/contract: Makefile contract.c compile-cldr.h compile-languages.h language-
 # stable when the program is unchanged.
 # Web expands unkeyed stacks into multiple frames. Keep its header
 # separate so building a native app cannot overwrite the Wasm input.
+.PHONY: check
+HOST ?= linux
+check: build/contract
+	build/contract --check "$(HOST)" "$(APP)"
+
 generate: header_dir = build
 linux: host = linux
 android: host = android
@@ -207,6 +212,7 @@ test-account-model: build/contract
 	build/gtk/account/outcomes/model
 
 test-compiler: build/contract test-android-images test-account-model
+	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_origin.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_books.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

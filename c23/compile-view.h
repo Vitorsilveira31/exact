@@ -66,6 +66,7 @@ typedef struct {
     char *text, *label, *placeholder, *id, *disabled, *checked, *visible, *call;
 } Node;
 static Node nodes[MAX_NODES];
+static void check_target_node(const Node *n, int node_line);
 static char *component_values[MAX_NODES];
 static bool presentation, wheel_events, pointer_events, key_events, window_unload;
 // Noninteractive record rows share generated instructions. Give each row
@@ -1297,6 +1298,7 @@ static void view(int parent, int level, char *visible) {
             if (title) n->text = scalar_text(atom());
         } else
             fail("unsupported tag '%s'", tag);
+        int node_line=line;
         attrs(n);
         next();
         // An indented attribute line continues the opening tag. Leave actual
@@ -1392,6 +1394,7 @@ static void view(int parent, int level, char *visible) {
         // A bound dialog remains mounted while the browser delivers close.
         if (n->dialog_binding) n->visible=visible;
         check_attrs(n);
+        if (check_only) check_target_node(n,node_line);
         if (n->delete_call && delete_row(n)) {
             swipe=index;
             index=begin_swipe(swipe);

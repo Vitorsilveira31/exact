@@ -324,6 +324,25 @@ static bool source_option(SourceDecl *s,const char *api) {
     return request_setting(s);
 }
 static bool account_header(SourceDecl *s);
+static void check_target_request(const SourceDecl *s, const char *reader);
+// desktop/gtk-http.h already sends Content-Type for JSON bodies. Consume
+// the equivalent explicit declaration once, never forward a second copy.
+static bool linux_json_header(bool *seen) {
+    space();
+    if (!target || !eq(target,"linux") || *p!='"' || (p[1]!='C' && p[1]!='c' && p[1]!='\\'))
+        return false;
+    char *start=p, key[CAP], value[CAP];
+    if (!decoded_bytes(string(),key)) fail("expected HTTP header name");
+    for (char *q=key; *q; ++q) *q=(char)tolower((unsigned char)*q);
+    if (!eq(key,"content-type")) {
+        p=start;
+        return false;
+    }
+    if (*seen || !decoded_bytes(string(),value) || !eq(value,"application/json"))
+        fail("expected one Content-Type: application/json");
+    *seen=true;
+    return true;
+}
 static void source_at(int parent,const char *api,const char *origin) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -422,7 +441,7 @@ static void source_at(int parent,const char *api,const char *origin) {
     }
     s->pointer = "\"\"";
     next();
-    bool pointer=false, accept=false;
+    bool pointer=false, accept=false, content_type=false;
     while (indent==level) {
         if (source_option(s,api)) {
             next();
@@ -431,6 +450,8 @@ static void source_at(int parent,const char *api,const char *origin) {
         if (take("header")) {
             if (account_header(s)) {
                 // The Linux account host supplies this header at dispatch only.
+            } else if (linux_json_header(&content_type)) {
+                // The body directive can follow its header.
             } else if (!accept && take("\"Accept\"")) {
                 need("\"application/json\"");
                 s->accept_json=true;
@@ -470,6 +491,7 @@ static void source_at(int parent,const char *api,const char *origin) {
         next();
     }
     if (s->serving && (s->post || s->header_count)) fail("serving streams require an uncredentialed GET");
+    if (content_type && (!s->post || !s->json)) fail("Content-Type requires a JSON POST or PATCH");
     if (s->json && !s->post) fail("expected POST for body");
     // Numeric IDs are stored as canonical text in the model. Keep them
     // out of the raw scalar writer: request_fields validates their carrier.
@@ -667,6 +689,7 @@ static void resource_decl(void) {
         provider_decl(r->name, id);
         return;
     }
+    if (check_only) check_target_request(s,r->name);
     if (s->post && (!s->json || s->patch)) fail("expected a JSON POST query");
     if (web_target) r->events=json_member(json_member(manifest,"event_streams"),r->name);
     if (r->events && (s->timeout || s->live)) fail("event streams require timeout none and no live");

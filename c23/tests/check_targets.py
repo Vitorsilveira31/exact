@@ -1,0 +1,165 @@
+"""Differential host checks. Keep code generation available for C23 extensions."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+manifest = {'app': {'id': 'dev.exact.check', 'name': 'Check'}}
+location = json.loads((Path(__file__).resolve().parents[2] /
+                       'apps/web-fixture/package-call/app.json').read_text())
+alert = """component Confirm:
+  view:
+    column:
+      dialog id="ask" role="alertdialog" aria-label="Confirm":
+        text "Continue?"
+        button "OK" commandfor="ask" command="close" -exact-return-presses="default"
+"""
+permission = """use geolocationPermission, GeolocationPermission from "@exact/location"
+
+component Permission:
+  mutation choice as shape GeolocationPermission
+  action read:
+    send choice = geolocationPermission()
+  view:
+    button "Read" press=read
+"""
+
+
+def view(node):
+    return 'component Example:\n  view:\n    ' + node + '\n'
+
+
+def link(url):
+    return view(f'link href="{url}":\n      text "Click"')
+
+
+def http(method='GET', header='', *, query=False, write=False, unused=False,
+         url='https://catalog.example/data'):
+    param = 'query' if query else 'value'
+    source = f"""type Answer = {{
+  title: string,
+}}
+
+source fetch({param}: string) -> Answer:
+  url "{url}"
+"""
+    if header:
+        source += f'  header "{header}" "application/json"\n'
+    if method != 'GET':
+        source += f'  method "{method}"\n  body json\n'
+    if unused:
+        return source + '\n' + view('text "Not fetched"')
+    if write:
+        return source + """
+component Write:
+  mutation saved as shape Answer
+  action save:
+    send saved = fetch("test")
+  view:
+    button "Save" press=save
+"""
+    return source + """
+component Read:
+  resource row = fetch("test") as shape Answer else empty()
+  view:
+    text row.title
+"""
+
+
+def test(compiler, rust, work):
+    app = work / 'app.contract'
+    total = refused = 0
+
+    def check(host, source, diagnostic='', *, meta=manifest, builds=True):
+        nonlocal total, refused
+        app.write_text(source)
+        app.with_suffix('.json').write_text(json.dumps(meta))
+        status = int(bool(diagnostic))
+        if rust:
+            ref = subprocess.run([rust, 'check', host, app], capture_output=True)
+            assert ref.returncode == status, (host, source, ref.stdout, ref.stderr)
+        result = subprocess.run([compiler, '--check', host, app], capture_output=True)
+        assert result.returncode == status, (host, source, result.stderr)
+        assert not result.stdout, (host, source, result.stdout[:128])
+        if diagnostic:
+            assert diagnostic.encode() in result.stderr, (host, source, result.stderr)
+        normal = subprocess.run([compiler, '--target', host, app], capture_output=True)
+        assert normal.returncode == int(not builds), (host, source, normal.stderr)
+        if builds:
+            assert b'#define ' in normal.stdout
+        total += 1
+        refused += status
+        return normal.stdout
+
+    for host in ('web', 'linux', 'android', 'windows', 'ios', 'macos'):
+        check(host, alert, '' if host in ('ios', 'macos') else '-exact-return-presses')
+        check(host, alert.replace(' -exact-return-presses="default"', ''))
+        for value in ('none', 'descendants'):
+            check(host, view(f'column -exact-return-presses="{value}":\n      text "OK"'),
+                  '-exact-return-presses' if host in ('web', 'linux', 'windows') else '')
+
+    shadow = view('column box-shadow="0px 2px 4px light-dark(#555555, #aaaaaa)":\n      text "Card"')
+    for host in ('web', 'android', 'linux'):
+        linux = host == 'linux'
+        check(host, shadow, 'BoxShadow' if linux else '')
+        check(host, link('#jump'), 'Linux links' if linux else '')
+        check(host, permission, 'geolocationPermission' if linux else '', meta=location)
+        check(host, http(header='Accept'), 'custom headers' if linux else '')
+        check(host, http('POST', 'X-Client'), 'read-only GraphQL' if linux else '')
+        check(host, http('POST', query=True))
+    check('linux', view('text "Declared"'), '@exact/location', meta=location)
+    check('linux', view('text "Literal #jump, box-shadow, geolocationPermission"'))
+    check('linux', view('column box-shadow="none":\n      text "Card"'), 'BoxShadow')
+    for url in ['/', '/books?id=1', 'https://example.org', 'https://[::1]:443/path#fragment',
+                'https://example.org:65535/?id=1', 'https://example.org/a b',
+                'https://[fe80::1%25eth0]/path', 'https://example.org:+443/',
+                'https://example.org/#tag\\\\inside']:
+        check('linux', link(url))
+    for url in ['//example.org', 'http://127.0.0.1/', 'https://user@example.org/',
+                'https://a b/', 'https:///path', 'https://example.org:65536/',
+                'https://example.org/#fragment\\n', '\\u0023jump',
+                'https://example.org/#fragment\\u0080', 'https://[0:1:2:3:4:5:6:7:8:9]/',
+                'https://example.org:/', 'https://example.org:80:1/', 'https://example.org:+/',
+                'https://example.org%25zone/', 'https://example.org\\\\other/',
+                'https://[::1/path', 'https://[::1]:65536/path', 'https://example.org:xyz/']:
+        check('linux', link(url), 'Linux links')
+    check('linux', 'component Dynamic:\n  state ref = "/local"\n  view:\n    link href=ref:\n      text "Go"\n')
+
+    check('linux', http())
+    check('linux', http(url='http://127.0.0.1:12345/local'))
+    check('linux', http(url='https://example.org:65536/data'), 'Linux needs GET')
+    check('linux', http('POST'), 'read-only GraphQL')
+    check('linux', http(header='X-Info'), 'custom headers')
+    check('linux', http('POST', 'X-Info', query=True), 'custom headers')
+    check('linux', http('POST', 'X-Info', unused=True))
+    check('linux', http(header='Accept', unused=True))
+    check('linux', http('POST', 'X-Info', write=True), 'custom headers')
+    check('linux', http(header='X-Info', write=True), 'custom headers')
+    for method, write in [('POST', False), ('POST', True), ('PATCH', True)]:
+        plain = check('linux', http(method, query=not write, write=write))
+        for name in ('Content-Type', 'content-type', 'CONTENT-TYPE'):
+            explicit = http(method, name, query=not write, write=write)
+            # The Linux host already sets this header on JSON requests.
+            assert check('linux', explicit) == plain
+    explicit = http('POST', 'Content-Type', write=True)
+    check('linux', explicit.replace('application/json', 'text/plain'), 'Content-Type', builds=False)
+    check('linux', explicit.replace('  body json', '  body json\n  header "content-type" "application/json"'),
+          'Content-Type', builds=False)
+    check('linux', http('GET', 'Content-Type'), 'Content-Type', builds=False)
+    # Errors raised during emission must also fail --check without writing a partial header.
+    check('web', view('link href="/" window="new":\n      text "Click"'), 'openWindow', builds=False)
+    for args in [[], ['web'], ['unknown', app]]:
+        bad = subprocess.run([compiler, '--check', *args], capture_output=True)
+        assert bad.returncode == 2 and not bad.stdout
+    print(f'Target admission passed {total} cases ({total-refused} accepted, {refused} refused)')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('compiler', type=Path)
+    parser.add_argument('--rust', type=Path, help='also run the Exact 3 Rust CLI')
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        test(args.compiler.resolve(), args.rust.resolve() if args.rust else None, Path(tmp))

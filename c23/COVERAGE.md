@@ -172,12 +172,25 @@ bun tests/snapshots.mjs /absolute/path/to/products
 
 ## Nested compiler comparison
 
-The [target survey](tests/nested_targets.py) compares `exact check`
-and C23 header generation on the same 63 nested `app.contract` files.
+The [target survey](tests/nested_targets.py) compares `exact check`,
+C23 `--check` and C23 header generation on the same 63 nested
+`app.contract` files.
 It uses the original folder and supplies a temporary identity to both
 compilers when the manifest is missing. Each row counts compiler
 decisions only. A successful check alone says nothing about how the
 page renders, whether a package works or whether a service responds.
+
+**Host checks.** C23 `--check` agreed with Rust on all **189 decisions**.
+Both accepted 59 and refused four on Web and on Android. Both accepted
+54 and refused nine on Linux. These 63 entry points exclude the 39
+top-level apps. Additional [host probes](tests/check_targets.py) check
+return-key behavior, links, shadows, location permissions and HTTP
+methods, addresses and headers. A check still cannot establish that an
+arbitrary Contract, external module or TypeScript worker will run.
+
+**Header generation.** C23 `--target` can generate code for eight more
+target and Contract combinations. It accepted every entry point that
+passed the Rust check on its target.
 
 | Target | Both accept | Rust only | C23 only | Both refuse |
 | --- | ---: | ---: | ---: | ---: |
@@ -189,9 +202,11 @@ Both compilers now accept [Notes with sign-in](#account-notes-on-linux)
 on Linux. They both refuse this entry point on Web and Android. The
 [local Notebook](#local-notebook-on-linux) runs without an account.
 
-Only C23 accepts the standalone Sheet Editor on all three targets.
-On Linux it also accepts five Web fixtures that Rust refuses for this
-target (`long-list`, `package-call`, `reach`, `requests`, `shadow`).
+The generator accepts the standalone Sheet Editor on all three targets.
+Its default Return button is outside the Rust host rules. On Linux
+the generator also accepts five Web fixtures with a fragment link
+(`long-list`), a location permission (`package-call`), request headers
+(`reach`), a JSON read over POST (`requests`) and a shadow (`shadow`).
 These differences need contract and host checks before counting any
 of them as compatible. The Rust Linux check for `web-fixture/data`
 requires the upstream TypeScript tools. A missing tool now stops the

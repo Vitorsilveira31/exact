@@ -69,6 +69,13 @@ hosts without a deck renderer use the Android card for this example.
 Use `build/contract --target linux app.contract` from c23/ to inspect
 the generated Linux header.
 
+To check a Contract for known host restrictions without emitting a header,
+run `make -C c23 check HOST=linux APP=../apps/hello/app.contract`.
+This uses the C23 compiler alone. It checks a subset of the same rules
+as Rust's `exact check`. The normal build targets still allow C23
+extensions. See [host compatibility checks](COVERAGE.md#nested-compiler-comparison)
+for the tested inputs and the limits of this comparison.
+
 ## Stocktake dependencies
 
 For Web, run `(cd apps/stocktake && bun install --frozen-lockfile --ignore-scripts)`

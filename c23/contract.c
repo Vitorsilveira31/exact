@@ -14,7 +14,7 @@ enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS 
 static const char *path, *target, *property_path;
 static int line, indent;
 static bool modern, shop_app, duo, web_target, performance_used;
-static bool native_model_target, native_input_events;
+static bool native_model_target, native_input_events, check_only;
 static void view_arguments(char *,size_t);
 static void split_lines(char *,char *);
 static char *p;
@@ -1442,6 +1442,7 @@ static void parse(void) {
 static char *text_or_empty(char *s) { return s ? s : "\"\""; }
 #include "compile-output.h"
 #include "compile-arguments.h"
+#include "compile-check.h"
 int main(int argc, char **argv) {
     if (argc == 3 && eq(argv[1], "--test-oracle")) test_oracle=true;
     else if (argc == 4 && eq(argv[1], "--test-properties")) {
@@ -1450,13 +1451,10 @@ int main(int argc, char **argv) {
     }
     else if (argc == 3 && eq(argv[1], "--test-asserts")) test_asserts=true;
     else if (argc == 3 && eq(argv[1], "--web")) target = "web";
-    else if (argc == 4 && eq(argv[1], "--target")) {
-        const char *hosts[] = {"web", "linux", "android", "windows", "ios", "macos", NULL};
-        for (int i = 0; hosts[i]; ++i)
-            if (eq(argv[2], hosts[i])) target = hosts[i];
-    }
-    if (argc != 2 && !target && !test_oracle && !test_asserts && !property_path) {
-        fputs("usage: contract [--test-oracle | --test-asserts | --test-properties SIDE | --web | --target HOST] app.contract > app.h\n", stderr);
+    else if (argc == 4 && (eq(argv[1],"--target") || eq(argv[1],"--check")))
+        select_target(argv[2],eq(argv[1],"--check"));
+    if ((argc != 2 || eq(argv[1],"--check")) && !target && !test_oracle && !test_asserts && !property_path) {
+        fputs("usage: contract [--test-oracle | --test-asserts | --test-properties SIDE | --web | --target HOST | --check HOST] app.contract\n", stderr);
         return 2;
     }
     web_target = target && eq(target, "web");
@@ -1473,6 +1471,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    if (check_only) check_target_modules();
     check_list_types();
     check_event_streams();
     if (web_target && (focus_used || check_style_writes)) {

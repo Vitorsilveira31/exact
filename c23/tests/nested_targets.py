@@ -34,9 +34,13 @@ def compare(args, app):
             app.with_suffix('.json').write_text('{"app":{"id":"dev.exact.fixture","name":"Fixture"}}')
         for host in ('web', 'linux', 'android'):
             rust = accepts([args.rust, 'check', host], app, rust=True)
-            c23 = accepts([args.compiler, '--target', host], app)
-            outcome = ('both' if c23 else 'Rust only') if rust else ('C23 only' if c23 else 'neither')
-            yield host, outcome
+            checked = accepts([args.compiler, '--check', host], app)
+            generated = accepts([args.compiler, '--target', host], app)
+            if checked and not generated:
+                raise RuntimeError(f'{host} check accepted {app}, but header generation failed')
+            for mode, c23 in (('check', checked), ('generate', generated)):
+                outcome = ('both' if c23 else 'Rust only') if rust else ('C23 only' if c23 else 'neither')
+                yield mode, host, outcome
 
 
 def main():
@@ -49,12 +53,17 @@ def main():
     for app in sorted(root.rglob('app.contract')):
         if app.parent.parent == root or '.exact' in app.parts:
             continue
-        for host, outcome in compare(args, app):
-            counts[host, outcome] += 1
+        for mode, host, outcome in compare(args, app):
+            counts[mode, host, outcome] += 1
             if outcome != 'both':
-                print(host, outcome, app.parent.relative_to(root))
-    for host in ('web', 'linux', 'android'):
-        print(host, *(f'{key} {counts[host, key]}' for key in ('both', 'Rust only', 'C23 only', 'neither')))
+                print(mode, host, outcome, app.parent.relative_to(root))
+    for mode in ('check', 'generate'):
+        for host in ('web', 'linux', 'android'):
+            print(mode, host, *(f'{key} {counts[mode, host, key]}'
+                                for key in ('both', 'Rust only', 'C23 only', 'neither')))
+    if any(n for (mode, host, key), n in counts.items()
+           if key == 'Rust only' or (mode == 'check' and key == 'C23 only')):
+        raise SystemExit('An Exact check disagrees or a Rust-accepted app cannot generate a C23 header')
 
 
 if __name__ == '__main__':

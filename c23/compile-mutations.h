@@ -166,6 +166,7 @@ static void mutation_decl(void) {
     bind(key,(Expr){(Type)(t | OPTIONAL),numeric_id(t) ? optional_id(value) : value},false);
     if (advance) next();
 }
+static void check_target_service(const char *operation);
 static char *send_stmt(void) {
     char *key = name();
     int i=mutation_index(key);
@@ -200,6 +201,7 @@ static char *send_stmt(void) {
     for (int j=0; j<source_count; ++j) {
         SourceDecl *s=&sources[j];
         if (!eq(op,s->name)) continue;
+        if (check_only) check_target_request(s,NULL);
         if (s->live) fail("live sources cannot be sent");
         if (t!=s->result) fail("mutation type mismatch");
         int slot = resource_count;
@@ -276,6 +278,7 @@ static char *send_stmt(void) {
         if(then_action[i]) call=format("%s if(!pending.replies[%d].failed) pending.completed=%d;",call,i,i+1);
     } else if(service_type(op,true)!=NUMBER) {
         if(service_type(op,true)!=t) fail("wrong service response type");
+        if (check_only) check_target_service(op);
         int slot=service_call(op,i);
         call=format("service_start(&pending.calls[%d],%s);pending.replies[%d]=(Result){.pending=1};",
                     slot,services[slot].args,i);
