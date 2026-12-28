@@ -1,4 +1,4 @@
-"""Check the Contract disabled-look rule through the C Web model's style API."""
+"""Check the Contract disabled-look rule through the Web and Android models."""
 
 import os
 from pathlib import Path
@@ -54,14 +54,15 @@ int main(void) {
         if (!*ex_id(i)) continue;
         const char *opacity = "auto";
         for (int j = 0; j < ex_style_count(i); ++j)
-            if (!strcmp(ex_style_key(i,j), "opacity")) opacity = ex_style_value(i,j);
+            if (!strcmp(ex_style_key(i,j), "opacity") || !strcmp(ex_style_key(i,j), "disabled-opacity"))
+                opacity = ex_style_value(i,j);
         printf("%s %s\\n", ex_id(i), opacity);
     }
 }
 """
 
 
-def main(compiler):
+def check(compiler, target):
     root = Path(__file__).resolve().parent.parent
     cc = shlex.split(os.environ.get("HOSTCC", "cc"))
     flags = shlex.split(os.environ.get("CFLAGS", "-std=c23 -Wall -Wextra"))
@@ -69,7 +70,7 @@ def main(compiler):
         tmp = Path(directory)
         source = tmp / "app.contract"
         source.write_text(CONTRACT)
-        (tmp / "app.h").write_bytes(check_output([compiler, "--web", source]))
+        (tmp / "app.h").write_bytes(check_output([compiler, *target, source]))
         reader = tmp / "check"
         run([*cc, *flags, "-I", tmp, "-I", root, root / "exact.c", "-x", "c", "-",
              "-o", reader, "-lm"], input=READ_STYLES, text=True, check=True)
@@ -79,9 +80,10 @@ def main(compiler):
         "other": "auto", "literal": "auto", "opacity": "0", "style": "1",
         "half": "0.5", "exponent": "0.6",
         "override": "auto", "component": "1", "shadowed": "auto", "argument": "1",
-    }, actual
-    print("disabled look: 0 failures")
+    }, (target, actual)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    for target in (["--web"], ["--target", "android"]):
+        check(Path(sys.argv[1]).resolve(), target)
+    print("disabled look: 0 failures")

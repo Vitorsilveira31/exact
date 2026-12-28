@@ -1387,7 +1387,7 @@ static void apply_class(Node *n) {
 static void disabled_look(Node *n) {
     if (!tracks_disabled_look() || n->kind != EX_BUTTON || !n->disabled_reads) return;
     if (style_value(n, "opacity") || (!web_target && style_value(n, "disabled-opacity"))) return;
-    // Override default dimming in the browser's CSS or GTK's disabled state.
+    // Keep the host from dimming a control that already paints its disabled state.
     if (paints_disabled(n->paint_reads, n->disabled_reads) || paints_disabled(n->class_reads, n->disabled_reads))
         put_style(n, web_target ? "opacity" : "disabled-opacity", "\"1\"");
 }

@@ -42,7 +42,7 @@ static void read_look(const Binding *b) {
     add_read(b->name, derived ? look_bindings[slot].through : 0, BINDING_READ);
 }
 static bool tracks_disabled_look(void) {
-    return web_target || (target && eq(target, "linux"));
+    return web_target || (target && (eq(target, "linux") || eq(target, "android")));
 }
 static Expr look_expression(int *out, bool full) {
     int *saved = record_look, outer = look_scope;
