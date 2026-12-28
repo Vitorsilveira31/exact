@@ -11,9 +11,13 @@ static int persisted_count;
 
 static void keep_state(char *id, char *target, Type t, bool typed, char *initial) {
     if (depth) fail("only root state can use persist; move '%s' to the root component", id);
+    // Boolean lists have their own expression type, but share the numeric
+    // buffer. Store the element kind alongside the persistence schema.
+    bool flags=t==BOOLS || (typed && declared_flags);
+    if (t==BOOLS) t=NUMBERS;
     int bound = typed ? declared_limit : t & ARRAY ? -1 : t == NUMBERS || t == LIST ? EX_ROWS : 0;
     bool infer = !typed && t == OPEN_OPTION && eq(initial, "NULL");
-    persisted[persisted_count++] = (struct Persisted){id, target, t, bound, typed && declared_flags, infer};
+    persisted[persisted_count++] = (struct Persisted){id, target, t, bound, flags, infer};
 }
 
 // A state initialized with untyped none has no element type yet. A

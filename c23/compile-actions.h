@@ -16,7 +16,10 @@ static void state_decl(void) {
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
     if(typed && take("?")) t|=OPTIONAL;
-    if (t==NUMBERS) state_number_limit[states]=declared_limit;
+    if (t==NUMBERS) {
+        state_number_limit[states]=declared_limit;
+        if (declared_flags) t=BOOLS;
+    }
     need("=");
     if(shop_app && eq(id,"cart")) {
         need("emptyCart");need("(");need(")");
@@ -44,8 +47,7 @@ static void state_decl(void) {
         collect_video_literal();
         e = expression(0);
     }
-    if (typed && t==NUMBERS && e.type==LIST && strstr(e.code,"(const char *[]){0}"))
-        e=(Expr){NUMBERS,"((Numbers){0})"};
+    if (typed && (t==NUMBERS || t==BOOLS)) e=typed_empty(e,t);
     if (typed && t==NUMBERS && e.type==RANGE) e=typed_argument(e,t);
     if (typed) as(e, t);
     if (!typed && e.type == OPTIONAL && eq(e.code, "NULL"))
@@ -68,7 +70,7 @@ static void state_decl(void) {
         return;
     }
     if (vocabulary(e.type)) e.type = STRING;
-    if (e.type > LIST && e.type!=NUMBERS && e.type!=RANGE) fail("unsupported state type");
+    if (e.type > LIST && e.type!=NUMBERS && e.type!=BOOLS && e.type!=RANGE) fail("unsupported state type");
     field[states] = format("%s %s%s;",
                            e.type == STRING ? "char"
                            : e.type == LIST ? "List"
@@ -76,7 +78,7 @@ static void state_decl(void) {
                            key, e.type == STRING ? "[CAP]" : "");
     init[states++] = assign(target, e);
     bind(id, (Expr){binding_type, e.type == LIST ? format("&%s", target) : target}, true);
-    if (binding_type==NUMBERS || binding_type==RANGE)
+    if (binding_type==NUMBERS || binding_type==BOOLS || binding_type==RANGE)
         bindings[bound-1].number_extent=typed ? state_number_limit[states-1] : number_extent;
     next();
 }
@@ -304,7 +306,7 @@ static void body(int parent) {
             bool patch = false;
             Expr rhs = (b->value.type & ARRAY) && take("[]") ?
                        (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
-            if (web_target && b->value.type==NUMBERS) rhs=typed_empty(rhs,NUMBERS);
+            if (b->value.type==NUMBERS || b->value.type==BOOLS) rhs=typed_empty(rhs,b->value.type);
             if (b->value.type==NUMBERS && rhs.type==RANGE) rhs=typed_argument(rhs,NUMBERS);
             if (rhs.type & OPTIONAL) {
                 if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
