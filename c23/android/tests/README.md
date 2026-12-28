@@ -25,7 +25,10 @@ shared library and JVM so no state or native bindings carry between cases.
 
 The tests exercise light and dark vector pixels, tab navigation and history,
 alert cancellation and resizing, per-field keyboard hints, hover events,
-line clamping, text spans and reflow at three widths. Apple Tabs and
+line clamping, text spans and reflow at three widths. Forma Starter uses
+Robolectric native graphics for the same font metrics as the screenshot
+test. It checks the default 34 dp button height, 16 sp add symbol and
+all four counter increments. Apple Tabs and
 Apple Images use test connections installed before Activity startup.
 The image case delays one reply to verify cancellation, shares downloads
 across rows and tests native decoding, tint, scaling and removal. Process

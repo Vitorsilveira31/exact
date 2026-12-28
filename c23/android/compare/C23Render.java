@@ -84,6 +84,25 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("apple-text".equals(APP)) {
+                capture("initial", "Product details");
+            } else if ("forma-starter".equals(APP)) {
+                capture("initial", "0 actions");
+                tap(root, "starter-primary"); capture("primary", "1 action");
+                tap(root, "starter-secondary"); capture("secondary", "2 actions");
+                tap(root, "starter-tertiary"); capture("tertiary", "3 actions");
+                tap(root, "starter-icon"); capture("icon", "4 actions");
+            } else if ("apple-vectors".equals(APP)) {
+                capture("initial", "Ready");
+                tap(root, "icon-button"); capture("pressed", "Pressed");
+                tap(root, "disable");
+                assertFalse(root.findViewWithTag("disabled-button").isEnabled());
+                capture("disabled", "Pressed");
+                tap(root, "disable");
+                assertTrue(root.findViewWithTag("disabled-button").isEnabled());
+                capture("enabled", "Pressed");
+                tap(root, "disabled-button"); capture("ready", "Ready");
+                tap(root, "unrelated"); capture("bumped", "1");
             } else if ("apple-gestures".equals(APP)) {
                 prepareGestures();
                 capture("initial", "Exact Gestures");

@@ -55,32 +55,50 @@ final class ModernFixture {
         assertEquals("0 actions", label(root, "starter-count"));
         assertTrue(displayed(root, "A new workspace").isAccessibilityHeading());
         assertEquals("Add an action", get(root, "starter-icon").getContentDescription());
+        int body = Math.round(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                16, root.getResources().getDisplayMetrics()));
+        assertEquals(body, get(root, "starter-icon").getHeight());
+        assertEquals(body, get(root, "starter-icon").getWidth());
         TextView first = (TextView)get(root, "starter-primary");
-        assertNotEquals(Color.TRANSPARENT, first.getCurrentTextColor());
+        assertEquals(dp(root, 34), first.getHeight());
+        assertEquals(0xff0f172a, first.getCurrentTextColor());
         tap(root, "starter-primary");
         assertEquals("1 action", label(root, "starter-count"));
         tap(root, "starter-secondary");
+        assertEquals("2 actions", label(root, "starter-count"));
         tap(root, "starter-tertiary");
+        assertEquals("3 actions", label(root, "starter-count"));
         tap(root, "starter-icon");
         assertEquals("4 actions", label(root, "starter-count"));
     }
 
     static void text(View root) {
         layout(root);
-        assertTrue(get(root, "heading").isAccessibilityHeading());
+        TextView heading = (TextView)get(root, "heading");
+        assertTrue(heading.isAccessibilityHeading());
+        float density = heading.getResources().getDisplayMetrics().density;
+        int heightDp = (int)Math.ceil(1.3f * heading.getTextSize() / density);
+        assertEquals(dp(root, heightDp), heading.getHeight());
+        TextView paragraph = (TextView)get(root, "paragraph");
+        assertEquals(3, paragraph.getLineCount());
+        assertEquals(dp(root, 72), paragraph.getHeight());
         TextView title = (TextView)get(root, "title");
         assertEquals(2, title.getLineCount());
         assertTrue(title.getLayout().getEllipsisCount(1) > 0);
         int height = get(root, "no-definition").getHeight();
-        assertTrue(height > dp(root, 20));
+        assertEquals(dp(root, 48), height);
         assertEquals(height, get(root, "definition").getHeight());
         assertEquals(height, get(root, "long-definition").getHeight());
         assertTrue((((TextView)get(root, "old-price")).getPaintFlags() & Paint.STRIKE_THRU_TEXT_FLAG) != 0);
         assertTrue((((TextView)get(root, "underline")).getPaintFlags() & Paint.UNDERLINE_TEXT_FLAG) != 0);
         assertTrue(((TextView)get(root, "price")).getFontFeatureSettings().contains("tnum"));
         assertTrue(((TextView)get(root, "note")).getTypeface().isItalic());
-        assertTrue(((TextView)get(root, "caption")).getLetterSpacing() > 0);
-        assertEquals("Natural spacing", label(root, "normal"));
+        TextView caption = (TextView)get(root, "caption");
+        assertTrue(caption.getLetterSpacing() > 0);
+        int n = caption.length();
+        float advance = caption.getPaint().getRunAdvance(caption.getText(), 0, n, 0, n, false, n);
+        assertEquals(dp(root, (int)Math.ceil(Math.ceil(advance) / density)), caption.getWidth());
+        assertEquals("  Natural   spacing  ", label(root, "normal"));
         assertEquals("  Preserved   spacing  ", label(root, "pre-wrap"));
         assertEquals(.5f, get(root, "opacity").getAlpha(), .001f);
         assertFalse(get(root, "pointer").isClickable());
@@ -89,11 +107,20 @@ final class ModernFixture {
         assertEquals(.6f, disabled.getAlpha(), .001f);
         assertEquals(Color.RED, disabled.getCurrentTextColor());
         Shared.Tray tray = (Shared.Tray)get(root, "strip");
-        assertTrue(tray.canScrollHorizontally(1));
-        assertEquals(dp(root, 208), get(root, "second").getLeft());
-        tray.scrollTo(dp(root, 128), 0);
-        assertEquals(dp(root, 128), tray.getScrollX());
+        assertEquals(dp(root, 136), get(root, "first").getWidth());
+        assertEquals(dp(root, 144), get(root, "second").getLeft());
+        assertEquals(dp(root, 136), get(root, "second").getWidth());
+        assertFalse(tray.canScrollHorizontally(1));
         render(root);
+        scrollReducedViewport(tray);
+    }
+
+    private static void scrollReducedViewport(Shared.Tray tray) {
+        // Keep the authored 280 dp row and offer a smaller viewport.
+        resize(tray, 128, 80);
+        assertTrue(tray.canScrollHorizontally(1));
+        tray.scrollTo(dp(tray, 128), 0);
+        assertEquals(dp(tray, 128), tray.getScrollX());
     }
 
     private static void ink(View root, String id, int expected) {
@@ -110,6 +137,9 @@ final class ModernFixture {
         assertEquals("Change icon", get(root, "icon-button").getContentDescription());
         ink(root, "plus", night ? 0xffabcdef : 0xff123456);
         ink(root, "filled", night ? 0xfffedcba : 0xff346789);
+        ink(root, "row-icon-0", night ? 0xfff8fafc : 0xff0f172a);
+        ink(root, "disabled-icon", 0xff008000);
+        assertEquals(dp(root, 24), get(root, "disabled-button").getHeight());
         for (int n = 0; n < 8; n++) {
             View rowIcon = get(root, "row-icon-" + n);
             assertEquals("Row icon", rowIcon.getContentDescription());
@@ -122,10 +152,13 @@ final class ModernFixture {
         ink(root, "search", Color.RED);
         tap(root, "disable");
         assertFalse(get(root, "disabled-button").isEnabled());
+        assertEquals(115, Math.round(get(root, "disabled-button").getAlpha() * 255));
+        ink(root, "disabled-icon", 0xff808080);
         tap(root, "disabled-button");
         assertEquals("Pressed", label(root, "status"));
         tap(root, "disable");
         assertTrue(get(root, "disabled-button").isEnabled());
+        assertEquals(1f, get(root, "disabled-button").getAlpha(), 0f);
         tap(root, "disabled-button");
         assertEquals("Ready", label(root, "status"));
         int ticks = Integer.parseInt(label(root, "ticks"));

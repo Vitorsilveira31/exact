@@ -1,8 +1,9 @@
 # Compare Android rendering with the Rust host
 
-The test compares 82 states from the repository's Hello, Apple Tabs,
-Apple Alerts, Notes, Apple Fields, Apple List, Studio and Apple Gestures
-contracts. Both JNI libraries run on Linux with the same API 35 Robolectric
+The test compares 94 states from Hello, Apple Tabs, Apple Alerts, Notes,
+Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors
+and Forma Starter.
+Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
 It mounts native EditText views
@@ -21,11 +22,24 @@ Rust workspace dependencies cached.
 ```sh
 make -C c23 build/contract
 cargo build --offline --locked --profile host-dev -p contract --bin contract
-RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_no_scene_colours --cfg exact_dialogs --cfg exact_invokers --cfg exact_single_line_inputs' \
+cargo build --offline --locked --profile host-dev -p exact-android-tool -p exact-core-link --bins
+RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_dynamic_colours --cfg exact_dialogs --cfg exact_invokers --cfg exact_single_line_inputs --cfg exact_vectors --cfg exact_canvas_images --cfg exact_typography --cfg exact_vector_images --cfg exact_text_decoration --cfg exact_material_type' \
   CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
   cargo build --offline --locked -j 1 -p exact-android --lib
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compare/run.sh
 ```
+
+The comparison uses one JNI library for the listed apps. The Kotlin host
+uses the original fixed palette, vector and symbol renderers, text
+decoration and scroll handlers. The script asks `exact-core-link` for
+each plan's Material font sizes and generates `WindowFont.kt` as in the
+upstream build. Rebuild the native library with `exact_material_type`
+before running this version. The JNI font argument is now an array.
+For Apple Vectors, `exact-android-tool bake-vectors`
+creates the same catalogue as the upstream APK builder. Set
+`EXACT_ANDROID_TOOL` if the binary is outside the Contract compiler folder.
+Use `EXACT_CORE_LINK` to override the path to `exact-core-link`.
+Only the reference needs Rust and these tools.
 
 Each run saves fresh PNGs and tab-separated diagnostic files under
 `c23/build/android-comparison.*`. It checks the initial screen of Hello and
@@ -47,6 +61,16 @@ Apple Alerts compares the initial screen and the results of Keep, Remove,
 Cancel, closing the guarded dialog and closing the resized sheet. The test
 checks the dialog titles and action results while driving the native
 controls. It captures the app surface after the dialog has closed.
+
+Forma Starter checks the opening page and every counter update after
+pressing the three text buttons and the add symbol. Its inherited Forma
+dials use the native defaults.
+
+Apple Text checks the opening page with clamped lines, explicit line heights,
+letter spacing, underline, strike-through, opacity and a horizontal strip.
+Apple Vectors checks the initial icons, a stroke change, disabling and
+re-enabling an icon button, pressing it and updating an unrelated counter.
+The C23 widget suite also checks icon colors in dark mode.
 
 Apple Fields checks the initial form and the
 two states reached by tapping Next twice. The name field changes its

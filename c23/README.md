@@ -30,7 +30,7 @@ The five extra C23 builds remain experimental.
 | [Linux opening and resize](COVERAGE.md#linux) | 24 | 192/192 |
 | [Linux Fieldbook workspace](desktop/README.md#fieldbook) | 1 | 16/16 |
 | [Linux Surface Terminal](desktop/README.md#surface-terminal) | 1 | 20/20 |
-| [Android in Robolectric](android/compare/README.md) | 8 | 82/82 |
+| [Android in Robolectric](android/compare/README.md) | 11 | 94/94 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
 matched **172 of 172** frames across eleven apps with normal redraws.
@@ -209,8 +209,8 @@ addresses such as products.example and list.example. These domains do not
 provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
 Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple Gestures, Apple List,
-Notes and Studio against the original Kotlin renderer and Rust JNI.
-All eight matched in 82 states on Robolectric, including the keyboard
+Apple Text, Apple Vectors, Forma Starter, Notes and Studio against the Kotlin
+renderer and Rust JNI. All eleven matched in 94 states, including the keyboard
 and autofill settings on visible native fields.
 
 The examples target checks every top-level application except the three

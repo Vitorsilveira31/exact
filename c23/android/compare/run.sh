@@ -8,8 +8,10 @@ sdk="$ANDROID_HOME/platforms/android-36/android.jar"
 compiler=${KOTLINC:-kotlinc}
 stdlib=${KOTLIN_STDLIB:-$(dirname "$(realpath "$(command -v "$compiler")")")/../lib/kotlin-stdlib.jar}
 contract=${RUST_CONTRACT:-$root/target/host-dev/contract}
+android_tool=${EXACT_ANDROID_TOOL:-$(dirname "$contract")/exact-android-tool}
+core_link=${EXACT_CORE_LINK:-$(dirname "$contract")/exact-core-link}
 jni=${EXACT_ANDROID_JNI:?Set EXACT_ANDROID_JNI to the Linux libexact_android.so}
-for file in "$sdk" "$stdlib" "$contract" "$jni" "$root/c23/build/contract"; do
+for file in "$sdk" "$stdlib" "$contract" "$android_tool" "$core_link" "$jni" "$root/c23/build/contract"; do
     if [[ ! -r $file ]]; then echo "Missing $file" >&2; exit 2; fi
 done
 mkdir -p "$root/c23/build"
@@ -19,17 +21,35 @@ host="$out/host"
 test="$out/test"
 java="$out/java"
 mkdir "$host" "$test" "$java"
-javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "$java" \
-    "$root"/c23/android/*.java "$root"/c23/android/tests/*.java
-javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
-    "$here"/{SurfaceCapture,C23Render}.java
+apps=(apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+# All plans that use named Material styles request the same window sample.
+# Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
+sizes=
+for app in "${apps[@]}"; do
+    dir="$out/$app"
+    mkdir "$dir"
+    "$contract" build "$root/apps/$app/app.contract" --target android -o "$dir/app.plan" --json > "$dir/build.json"
+    row=$("$core_link" --material-sp "$dir/app.plan")
+    if [[ $row != 0 ]]; then
+        if [[ ! $row =~ ^[0-9]+(,[0-9]+)*$ || (-n $sizes && $row != "$sizes") ]]; then
+            echo "Unexpected Material sizes for $app" >&2
+            exit 1
+        fi
+        sizes=$row
+    fi
+done
+test -n "$sizes"
+cp "$root/android/hybrid/app/src/material/WindowFont.kt" "$out/WindowFont.kt"
+printf '\nprivate val materialSp = intArrayOf(%s)\n' "$sizes" >> "$out/WindowFont.kt"
 
 # Compare canvas content and native single-line fields with the keyboard closed.
 src="$root/android/hybrid/app/src/main/java/exact/android"
 shopt -s globstar
-sources=()
+sources=("$out/WindowFont.kt")
 for path in "$src"/**/*.kt; do
     case ${path##*/} in
+        WindowFont.kt|ExactSymbolStub.kt|\
+        ExactVectorRendererStub.kt|TextDecorationStub.kt|SceneOverflowStub.kt|WheelScrollStub.kt|ScrollSnapStub.kt|\
         Tier2Shaper.kt|InputEditTextStub.kt|GestureControllerStub.kt|ChildOrderStub.kt|VirtualHitTestStub.kt|\
         FieldLengthStub.kt|ExactPredictiveBackStub.kt|ExactVideoControlsStub.kt|PlaybackServiceStub.kt|\
         RouteSheetsStub.kt|WindowSchemeStub.kt|LayoutPanStub.kt|\
@@ -40,6 +60,9 @@ for path in "$src"/**/*.kt; do
         sources+=("$path")
     else
         case $path in
+            */symbols/ExactSymbolRenderer.kt|\
+            */vectors/ExactVectorRenderer.kt|*/text/TextDecoration.kt|\
+            */scroll/SceneOverflow.kt|*/scroll/WheelScroll.kt|*/scroll/ScrollSnap.kt|\
             */dialogs/RouteSheets.kt|*/scheme/WindowScheme.kt|*/pan/LayoutPan.kt|\
             */dialogs/ExactDialogHost.kt|*/dialogs/Alerts.kt|*/dialogs/SheetDetentState.kt|\
             */dialogs/SheetPredictiveBackState.kt|*/keyboard/KeyboardMotion.kt|*/order/NodeViews.kt|\
@@ -49,6 +72,11 @@ for path in "$src"/**/*.kt; do
 done
 kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
 "${kotlin[@]}" -cp "$sdk:$stdlib" "${sources[@]}" -d "$host"
+javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "$java" \
+    "$root"/c23/android/*.java "$root"/c23/android/tests/*.java
+javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
+    "$here"/{SurfaceCapture,C23Render}.java
+
 classpath="$sdk:$stdlib:$host:$test"
 for lib in "$deps"/*.jar; do
     [[ $lib == *android-all-* ]] || classpath="$classpath:$lib"
@@ -65,11 +93,14 @@ render() {
         org.junit.runner.JUnitCore "$entry"
 }
 
-for app in hello apple-tabs apple-alerts notes apple-fields apple-list studio apple-gestures; do
+for app in "${apps[@]}"; do
     dir="$out/$app"
-    mkdir "$dir"
     source="$root/apps/$app/app.contract"
-    "$contract" build "$source" --target android -o "$dir/app.plan" --json > "$dir/build.json"
+    if [[ $app == apple-vectors ]]; then
+        mkdir "$dir/assets"
+        "$android_tool" bake-vectors "$dir/app.plan" "$dir/assets/vectors.bin"
+        "$JAVA_HOME/bin/jar" --create --file "$dir/vectors.apk" --no-manifest -C "$dir" assets
+    fi
     "$root/c23/build/contract" --target android "$source" > "$dir/app.h"
     "${CC:-cc}" -std=c23 -shared -fPIC -I"$root/c23" -I"$dir" -I"$java" \
         -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \

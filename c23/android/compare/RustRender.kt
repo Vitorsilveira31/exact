@@ -36,9 +36,19 @@ class RustRender {
             }
         }
         val measurer = TextMeasurer(dm.density)
+        val planFile = File(checkNotNull(System.getProperty("plan")))
+        if (APP == "apple-vectors") {
+            // Robolectric has no application APK here. Attach the same
+            // baked catalogue that the upstream Android packager supplies.
+            val path = planFile.resolveSibling("vectors.apk")
+            val assets = activity.assets
+            val add = android.content.res.AssetManager::class.java.getMethod("addAssetPath", String::class.java)
+            check(add.invoke(assets, path.absolutePath) as Int != 0)
+            assets.open("vectors.bin").use { check(it.read() != -1) }
+        }
         val vectors = ExactVectorRenderer(activity.assets)
         val theme = ExactThemeState()
-        val plan = File(checkNotNull(System.getProperty("plan"))).readBytes()
+        val plan = planFile.readBytes()
         val handle = Native.createWithKept(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
             windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer)
         check(handle != 0L) { "JNI boot rejected" }
@@ -107,7 +117,7 @@ class RustRender {
                 check((count > 0) == changed) { "Unexpected scene delta count $count for $phase" }
             }
 
-            fun capture(phase: String, label: String, changed: Boolean = true) {
+            fun capture(phase: String, label: String, changed: Boolean = true, afterDraw: Runnable? = null) {
                 syncScene(phase, changed)
                 check(dialogs.none { it.open }) { "Cannot capture the ground through an open dialog" }
                 // Ground content excludes covered routes and separate dialog windows.
@@ -130,7 +140,7 @@ class RustRender {
                     check(it.bindings.size == expected) { "Expected $expected native inputs, found ${it.bindings.size}" }
                 }
                 if (APP == "apple-gestures") settleGestures()
-                draw(surface, phase, data)
+                draw(surface, phase, data, afterDraw)
             }
 
             fun press(tag: String) {
@@ -141,6 +151,23 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "apple-text") {
+                capture("initial", "Product details")
+            } else if (APP == "forma-starter") {
+                capture("initial", "0 actions")
+                press("starter-primary"); capture("primary", "1 action")
+                press("starter-secondary"); capture("secondary", "2 actions")
+                press("starter-tertiary"); capture("tertiary", "3 actions")
+                press("starter-icon"); capture("icon", "4 actions")
+            } else if (APP == "apple-vectors") {
+                capture("initial", "Ready")
+                press("icon-button"); capture("pressed", "Pressed")
+                press("disable"); capture("disabled", "Pressed")
+                check(scene.nodes.values.single { it.testId == "disabled-button" }.isDisabled)
+                press("disable"); capture("enabled", "Pressed")
+                check(!scene.nodes.values.single { it.testId == "disabled-button" }.isDisabled)
+                press("disabled-button"); capture("ready", "Ready")
+                press("unrelated"); capture("bumped", "1")
             } else if (APP == "apple-gestures") {
                 prepareGestures()
                 capture("initial", "Exact Gestures")
@@ -176,6 +203,7 @@ class RustRender {
                 val data = File(checkNotNull(System.getProperty("listData")))
                 val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
                 fun readPage(n: Int) = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
+                    .also { batch -> check(batch.size == 1) { "Page $n requests: ${batch.map { it.url }}" } }
                     .single().also { check(it.url == "https://list.example/rows/$n" && it.method == "GET") }
                 capture("initial", "0|2|false|0")
                 val request = readPage(1)
@@ -194,10 +222,15 @@ class RustRender {
                 check(Native.completeHttp(handle, find.id, 200, headers,
                     data.resolve("search.json").readBytes(), SystemClock.uptimeMillis()))
                 search.setText("later")
-                capture("changed", "later")
-                check(Native.nextDeadline(handle, timer) != 0L)
-                press("close-search"); capture("closed", "0|2|false|0")
+                // Close after sampling the field but before PNG compression
+                // can consume the real 300 ms search deadline on a busy JVM.
+                capture("changed", "later") {
+                    check(Native.nextDeadline(handle, timer) != 0L)
+                    press("close-search")
+                }
+                capture("closed", "0|2|false|0")
                 check(Native.nextDeadline(handle, timer) == 0L)
+                check(Native.takeHttpRequests(handle) == null) { "Closing search must cancel the second request" }
                 check(Native.completeHttp(handle, request.id, 200, headers,
                     data.resolve("page-1.json").readBytes(), SystemClock.uptimeMillis()))
                 capture("loaded", "Amber 1.1")

@@ -41,6 +41,20 @@ See [Android rendering comparisons](compare/README.md) to run the original
 Rust and C23 implementations on the same Robolectric content surface.
 
 Pass `APP=../apps/apple-vectors/app.contract` to Make for Apple Vectors.
+Its inline icons use the canvas foreground when `currentColor` has no
+explicit value. Circles and elliptical arcs use the same cubic segments
+as the reference. The Android widget tests check light and dark colors.
+Apple Text uses Material heading sizes and line heights, including the
+24 sp line height inherited from `-exact-body`. Forma Starter inherits
+the platform's button colors and icon size through its Forma dials.
+
+With NDK r28c, `-Oz`, ARM64 and debug signing, all three example APKs
+were 627,210 bytes in this run. Their individual `libexact.so` files
+were 63,168 bytes for Apple Vectors, 62,016 for Apple Text and 62,832
+for Forma Starter. The DEX was 553,268 bytes. Each APK passed signature
+verification and requested no permissions. The three use the same
+application ID, so installing another example replaces the current one.
+
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog
 cancellation respects the Contract's `preventDefault()`. Android provides

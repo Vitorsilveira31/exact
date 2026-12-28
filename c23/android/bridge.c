@@ -990,6 +990,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_tokenValue(JNIEnv *env, j
     return utf8(env, ex_token_value(i, j, dark));
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_inheritedDial(JNIEnv *, jclass, jint i, jint j, jint dark) {
+    return ex_inherited_dial(i, ex_token_name(j), dark);
+}
+
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_dark(JNIEnv *, jclass, jint i, jint dark) {
     return ex_dark(i, dark);
 }
@@ -1026,7 +1030,7 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_captureDone(JNIEnv *, jclass, j
 JNIEXPORT jbyteArray JNICALL Java_dev_exact_c23_Native_buttonStyle(JNIEnv *env, jclass, jint i) {
     // Preserve the distinction between a plain canvas caption and an
     // explicitly requested border. Older hosts default both to bordered.
-    if (ex_modern() && !ex_explicit_style(i) && !*ex_icon(i)) return utf8(env, "");
+    if (ex_modern() && !ex_explicit_style(i) && (!*ex_icon(i) || !*ex_text(i))) return utf8(env, "");
     return utf8(env, ex_button_style(i));
 }
 

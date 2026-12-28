@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 82 states from eight apps matched in Robolectric.
+On Android, 94 states from eleven apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -36,7 +36,7 @@ listed below. See the [Linux limits](desktop/README.md#remaining-linux-compariso
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 26 | 13 |
-| Android (Robolectric) | 39 | 8 | 31 |
+| Android (Robolectric) | 39 | 11 | 28 |
 
 | App | Checks |
 | --- | --- |
@@ -1423,19 +1423,20 @@ the plans in the original ARM64 APKs byte for byte.
 | notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
 | apple-gestures | 24/24 | Swipe, drawer, reorder, cross-list drag, reset, photo pan, double tap, hold, height changes, sheet and remount |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
+| forma-starter | 5/5 | Initial, all three text actions and the add symbol |
+| apple-text | 1/1 | Headings, clamping, line heights, literal spaces, decoration, opacity and a horizontal strip |
+| apple-vectors | 6/6 | Initial, stroke change, disable, enable, toggle back and update a separate counter |
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 30,326,880 pixels, label counts and test ID counts matched.
+All 34,764,960 pixels, label counts and test ID counts matched.
 Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
 The [Reorder tab](android/compare/README.md) keeps the original offscreen rows mounted
 and accepts a drop into the empty Done list.
-The Notes check exposed a fixed hexadecimal token that enabled dynamic
-colors and a custom caption that received an extra minimum height.
-The Java host now preserves those colors and caption sizes and aligns
-the text of a filled input when it loses focus. Returning to the list
+Notes preserves fixed colors and caption sizes. It aligns the text of
+a filled input when it loses focus. Returning to the list
 and opening another note keeps focus on the page until a field requests
 it. This prevents an extra cursor from appearing in the title.
 Four states exercise navigation before the product reply arrives.
@@ -1447,9 +1448,9 @@ It excludes open dialogs, the software keyboard, system bars, hardware,
 device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
 with controlled inputs and have no Rust dependency.
-The Rust JNI library used here lacks the head metadata needed by Koma
-and the dynamic colors needed by Product Tabs. These two apps are outside
-the Android image count.
+Koma requires head metadata. A Product Tabs probe showed different colors,
+controls and panel ID. Its Kotlin setup also lacked the progress renderer.
+Neither app contributes to the totals.
 
 ## Remaining Web references
 

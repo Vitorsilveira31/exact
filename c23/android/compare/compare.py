@@ -11,6 +11,7 @@ PHASES = {
         "initial", "board", "refused", "updated", "deselected", "edited", "locked", "accepted",
     ),
     "hello": ("initial",),
+    "forma-starter": ("initial", "primary", "secondary", "tertiary", "icon"),
     "notes": (
         "failed", "loaded", "pending-detail", "failed-detail", "retrying-detail", "detail", "back",
         "second-detail", "edited-detail", "failed-save-detail", "saved-detail", "updated",
@@ -18,6 +19,8 @@ PHASES = {
     ),
     "apple-alerts": ("initial", "kept", "removed", "cancelled", "guarded-closed", "sheet-closed"),
     "apple-fields": ("initial", "full-name", "empty"),
+    "apple-text": ("initial",),
+    "apple-vectors": ("initial", "pressed", "disabled", "enabled", "ready", "bumped"),
     "apple-gestures": (
         "initial", "deleted", "single", "empty", "open", "closed",
         "right", "left", "rest", "reversed", "reorder", "moved", "transferred",

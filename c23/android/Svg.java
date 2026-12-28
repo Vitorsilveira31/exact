@@ -15,8 +15,8 @@ import static dev.exact.c23.Forma.number;
 import static dev.exact.c23.Native.decode;
 
 // One Android view per SVG viewport. Its shapes, defs and paint servers
-// stay in document order. The cached bitmap also fixes the coordinate
-// system used for hit testing and bounds the memory used by filter regions.
+// stay in document order. Complex graphics use a bitmap for hit testing
+// and to bound the memory used by filter regions.
 @SuppressWarnings("deprecation") // Canvas matrices below belong to our own bitmap canvases.
 final class Svg extends View {
     static final class Node {
@@ -115,6 +115,8 @@ final class Svg extends View {
 
     void update(Forma forma) {
         for (int i = root; i < end; i++) scene.tree[i].read(forma);
+        Node n = scene.tree[root];
+        if (!n.attrs.containsKey("color")) n.attrs.put("color", forma.svgInk(root));
         dirty = true;
         invalidate();
     }
@@ -126,22 +128,50 @@ final class Svg extends View {
         setMeasuredDimension(w, resolveSize(h, hs));
     }
 
+    private boolean direct() {
+        for (int i = root; i < end; i++) {
+            Node n = scene.tree[i];
+            // References can pull in filters or targets from another viewport.
+            if (i != root) switch (n.tag) {
+                case "g": case "path": case "circle": case "ellipse": case "rect":
+                case "line": case "polyline": case "polygon": break;
+                default: return false;
+            }
+            if (n.press || !n.get("filter").isEmpty() || !n.get("mask").isEmpty()
+                    || !n.get("vector-effect").isEmpty() || !n.get("mix-blend-mode").isEmpty()
+                    || n.get("stroke").startsWith("url(") || n.get("fill").startsWith("url(")) return false;
+        }
+        return true;
+    }
+
+    private void drawViewport(Canvas target) {
+        hits.clear();
+        viewportWidth = getWidth() / density;
+        viewportHeight = getHeight() / density;
+        target.scale(density, density);
+        Node n = scene.tree[root];
+        viewport(target, n, viewportWidth, viewportHeight);
+        children(target, n, new Style(null, n), 0);
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         if (getWidth() <= 0 || getHeight() <= 0) return;
+        // Match ExactVectorRenderer on a software canvas. Compositing
+        // through an extra transparent bitmap rounds antialiased edges.
+        if (!canvas.isHardwareAccelerated() && direct()) {
+            int saved = canvas.save();
+            canvas.clipRect(0, 0, getWidth(), getHeight());
+            drawViewport(canvas);
+            canvas.restoreToCount(saved);
+            return;
+        }
         if (bitmap == null || bitmap.getWidth() != getWidth() || bitmap.getHeight() != getHeight()) {
             bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
             dirty = true;
         }
         if (dirty) {
             bitmap.eraseColor(Color.TRANSPARENT);
-            hits.clear();
-            Canvas target = new Canvas(bitmap);
-            viewportWidth = getWidth() / density;
-            viewportHeight = getHeight() / density;
-            target.scale(density, density);
-            Node n = scene.tree[root];
-            viewport(target, n, viewportWidth, viewportHeight);
-            children(target, n, new Style(null, n), 0);
+            drawViewport(new Canvas(bitmap));
             dirty = false;
         }
         canvas.drawBitmap(bitmap, 0, 0, null);
@@ -221,6 +251,9 @@ final class Svg extends View {
             if (c.length == 4) return Color.argb(Math.round(c[3] * 255), (int) c[0], (int) c[1], (int) c[2]);
         }
         if (raw.startsWith("#") && raw.length() == 9) raw = "#" + raw.substring(7) + raw.substring(1, 7);
+        // Android's names for green and gray have different RGB values from CSS.
+        if (raw.equalsIgnoreCase("green")) return 0xff008000;
+        if (raw.equalsIgnoreCase("gray") || raw.equalsIgnoreCase("grey")) return 0xff808080;
         try { return Color.parseColor(raw); }
         catch (IllegalArgumentException ignored) { return Color.TRANSPARENT; }
     }
@@ -367,11 +400,11 @@ final class Svg extends View {
                 break;
             case "circle":
                 float radius = length(n.get("r"), (float) Math.hypot(viewportWidth, viewportHeight) / 1.41421356f);
-                path.addCircle(x(n, "cx"), y(n, "cy"), radius, Path.Direction.CW);
+                ellipse(path, x(n, "cx"), y(n, "cy"), radius, radius);
                 break;
             case "ellipse":
                 float cx = x(n, "cx"), cy = y(n, "cy"), a = x(n, "rx"), b = y(n, "ry");
-                path.addOval(cx - a, cy - b, cx + a, cy + b, Path.Direction.CW);
+                ellipse(path, cx, cy, a, b);
                 break;
             case "line":
                 path.moveTo(x(n, "x1"), y(n, "y1"));
@@ -394,8 +427,75 @@ final class Svg extends View {
         return path;
     }
 
-    // The public SDK exposes Path but no path-data parser. The gallery
-    // uses absolute and relative moves, lines, cubics and circular arcs.
+    // The baked Android vector records use four cubic segments per ellipse.
+    private static void ellipse(Path path, float x, float y, float rx, float ry) {
+        if (rx <= 0 || ry <= 0) return;
+        float kx = rx * .5522848f, ky = ry * .5522848f;
+        path.moveTo(x + rx, y);
+        path.cubicTo(x + rx, y + ky, x + kx, y + ry, x, y + ry);
+        path.cubicTo(x - kx, y + ry, x - rx, y + ky, x - rx, y);
+        path.cubicTo(x - rx, y - ky, x - kx, y - ry, x, y - ry);
+        path.cubicTo(x + kx, y - ry, x + rx, y - ky, x + rx, y);
+        path.close();
+    }
+
+    // SVG endpoint-to-center conversion, as in svg-parse/src/path.rs.
+    // Split the sweep into cubics of at most a quarter turn. Path.arcTo
+    // uses conics and cannot express a rotated ellipse directly.
+    private static void arc(Path path, double x, double y, float[] v, int i, float ex, float ey) {
+        if (x == ex && y == ey) return;
+        double rx = Math.abs(v[i]), ry = Math.abs(v[i + 1]);
+        if (rx == 0 || ry == 0) {
+            path.lineTo(ex, ey);
+            return;
+        }
+        double rotation = Math.toRadians(v[i + 2]), sin = Math.sin(rotation), cos = Math.cos(rotation);
+        boolean large = v[i + 3] != 0, sweep = v[i + 4] != 0;
+        double dx = (x - ex) / 2, dy = (y - ey) / 2;
+        double px = cos * dx + sin * dy, py = cos * dy - sin * dx;
+        double scale = px * px / (rx * rx) + py * py / (ry * ry);
+        if (scale > 1) {
+            rx *= Math.sqrt(scale);
+            ry *= Math.sqrt(scale);
+        }
+        double a = rx * rx * py * py, b = ry * ry * px * px;
+        double coef = a + b == 0 ? 0 : Math.sqrt(Math.max(0, rx * rx * ry * ry - a - b) / (a + b));
+        if (large == sweep) coef = -coef;
+        double ox = coef * rx * py / ry, oy = -coef * ry * px / rx;
+        double cx = cos * ox - sin * oy + (x + ex) / 2;
+        double cy = sin * ox + cos * oy + (y + ey) / 2;
+        double ux = (px - ox) / rx, uy = (py - oy) / ry;
+        double vx = (-px - ox) / rx, vy = (-py - oy) / ry;
+        double theta = Math.atan2(uy, ux);
+        double delta = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+        if (sweep && delta < 0) delta += 2 * Math.PI;
+        if (!sweep && delta > 0) delta -= 2 * Math.PI;
+        int count = Math.max(1, (int)Math.ceil(Math.abs(delta) / (Math.PI / 2)));
+        double step = delta / count, k = 4.0 / 3 * Math.tan(step / 4);
+        float[] points = new float[6 * count];
+        for (int j = 0; j < points.length; j += 6) {
+            double c = Math.cos(theta), s = Math.sin(theta);
+            points[j] = (float)(cx + rx * c * cos - ry * s * sin + k * (-rx * s * cos - ry * c * sin));
+            points[j + 1] = (float)(cy + rx * c * sin + ry * s * cos + k * (-rx * s * sin + ry * c * cos));
+            theta += step;
+            c = Math.cos(theta);
+            s = Math.sin(theta);
+            double endX = cx + rx * c * cos - ry * s * sin, endY = cy + rx * c * sin + ry * s * cos;
+            points[j + 2] = (float)(endX - k * (-rx * s * cos - ry * c * sin));
+            points[j + 3] = (float)(endY - k * (-rx * s * sin + ry * c * cos));
+            points[j + 4] = j + 6 == points.length ? ex : (float)endX;
+            points[j + 5] = j + 6 == points.length ? ey : (float)endY;
+        }
+        for (float point : points) {
+            if (!Float.isFinite(point) || scale > 1 && Math.abs(point) > 16777216) {
+                path.lineTo(ex, ey);
+                return;
+            }
+        }
+        for (int j = 0; j < points.length; j += 6)
+            path.cubicTo(points[j], points[j + 1], points[j + 2], points[j + 3], points[j + 4], points[j + 5]);
+    }
+
     static void pathData(Path path, String d) {
         Matcher commands = Pattern.compile("([MmLlHhVvCcAaZz])([^MmLlHhVvCcAaZz]*)").matcher(d);
         float x = 0, y = 0, x0 = 0, y0 = 0;
@@ -423,21 +523,7 @@ final class Svg extends View {
                 } else if (cmd == 'C') {
                     path.cubicTo(ox + v[i], oy + v[i + 1], ox + v[i + 2], oy + v[i + 3], endX, endY);
                 } else if (cmd == 'A') {
-                    double dx = x - endX, dy = y - endY;
-                    double length = Math.hypot(dx, dy);
-                    float radius = Math.max(Math.abs(v[i]), (float) length / 2);
-                    if (length > 0 && radius > 0) {
-                        boolean large = v[i + 3] != 0, sweep = v[i + 4] != 0;
-                        double k = Math.sqrt(Math.max(0, radius * radius / (length * length) - .25));
-                        if (large == sweep) k = -k;
-                        float cx = (x + endX) / 2 + (float) (k * dy);
-                        float cy = (y + endY) / 2 - (float) (k * dx);
-                        float start = (float) Math.toDegrees(Math.atan2(y - cy, x - cx));
-                        float angle = (float) Math.toDegrees(Math.atan2(endY - cy, endX - cx)) - start;
-                        if (sweep && angle < 0) angle += 360;
-                        if (!sweep && angle > 0) angle -= 360;
-                        path.arcTo(cx - radius, cy - radius, cx + radius, cy + radius, start, angle, false);
-                    }
+                    arc(path, x, y, v, i, endX, endY);
                 } else path.lineTo(endX, endY);
                 x = endX;
                 y = endY;

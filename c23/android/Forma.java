@@ -64,8 +64,10 @@ final class Forma {
         // A named constant such as a fixed hexadecimal ink is not a
         // request for Android's dynamic surface and control palette.
         for (int token : tokens.values()) {
+            // An inherited Forma dial leaves the platform defaults intact.
+            if (Native.inheritedDial(0, token, 0) && Native.inheritedDial(0, token, 1)) continue;
             String day = decode(Native.tokenValue(0, token, 0));
-            if (!day.startsWith("#") || !day.equals(decode(Native.tokenValue(0, token, 1)))) return true;
+            if (!literalInk(day) || !literalInk(decode(Native.tokenValue(0, token, 1)))) return true;
         }
         for (int i = 0; i < foreground.length; i++) {
             if (has(i, "accent-color") || role(decode(Native.color(i)))) return true;
@@ -73,6 +75,15 @@ final class Forma {
                 if (key.endsWith("color") && role(prop(i, key))) return true;
         }
         return false;
+    }
+
+    private boolean inherited(int node, String name) {
+        Integer token = tokens.get(name);
+        return token != null && Native.inheritedDial(node, token, night);
+    }
+
+    private static boolean literalInk(String value) {
+        return value.startsWith("#") || value.matches("light-dark[(] *#[0-9a-fA-F]+ *, *#[0-9a-fA-F]+ *[)]");
     }
 
     private static boolean role(String value) {
@@ -98,6 +109,12 @@ final class Forma {
             name = decode(Native.tokenValue(node, index, night));
         }
         return name;
+    }
+
+    String svgInk(int node) {
+        String name = foreground[node];
+        int argb = name == null || name.isEmpty() ? ink : color(node, name);
+        return String.format(java.util.Locale.ROOT, "#%08x", argb << 8 | argb >>> 24);
     }
 
     String svgPaint(int node, String value) {
@@ -359,14 +376,15 @@ final class Forma {
             TextView text = (TextView) view;
             if (view instanceof Button && ("none".equals(prop(node, "appearance"))
                     || tokens.containsKey(decode(Native.color(node))))) {
-                if (foreground[node] != null && !foreground[node].isEmpty())
+                if (foreground[node] != null && !foreground[node].isEmpty() && !inherited(node, foreground[node]))
                     text.setTextColor(color(node, foreground[node]));
                 if ("none".equals(prop(node, "appearance"))) {
                     text.setBackground(null);
                     text.setPadding(0, 0, 0, 0);
                     text.setMinimumWidth(0);
                     text.setMinWidth(0);
-                } else if (text.getBackground() instanceof RippleDrawable && has(node, "border-radius")) {
+                } else if (text.getBackground() instanceof RippleDrawable && has(node, "border-radius")
+                        && !inherited(node, prop(node, "border-radius"))) {
                     var drawable = ((RippleDrawable)text.getBackground()).getDrawable(0);
                     if (drawable instanceof GradientDrawable)
                         ((GradientDrawable)drawable).setCornerRadius(px(resolve(node, prop(node, "border-radius"))));
@@ -411,8 +429,11 @@ final class Forma {
             if (prop(node, "text-align").equals("center")) text.setGravity(Gravity.CENTER_HORIZONTAL);
             String rawHeight = prop(node, "line-height");
             float line = number(rawHeight);
-            if (line > 0 && !(view instanceof TextFlow))
-                text.setLineHeight(Math.round(rawHeight.endsWith("px") ? px(rawHeight) : line * text.getTextSize()));
+            if (line > 0 && !(view instanceof TextFlow)) {
+                float pitch = rawHeight.endsWith("px") ? px(rawHeight) : line * text.getTextSize();
+                if (text instanceof Material.CanvasLabel) ((Material.CanvasLabel) text).setPitch(pitch);
+                else text.setLineHeight(Math.round(pitch));
+            }
         }
     }
 

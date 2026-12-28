@@ -78,7 +78,7 @@ final class Material {
         return new ColorStateList(new int[][] {{-android.R.attr.state_enabled}, {}}, new int[] {off, on});
     }
 
-    private ShapeDrawable symbol(boolean check, int size, int tint) {
+    private ShapeDrawable symbol(boolean check, int pixels, int tint) {
         Path path = new Path();
         if (check) {
             // Material's check in the 24-unit viewport of paint/segment.rs.
@@ -94,9 +94,95 @@ final class Material {
             path.addRect(11, 5, 13, 19, Path.Direction.CW);
         }
         ShapeDrawable glyph = new ShapeDrawable(new PathShape(path, 24, 24));
-        glyph.setBounds(0, 0, dp(size), dp(size));
+        glyph.setBounds(0, 0, pixels, pixels);
         glyph.setTintList(states(tint, fade(ink, .38f)));
         return glyph;
+    }
+
+    final class CanvasLabel extends TextView {
+        private float pitch;
+
+        CanvasLabel() { super(context); }
+
+        void setPitch(float value) {
+            int target = Math.round(value);
+            var fm = getPaint().getFontMetricsInt();
+            int advance = fm.descent - fm.ascent;
+            // As in Native.layoutAdvancePx, include the font gap only for tight lines.
+            int natural = target < advance ? getPaint().getFontMetricsInt(null) : advance;
+            setLineSpacing(target - natural, 1);
+            if (pitch != value) {
+                pitch = value;
+                requestLayout();
+                invalidate();
+            }
+        }
+
+        // Native.plainLineWidth measures short ASCII strings as one run.
+        // TextView otherwise drops the tracking at the two outer edges.
+        private void measureSpacedLine(int widthSpec, float density) {
+            CharSequence text = getText();
+            int n = text.length();
+            if (n == 0 || n > 64 || text instanceof android.text.Spanned || getLineCount() != 1
+                    || getLayout().getEllipsisCount(0) != 0 || MeasureSpec.getMode(widthSpec) == MeasureSpec.EXACTLY) return;
+            for (int i = 0; i < n; i++) if (text.charAt(i) < ' ' || text.charAt(i) > '~') return;
+            float advance = getPaint().getRunAdvance(text, 0, n, 0, n, false, n);
+            int width = Math.round((float) Math.ceil(Math.ceil(advance) / density) * density)
+                    + getCompoundPaddingLeft() + getCompoundPaddingRight();
+            if (getMaxWidth() >= 0) width = Math.min(width, getMaxWidth());
+            width = Math.max(width, Math.max(getMinWidth(), getSuggestedMinimumWidth()));
+            setMeasuredDimension(resolveSizeAndState(width, widthSpec, 0), getMeasuredHeightAndState());
+        }
+
+        // TextView adds leading between lines only. Native.multilineMetrics
+        // includes the last line and rounds once in logical pixels.
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            super.onMeasure(widthSpec, heightSpec);
+            float density = getResources().getDisplayMetrics().density;
+            if (getLetterSpacing() != 0) measureSpacedLine(widthSpec, density);
+            if (pitch <= 0 || getLayout() == null || MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY) return;
+            int lines = Math.max(getLineCount(), getMinLines());
+            int height = Math.round((float) Math.ceil(lines * pitch / density) * density);
+            if (lines > 1 && getLineSpacingExtra() >= 0) height = Math.max(height, getLayout().getHeight());
+            height += getCompoundPaddingTop() + getCompoundPaddingBottom();
+            height = Math.max(height, Math.max(getSuggestedMinimumHeight(), getMinHeight()));
+            setMeasuredDimension(getMeasuredWidthAndState(), resolveSizeAndState(height, heightSpec, 0));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            var paint = getPaint();
+            float shift = pitch <= 0 ? 0 : (pitch - (paint.descent() - paint.ascent())) * .5f;
+            // CanvasPrimitives.drawTextFast keeps the fractional baseline.
+            // Layout rounds it, changing underline and strike-through coverage.
+            if (getLineCount() == 1 && getLayout().getEllipsisCount(0) == 0
+                    && (paint.isUnderlineText() || paint.isStrikeThruText())
+                    && !(getText() instanceof android.text.Spanned)) {
+                paint.setColor(getCurrentTextColor());
+                float x = getCompoundPaddingLeft() + getLayout().getLineLeft(0);
+                canvas.drawText(getText().toString(), x, getCompoundPaddingTop() + shift - paint.ascent(), paint);
+                return;
+            }
+            if (pitch <= 0 || getLayout() == null) {
+                super.onDraw(canvas);
+                return;
+            }
+            if (getLineCount() == 1) shift -= paint.ascent() + getLayout().getLineBaseline(0);
+            int save = canvas.save();
+            canvas.translate(0, shift);
+            super.onDraw(canvas);
+            canvas.restoreToCount(save);
+        }
+
+        // View truncates alpha to an integer. Draw the layer here to round
+        // to the nearest byte like CanvasPrimitives.
+        @Override protected boolean onSetAlpha(int alpha) { return true; }
+
+        @Override public void draw(Canvas canvas) {
+            int alpha = Math.round(255 * getAlpha());
+            int save = alpha < 255 ? canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), alpha) : -1;
+            super.draw(canvas);
+            if (save >= 0) canvas.restoreToCount(save);
+        }
     }
 
     // CanvasPrimitives draws the measured text at a fractional center. TextView's
@@ -188,12 +274,12 @@ final class Material {
     }
 
     Button button(String style, String icon, boolean noTitle, int pressed, Forma forma, int node) {
+        boolean add = icon.equals("symbol:add");
+        if (add && noTitle) return new IconButton(style, pressed, forma);
         if (style.isEmpty()) {
             if (forma.simpleColors) return caption(forma.ink, nativeCaption(forma, node));
             style = "bordered";
         }
-        boolean add = icon.equals("symbol:add");
-        if (add && noTitle) return new IconButton(style, pressed);
         boolean filled = style.equals("filled"), tonal = style.equals("tinted"), plain = style.equals("plain");
         int title = filled ? onPrimary : tonal ? onSecondary : plain ? primary : variant;
         GradientDrawable pill = new GradientDrawable();
@@ -215,7 +301,7 @@ final class Material {
         int end = dp(plain ? (add ? 16 : 12) : 24);
         button.setPaddingRelative(start, dp(8), end, dp(8));
         if (add) {
-            button.setCompoundDrawablesRelative(symbol(false, 18, title), null, null, null);
+            button.setCompoundDrawablesRelative(symbol(false, dp(18), title), null, null, null);
             button.setCompoundDrawablePadding(dp(8));
         }
         return button;
@@ -223,16 +309,26 @@ final class Material {
 
     final class IconButton extends Button {
         private final String style;
+        final boolean canvas;
+        private final int foreground;
         private int pressed = -2;
 
-        IconButton(String style, int state) {
+        IconButton(String style, int state, Forma forma) {
             super(context);
             this.style = style;
+            // Unstyled canvas symbols occupy a body-size square in the layout.
+            canvas = state < 0 && forma.simpleColors && style.isEmpty();
+            foreground = canvas ? forma.ink : ink;
             setStateListAnimator(null);
             setBackgroundTintList(null);
-            setWidth(dp(40));
-            setHeight(dp(40));
-            setPadding(dp(8), dp(8), dp(8), dp(8));
+            int size = canvas ? sp(16) : dp(40), pad = canvas ? 0 : dp(8);
+            if (canvas) {
+                setMinimumWidth(0);
+                setMinimumHeight(0);
+            }
+            setWidth(size);
+            setHeight(size);
+            setPadding(pad, pad, pad, pad);
             update(state);
         }
 
@@ -240,7 +336,7 @@ final class Material {
             if (pressed == state) return;
             pressed = state;
             setSelected(state == 1);
-            int bg = 0, fg = state == 1 ? primary : ink;
+            int bg = 0, fg = state == 1 ? primary : foreground;
             GradientDrawable circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
             if (style.equals("bordered")) {
@@ -263,7 +359,7 @@ final class Material {
             }
             circle.setColor(states(bg, bg == 0 ? 0 : fade(ink, .1f)));
             setBackground(new RippleDrawable(ColorStateList.valueOf(fade(fg, .1f)), circle, null));
-            setCompoundDrawablesRelative(symbol(false, 24, fg), null, null, null);
+            setCompoundDrawablesRelative(symbol(false, canvas ? sp(16) : dp(24), fg), null, null, null);
         }
 
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
@@ -596,7 +692,7 @@ final class Material {
             shape.setStroke(dp(1), states(edge, fade(ink, .12f)));
             setBackground(new RippleDrawable(ColorStateList.valueOf(fade(fg, .1f)), shape, null));
             setTextColor(states(fg, fade(ink, .38f)));
-            setCompoundDrawablesRelative(isChecked() ? symbol(true, 18, fg) : null, null, null, null);
+            setCompoundDrawablesRelative(isChecked() ? symbol(true, dp(18), fg) : null, null, null, null);
         }
     }
 

@@ -385,6 +385,7 @@ public final class Main extends Activity {
                         && "space-between".equals(forma.prop(parent, "justify-content"))) grow = 1;
                 boolean aligned = Native.start(parent) != 0 || !forma.prop(parent, "align-items").isEmpty();
                 int w = row || aligned ? WRAP_CONTENT : MATCH_PARENT;
+                if (view instanceof Material.IconButton && ((Material.IconButton)view).canvas) w = WRAP_CONTENT;
                 if (!row && "flex-start".equals(forma.prop(i, "align-self"))) w = WRAP_CONTENT;
                 if (Native.fullWidth(i) != 0) w = MATCH_PARENT;
                 if (view instanceof Material.Caption) w = MATCH_PARENT;
@@ -915,6 +916,9 @@ public final class Main extends Activity {
                     String labelId = decode(Native.labelId(i));
                     if (Native.richButton(i) != 0 || !labelId.isEmpty()) {
                         Material.RichButton button = material.new RichButton();
+                        if (forma.simpleColors && i + 1 < views.length && Native.parent(i + 1) == i
+                                && Native.svg(i + 1) != 0 && !forma.has(i, "min-height"))
+                            button.setMinimumHeight(0);
                         if (!labelId.isEmpty()) button.inline(labelId);
                         button.setOnClickListener(v -> {
                             Native.clock();
@@ -953,11 +957,20 @@ public final class Main extends Activity {
                 // canvas. Preserve any minimum set by the author.
                 if (caption && forma.simpleColors && !forma.has(owner, "min-height"))
                     views[owner].setMinimumHeight(0);
-                text = caption || painted ? material.new Caption(caption) : new TextView(this);
+                int level = Native.heading(i);
+                boolean body = forma.simpleColors && level == 0 && usesBodyFont(i);
+                if (caption || painted) text = material.new Caption(caption);
+                else if (forma.simpleColors && (body || level > 0 || forma.has(i, "line-height") || forma.has(i, "opacity")
+                        || forma.has(i, "letter-spacing") || forma.has(i, "text-decoration-line")
+                        || forma.has(i, "text-decoration")))
+                    text = material.new CanvasLabel();
+                else text = new TextView(this);
                 text.setTextColor(forma.ink);
                 if (modern) text.setIncludeFontPadding(false);
                 text.setTextSize(16);
-                int level = Native.heading(i);
+                if (body && text instanceof Material.CanvasLabel)
+                    ((Material.CanvasLabel)text).setPitch(TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_SP, 24, getResources().getDisplayMetrics()));
                 if (level > 0) {
                     text.setAccessibilityHeading(true);
                     int parent = Native.parent(i);
@@ -965,16 +978,15 @@ public final class Main extends Activity {
                         ((Material.TopBar) views[parent]).title(text);
                     else {
                         text.setTypeface(Typeface.DEFAULT_BOLD);
-                        // kernel/tables/schema.json textStyles at a 16 sp body.
+                        // contract/lower/src/headings.rs maps levels to the
+                        // Material sizes and line heights in engine/core/build.rs.
                         if (forma.simpleColors) {
-                            text.setTextSize(level == 1 ? 27 : level == 2 ? 21 : level == 3 ? 19 : 16);
-                            // Native.singleLineMetrics rounds the line box up
-                            // before applying the viewport density.
-                            if (Native.fontSize(i) == 0 && !forma.has(i, "font-size")
-                                    && !forma.has(i, "line-height") && !forma.has(i, "min-height")) {
-                                var p = text.getPaint();
-                                float density = getResources().getDisplayMetrics().density;
-                                text.setMinHeight(dp((int)Math.ceil((p.descent() - p.ascent()) / density)));
+                            text.setTextSize(level == 1 ? 28 : level == 2 ? 24 : level == 3 ? 22 : 16);
+                            if (text instanceof Material.CanvasLabel && Native.fontSize(i) == 0
+                                    && !forma.has(i, "font-size") && !forma.has(i, "line-height")) {
+                                int pitch = level == 1 ? 36 : level == 2 ? 32 : level == 3 ? 28 : 24;
+                                ((Material.CanvasLabel)text).setPitch(TypedValue.applyDimension(
+                                        TypedValue.COMPLEX_UNIT_SP, pitch, getResources().getDisplayMetrics()));
                             }
                         } else text.setTextSize(level == 1 ? 28 : level == 2 ? 22 : 18);
                     }
@@ -985,6 +997,18 @@ public final class Main extends Activity {
                 throw new IllegalStateException("Unsupported Exact node " + i);
         }
         return text;
+    }
+
+    // The Material body role carries a 24 sp pitch down to labels.
+    // A nested control, another named font or explicit metrics end inheritance.
+    private boolean usesBodyFont(int node) {
+        for (int i = node; i >= 0; i = Native.parent(i)) {
+            if (Native.kind(i) == Native.BUTTON || Native.fontSize(i) > 0
+                    || forma.has(i, "font-size") || forma.has(i, "line-height")) return false;
+            String font = decode(Native.font(i));
+            if (!font.isEmpty()) return "-exact-body".equals(font);
+        }
+        return false;
     }
 
     // A projected column expands to text siblings, not fixed-height list rows.
@@ -1037,7 +1061,6 @@ public final class Main extends Activity {
                             text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
                         forma.apply(i, text);
                         String value = decode(Native.text(i));
-                        if ("normal".equals(forma.prop(i, "white-space"))) value = value.trim().replaceAll("\\s+", " ");
                         if (!TextUtils.equals(value, text.getText())) text.setText(value);
                         next++;
                     }
@@ -1047,6 +1070,40 @@ public final class Main extends Activity {
             }
             trim(next);
             return next > 0;
+        }
+    }
+
+    // A fixed horizontal scroller offers its content width to an unsized row.
+    // LinearLayout distributes a deficit in proportion to each text width.
+    private void fitScrollLabels(int row, int scroll) {
+        if (Native.width(row) > 0 || Native.width(scroll) <= 0) return;
+        int count = 0;
+        long total = 0;
+        int end = row + 1;
+        for (; end < views.length && Native.parent(end) == row; end++) {
+            if (Native.kind(end) != Native.TEXT || Native.width(end) <= 0 || Native.absolute(end) != 0
+                    || forma.has(end, "flex-shrink") || Native.flex(end) != 0) return;
+            if (Native.visible(end) != 0) {
+                total += dp(Native.width(end));
+                count++;
+            }
+        }
+        int width = dp(Native.width(scroll)) - 2 * dp(Native.paddingX(scroll));
+        int room = width - 2 * dp(Native.paddingX(row)) - (count - 1) * dp(Native.gap(row));
+        boolean shrink = count > 1 && room > 0 && room < total;
+        ViewGroup.LayoutParams rowParams = views[row].getLayoutParams();
+        int target = shrink ? width : WRAP_CONTENT;
+        if (rowParams.width != target) {
+            rowParams.width = target;
+            views[row].setLayoutParams(rowParams);
+        }
+        for (int i = row + 1; i < end; i++) {
+            LinearLayout.LayoutParams child = (LinearLayout.LayoutParams)views[i].getLayoutParams();
+            float weight = shrink ? Native.width(i) : 0;
+            if (child.weight != weight) {
+                child.weight = weight;
+                views[i].setLayoutParams(child);
+            }
         }
     }
 
@@ -1148,6 +1205,12 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            if (view instanceof Material.RichButton && forma.simpleColors && !forma.has(i, "opacity")) {
+                // Android truncates the layer alpha. The scene rounds it.
+                view.setAlpha(view.isEnabled() ? 1f : Math.round(.45f * 255) / 255f);
+            }
+            if (view instanceof Material.Row && parent >= 0 && views[parent] instanceof Shared.Tray)
+                fitScrollLabels(i, parent);
             if (view instanceof Stock.Label) ((Stock.Label)view).showCode(forma.prop(i, "code"));
             if (view instanceof Badge.Preview) ((Badge.Preview)view).setCrop(forma.prop(i, "token"));
             if (shared != null) shared.update(i, view);
@@ -1190,7 +1253,10 @@ public final class Main extends Activity {
                 TextView text = (TextView) view;
                 String value = decode(Native.text(i));
                 if (fixture != null) value = fixture.content(i, value);
-                if ("normal".equals(forma.prop(i, "white-space"))) value = value.trim().replaceAll("\\s+", " ");
+                // Android's canvas uses white-space to select wrapping. Plain
+                // labels draw the exact string emitted by the contract.
+                if ("normal".equals(forma.prop(i, "white-space")) && Native.kind(i) != Native.TEXT)
+                    value = value.trim().replaceAll("\\s+", " ");
                 if (view instanceof Tour.DateField) value = ((Tour.DateField)view).format(value);
                 // Keep the active IME span and cursor when the event echoes the edit.
                 boolean editing = text instanceof Material.Field && (((Material.Field) text).edited
