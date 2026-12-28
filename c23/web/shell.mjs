@@ -202,9 +202,12 @@ if (grouped) css += `
     background:Canvas;border:1px solid light-dark(color-mix(in srgb,CanvasText 12.157%,transparent),color-mix(in srgb,CanvasText 16.078%,transparent))}
   @supports(corner-shape:superellipse(2)){& [role=list]{border-radius:calc(12px * 1.52);corner-shape:superellipse(1.6)}}
   & [role=listitem]{display:contents}
-  & [role=listitem]>*{display:flex;flex-direction:row;align-items:center;gap:8px;box-sizing:border-box;
+  & [role=listitem]>:not(details){display:flex;flex-direction:row;align-items:center;gap:8px}
+  & [role=listitem]>:not(details),& [role=listitem]>details>summary{box-sizing:border-box;
     min-height:52px;padding:15px 16px;font:inherit;text-align:start;overflow-wrap:break-word;hyphens:auto}
-  & [role=listitem]:not(:last-child)>*{
+  & [role=listitem]>details[open]::details-content{display:flex;flex-direction:column;padding:0 16px 15px;box-sizing:border-box}
+  & [role=listitem]:not(:last-child)>details{background:linear-gradient(color-mix(in srgb,CanvasText 12.157%,transparent) 0 0) 16px bottom/100% 1px no-repeat}
+  & [role=listitem]:not(:last-child)>:not(details){
     background:linear-gradient(light-dark(color-mix(in srgb,CanvasText 12.157%,transparent),color-mix(in srgb,CanvasText 16.078%,transparent)) 0 0)
       content-box 0 calc(100% + 15px)/calc(100% + 100vw) 1px no-repeat padding-box}
   & [role=listitem]>:is(label,a)>:first-child{min-width:0;flex-grow:1}
@@ -457,6 +460,7 @@ if (ex.ex_build_page || snapshots) {
     SNAP_EVENTS: snapEvents, POINTER_EVENTS: pointerEvents,
     INTERSECTIONS: intersections, LIST_SCROLL: listScroll, LIST_START: listStart,
     LINK_ATOMS: linkAtoms, CONTROL_EVENTS: !!ex.ex_control_mask,
+    ANCHORS: indices.some(i=>Array.from({length:ex.ex_style_count(i)},(_,j)=>read(ex.ex_style_key(i,j))).includes('position-anchor')),
     WHEEL_EVENTS: wheelEvents,
     WINDOW_UNLOAD: flags.includes('#define EX_WINDOW_UNLOAD 1'),
     FOCUS_EVENTS: flags.includes('#define EX_FOCUS_EVENTS 1'),

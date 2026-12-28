@@ -3,6 +3,7 @@ import { symbolParts } from './symbols.js';
 import { ground } from './ground.js';
 import { atomMarkdown } from './atoms.js';
 import { controlEvents } from './control-events.js';
+import { installAnchors } from './anchors.js';
 import { binding, clickNode, describe } from './props.js';
 import { bindDialog } from './bound-dialog.js';
 import { segmentedViewport } from './segments.js';
@@ -666,6 +667,7 @@ if (EARLY_IMAGES && held?.length) {
   }
   retired=null;
 }
+if (ANCHORS) installAnchors();
 if (CONTRAST) document.body.dispatchEvent(new Event('exact-viewport-ready'));
 if (FIELDBOOK) book.workspace();
 if (SDUI) (await import('./sdui.js')).showcase(ex,read);

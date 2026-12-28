@@ -198,7 +198,8 @@ static Expr length_atom(Node *n,char *key) {
 #include "compile-box.h"
 static bool style_attr(Node *n, char *key) {
     static const char *names[] = {
-        "lang",
+        "lang","field-sizing","anchor-name","position-anchor","user-select",
+        "border-left-color","border-left-style",
         "-exact-additional-safe-area","-exact-directional-layout-margins","-exact-preserves-superview-layout-margins",
         "-exact-respects-system-minimum-layout-margins","-exact-safe-area-extend","-exact-safe-area-padding",
         "-exact-scroll-content-inset","-exact-scroll-edge-effect-hidden","-exact-scroll-edge-effect-style",
@@ -244,14 +245,16 @@ static bool style_attr(Node *n, char *key) {
                         eq(key,"border-top-right-radius") || eq(key,"border-right-width") || eq(key,"scroll-margin-left") || eq(key,"scroll-padding-left") ||
                         eq(key,"scroll-padding-right") || eq(key,"margin") || eq(key,"margin-bottom") || eq(key,"border-top-width") || edge || eq(key,"row-gap") || eq(key,"column-gap") || eq(key,"shape-margin") || eq(key,"letter-spacing") || eq(key, "border-radius") || eq(key, "border-width") ||
                         eq(key,"padding-left") || eq(key,"padding-right") || eq(key,"padding-bottom") ||
-                        eq(key,"border-bottom-width") || (eq(key,"margin-left") || eq(key,"margin-right"));
+                        eq(key,"border-left-width") || eq(key,"border-bottom-width") ||
+                        eq(key,"margin-left") || eq(key,"margin-right");
     bool geometry = n->svg && svg_attribute(key) && (n->svg_child || (!eq(key,"width") && !eq(key,"height")));
     int k = 0;
     while (names[k] && !eq(names[k], key)) ++k;
     bool dialog_policy=web_target && n->tag && eq(n->tag,"dialog") && eq(key,"closedby");
     bool span=web_target && n->tag && (eq(n->tag,"td") || eq(n->tag,"th")) &&
               (eq(key,"colspan") || eq(key,"rowspan"));
-    if (!span && !length_value && !geometry && !names[k] && !dialog_policy && !(web_target && eq(key,"rotate"))) return false;
+    bool disclosure=web_target && n->tag && eq(n->tag,"details") && eq(key,"open");
+    if (!disclosure && !span && !length_value && !geometry && !names[k] && !dialog_policy && !(web_target && eq(key,"rotate"))) return false;
     if (eq(key,"-exact-return-presses")) default_button=true;
     if(duo && eq(key,"navigationPresentation"))n->layer="1";
     if (eq(key,"command") || eq(key,"commandfor") || eq(key,"orientationlock") ||
@@ -267,7 +270,8 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (eq(key,"lang")) n->styles[j].value=as(atom(),STRING);
+    if (disclosure) n->styles[j].value=format("(%s?\"true\":\"false\")",as(atom(),BOOL));
+    else if (eq(key,"lang")) n->styles[j].value=as(atom(),STRING);
     else if (span) n->styles[j].value=style_number(as(atom(),NUMBER),false);
     else if (length_value || eq(key,"max-width") || eq(key,"max-height")) {
         if (axis) {
@@ -319,7 +323,11 @@ static void dimension(Node *n,int k,int *target) {
         while(digit(*unit))++unit;
     }
     if(*unit=='.' && digit(unit[1])){ ++unit;while(digit(*unit))++unit; }
-    if ((*p=='"' && digit(p[1]) && !strncmp(unit,"px",2)) || digit(*p)) { *target=length(); return; }
+    if ((*p=='"' && digit(p[1]) && !strncmp(unit,"px",2)) || digit(*p)) {
+        *target=length();
+        if (!*target && web_target && k==3 && n->kind==EX_INPUT) put_style(n,"padding","\"0px\"");
+        return;
+    }
     static char *keys[]={"width","height","font-size","padding","gap","padding-top"};
     if(n->style_count==64) fail("too many dimensions");
     int j=n->style_count++;
@@ -1461,12 +1469,22 @@ static void check_attrs(Node *n) {
     if (n->call && !text_input && !n->message && !(n->tag && eq(n->tag,"select") && n->event==INPUT) && !((n->svg || (checkbox && n->kind==EX_TEXT) || n->kind==EX_COLUMN || n->kind==EX_ROW || (n->tag && eq(n->tag,"link"))) && n->event==PRESS) && n->kind != (n->event == PRESS ? EX_BUTTON : n->event == INPUT ? EX_INPUT : EX_TOGGLE))
         fail("event does not match control");
     n->toggle = toggle;
-    if (n->control_event[4] && !style_value(n,"popover")) fail("toggle expects a popover");
+    if (n->tag && eq(n->tag,"details")) {
+        if (!!style_value(n,"open") != !!n->control_event[4]) fail("details needs open and toggle together");
+        if (style_value(n,"aria-expanded")) fail("details determines aria-expanded");
+    } else if (n->control_event[4] && !style_value(n,"popover")) fail("toggle expects a popover or details");
+    if (n->tag && eq(n->tag,"summary") && (n->parent<0 || nodes+n->parent+1!=n ||
+        !nodes[n->parent].tag || !eq(nodes[n->parent].tag,"details")))
+        fail("summary must come first in details");
     if (n->button_style && n->kind != EX_BUTTON) fail("buttonStyle requires button");
     if (n->start && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON) fail("align-items requires a stack");
     if (n->kind == EX_TOGGLE && !n->checked) n->checked = "0";
     if (n->gap && n->kind != EX_ROW && n->kind != EX_COLUMN && n->kind!=EX_BUTTON)
         fail("padding and gap require a container");
+}
+static void check_disclosure(int i) {
+    if (i+1>=count || !nodes[i+1].tag || !eq(nodes[i+1].tag,"summary"))
+        fail("details must start with a summary");
 }
 typedef struct {
     char *p, *cursor;

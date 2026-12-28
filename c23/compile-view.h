@@ -1224,7 +1224,8 @@ static void view(int parent, int level, char *visible) {
             n->kind=EX_COLUMN;
         } else if ((duo && !strncmp(tag,"guide-",6)) || (shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"aside") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
-                   eq(tag,"fieldset") || (web_target && (eq(tag,"legend") || eq(tag,"datalist"))) || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
+                   eq(tag,"fieldset") || (web_target && (eq(tag,"legend") || eq(tag,"datalist") ||
+                   eq(tag,"details") || eq(tag,"summary"))) || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
                    (remote_section && (eq(tag,"remote-surface") || eq(tag,"widget-surface"))) ||
                    eq(tag,"section") || eq(tag,"link") || eq(tag,"hr") || eq(tag,"box") || eq(tag, "list") || eq(tag, "select") || eq(tag, "header") || eq(tag,"footer") || eq(tag,"progress") ||
             eq(tag, "dialog") || eq(tag, "scroll") || eq(tag, "exact-swatch") || (map_import && eq(tag,"exact-map")) ||
@@ -1232,7 +1233,7 @@ static void view(int parent, int level, char *visible) {
             n->kind = EX_COLUMN;
             n->tag = tag;
             n->list_rows = eq(tag,"list");
-            if (web_target && eq(tag,"link")) {
+            if (web_target && (eq(tag,"link") || eq(tag,"summary"))) {
                 space();
                 if (*p=='"' || *p=='`') {
                     n->kind=EX_TEXT;
@@ -1471,6 +1472,7 @@ static void view(int parent, int level, char *visible) {
             view(index, indent, panel_children(index));
             row_captions(index);
         }
+        if (eq(tag,"details")) check_disclosure(index);
     }
     --depth;
 }

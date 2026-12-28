@@ -56,12 +56,17 @@ export function describe(ex, read, i, roles) {
   let name = surface ? 'exact-slot' : svg ? tag : heading ? 'h'+heading : tag === 'link' ? 'a' :
     tag === 'item-entry' || tag.startsWith('guide-') ? 'div' :
     tag === 'image' ? ((read(ex.ex_icon(i)) || read(ex.ex_text(i))).startsWith('symbol:') ? 'svg' : 'img') :
-    ['main','dialog','header','footer','section','hr','progress','strong','em','canvas',
+    ['main','dialog','header','footer','section','hr','progress','strong','em','canvas','details','summary',
       'nav','article','aside','table','caption','thead','tbody','tr','th','td','textarea','audio','video',
       'fieldset','legend','label','select','datalist','option','optgroup','dl','dt','dd'].includes(tag) ? tag :
     kind === 3 ? 'button' : kind === 4 || kind === 5 ? 'input' : inline ? 'span' : 'div';
   const text = kind === 2 || kind === 3 ? read(ex.ex_text(i),ex.ex_text_length(i)) : '';
   const attrs = {}, style = {};
+  if (parentTag==='summary' && kind===2) style.display='inline';
+  if (typeof ANCHORS!=='undefined' && ANCHORS) {
+    const row=read(ex.ex_row_key(i));
+    if (row && (parent<0 || read(ex.ex_row_key(parent))!==row)) style['anchor-scope']='all';
+  }
   if (tag==='hr') attrs['data-exact-layout']='r';
   if (tag==='dl') attrs['data-exact-layout']='d';
   let stops, viewport, markup, atoms, transfer, scrollTop, scrollLeft;
@@ -198,6 +203,10 @@ export function describe(ex, read, i, roles) {
     else if (svg || key.startsWith('aria-') || ['type','inputmode','autocomplete','autocapitalize',
       'list','rowspan','colspan','enterkeyhint','href','value','scope','alt','loading','fetchpriority','tabindex','maxlength','min','max','step',
       'title','spellcheck','closedby','popover','popovertarget','popovertargetaction','draggable'].includes(key)) attrs[key] = value;
+    else if (key==='open' && name==='details') {
+      attrs['data-exact-open']=value;
+      if (value==='true') attrs.open='';
+    }
     else if (key==='retainFocus') { if (value==='true') attrs['data-exact-retain-focus']=''; }
     else if (key === 'contextPopover') attrs['data-context']=value;
     else if (key === 'dataTransfer') transfer=value;

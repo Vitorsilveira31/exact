@@ -41,7 +41,22 @@ export function controlEvents(el,mask,dispatch) {
       else composing=false;
     });
   }
-  if (mask&16) el.addEventListener('toggle',e=>{
+  if ((mask&16) && el.localName==='details') {
+    // A controlled disclosure requests a transition. Only the app may
+    // commit it. Browsers can also reveal contents via find or a fragment.
+    const open=()=>el.dataset.exactOpen==='true';
+    const request=()=>dispatch(4,open()?['open','closed']:['closed','open']);
+    el.addEventListener('click',e=>{
+      if (e.defaultPrevented || e.target.closest('summary,a,button,label,input,select,textarea')!==el.firstElementChild) return;
+      e.preventDefault();
+      request();
+    });
+    el.addEventListener('toggle',()=>{
+      if (el.open===open()) return;
+      request();
+      el.open=open();
+    });
+  } else if (mask&16) el.addEventListener('toggle',e=>{
     e.stopPropagation();
     dispatch(4,[e.oldState,e.newState]);
   });
