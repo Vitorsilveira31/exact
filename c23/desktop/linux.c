@@ -1360,7 +1360,7 @@ int main(int argc, char **argv) {
         gtk_window_set_default_size(GTK_WINDOW(window), 1000, 1000);
     else
 #endif
-    if (ex_full_height(0) && strcmp(ex_tag(0), "main") && strcmp(ex_tag(0), "scroll"))
+    if (ex_wants_viewport() && ex_full_height(0) && strcmp(ex_tag(0), "main") && strcmp(ex_tag(0), "scroll"))
         gtk_window_set_default_size(GTK_WINDOW(window), 1040, 860);
     else
         gtk_window_set_default_size(GTK_WINDOW(window), 540, 480);

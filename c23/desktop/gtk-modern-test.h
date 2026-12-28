@@ -372,6 +372,15 @@ long test_page(const char *url, curl_write_callback write_chunk, void *target) {
 }
 
 static void check_apple_list(void) {
+    int width, height;
+    gtk_window_get_default_size(GTK_WINDOW(window), &width, &height);
+    CHECK(width == 540 && height == 480);
+    GtkWidget *search = find(window, "search");
+    CHECK(GTK_IS_ENTRY(search) && gtk_window_get_focus(GTK_WINDOW(window)) != search);
+    if (search) {
+        gtk_widget_grab_focus(search);
+        CHECK(gtk_window_get_focus(GTK_WINDOW(window)) == search);
+    }
     GtkWidget *rows = find(window, "rows");
     CHECK(GTK_IS_LAYOUT(rows));
     if (!GTK_IS_LAYOUT(rows)) return;

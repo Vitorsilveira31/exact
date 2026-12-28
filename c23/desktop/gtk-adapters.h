@@ -214,7 +214,24 @@ static void window_back_clicked(GtkButton *button, gpointer data) {
 }
 #endif
 
+// GTK 3 assigns focus to the first field when showing a window. On
+// GTK 4 a plain editor opens idle. Preserve explicit focus and leave
+// subsequent keyboard traversal and pointer editing to GTK.
+static void initial_editor(GtkWindow *window, gpointer data) {
+    (void)data;
+    g_signal_handlers_disconnect_by_func(window, G_CALLBACK(initial_editor), NULL);
+    GtkWidget *focus = gtk_window_get_focus(window);
+    if (!GTK_IS_ENTRY(focus) || presented >= 0) return;
+    for (int i = 0; i < ex_count(); ++i) {
+        if (widgets[i] != focus || ex_kind(i) != EX_INPUT) continue;
+        if (strcmp(property(i, "autofocus"), "true") && !*property(i, "data-focus-on-show"))
+            gtk_window_set_focus(window, NULL);
+        break;
+    }
+}
+
 static void configure_window(GtkWindow *window) {
+    g_signal_connect_after(window, "show", G_CALLBACK(initial_editor), NULL);
 #ifdef EX_HEADER_BAR
     GtkWidget *bar = gtk_header_bar_new();
     gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(bar), FALSE);
