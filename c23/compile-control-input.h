@@ -1,3 +1,21 @@
+// A select conveys the printed ID. Retain its entity while parsing its
+// options, even if change precedes value or the option is in an optgroup.
+static char *choice_value(Node *n, Expr value) {
+    if (!id_type(value.type)) return as(value,STRING);
+    n->choice=(Type)(value.type&~1u);
+    return value.code;
+}
+static void check_choices(Node *n, const char *tag, const char *container) {
+    if (eq(tag,"optgroup") && !style_value(n,"label")) fail("missing option group label");
+    if (eq(tag,"select") && n->choice_handler &&
+        n->choice_handler!=(n->choice ? n->choice : STRING))
+        fail("type-handler-payload: handler must accept the select's choice type");
+    if (!eq(tag,"option")) return;
+    int owner=eq(container,"optgroup") ? nodes[n->parent].parent : n->parent;
+    Type want=nodes[owner].choice;
+    if (want!=n->choice) check_id(n->choice ? n->choice : STRING,want ? want : STRING);
+}
+
 // The primary call receives input. A lone change uses that same slot but
 // waits for a commit. When both are present, preserve the event payload
 // type in each call regardless of the order of attributes in the source.
@@ -21,7 +39,11 @@ static void input_listener(Node *n,const char *key) {
         n->commit=web_target && n->event==CHANGE;
         n->event=CHANGE;
     }
-    if (n->event==CHANGE && n->tag && eq(n->tag,"select")) n->event=INPUT;
+    if (n->event!=PRESS && n->tag && eq(n->tag,"select")) {
+        n->event=INPUT;
+        n->call=invoke_handler(INPUT,true,&n->choice_handler);
+        return;
+    }
     if (n->radio && n->event==CHANGE) {
         n->call=handler(INPUT);
         return;

@@ -139,6 +139,13 @@ static void json_encode(JsonWriter *w, const Json *value, int depth) {
     }
     char buf[32];
     switch (value ? value->kind : J_NULL) {
+#ifdef EX_PERSIST_ID
+    // save_rows copies a validated persisted record to the model. Print
+    // its IDs here, while the serializer already owns temporary storage.
+    case EX_PERSIST_ID:
+        json_quote(w, decimal(buf, value->number));
+        break;
+#endif
     case J_STRING:
         json_quote(w, value->text);
         break;

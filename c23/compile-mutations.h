@@ -128,7 +128,6 @@ static void mutation_decl(void) {
     need("as");
     need("shape");
     Type t = type();
-    bool numeric_result=declared_numeric_id;
     int index = mutation_count++;
     Mutation *m = &mutations[index];
     *m = (Mutation){.name=key, .type=t, .oracle_slot=-1, .oracle_refresh=""};
@@ -162,7 +161,7 @@ static void mutation_decl(void) {
         if(advance && take("then")) then_action[index]=name();
     }
     char *value=format("result_view(&model.replies[%d])",index);
-    bind(key,(Expr){(Type)(t | OPTIONAL),numeric_result ? optional_id(value) : value},false);
+    bind(key,(Expr){(Type)(t | OPTIONAL),numeric_id(t) ? optional_id(value) : value},false);
     if (advance) next();
 }
 static char *send_stmt(void) {

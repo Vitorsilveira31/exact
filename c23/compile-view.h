@@ -58,7 +58,7 @@ typedef struct {
     char *loaded, *resized;
     bool frame_source, frame_sandbox, pan_event;
     char *row_key, *release, *drop;
-    Type row_key_type;
+    Type row_key_type, choice, choice_handler;
     int release_mask;
     char *gesture, *dimensions[6], *submit, *media[9];
     unsigned box_edges;
@@ -739,7 +739,7 @@ static void view(int parent, int level, char *visible) {
                     Expr key = expression(0);
                     if (!end()) fail("unexpected row key syntax");
                     char *text = key.type == NUMBER ? format("decimal(%s,slot_number(%s))", buffer(), key.code) :
-                                 key.type == BOOL ? format("((%s)?\"true\":\"false\")", key.code) : as(key, STRING);
+                                 key.type == BOOL ? format("((%s)?\"true\":\"false\")", key.code) : key_text(key);
                     int root = count;
                     char *shown = format("(%s&&%d<%s)", visible, j, length);
                     view(parent, block(level), shown);
@@ -825,7 +825,7 @@ static void view(int parent, int level, char *visible) {
                 Shape *s = &shapes[element-RECORD];
                 int k = 0;
                 while (key && k < s->count && !eq(key, s->fields[k])) ++k;
-                if (key && (k == s->count || (s->types[k] != STRING && s->types[k] != NUMBER)))
+                if (key && (k == s->count || (!stored_text(s->types[k]) && s->types[k] != NUMBER)))
                     fail("key must name a scalar field");
                 int child = block(level);
                 Position first = position();
@@ -991,7 +991,7 @@ static void view(int parent, int level, char *visible) {
                     if (key && states>row_state) {
                         if (rows>EX_ROWS) fail("too many stateful record rows");
                         char *field=format("json_member(%s,\"%s\")",row.code,key);
-                        char *text=s->types[k]==STRING ? format("json_text(%s)",field) :
+                        char *text=stored_text(s->types[k]) ? format("json_text(%s)",field) :
                             format("decimal(%s,slot_number(json_num(%s)))",buffer(),field);
                         keys[j]=format("(%s?%s:NULL)",shown,text);
                     }
@@ -1339,10 +1339,9 @@ static void view(int parent, int level, char *visible) {
             char id[CAP];
             if (!decoded_bytes(n->dom_id,id) || !*id) fail("a datalist needs a literal id");
         }
-        if (eq(tag,"optgroup") && !style_value(n,"label")) fail("missing option group label");
+        check_choices(n,tag,container);
         if (eq(tag,"option")) {
-            // The option's accessible name and implicit value use the same
-            // space between the title and its second line.
+            // Both the accessible name and implicit value join lines with a space.
             int child=indent;
             for (int k=n->text!=NULL; k<2 && child>level && indent==child; ++k) {
                 need("text");

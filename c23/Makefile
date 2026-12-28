@@ -19,6 +19,7 @@ RUNTIME = viewport-segments.h tab-panels.h languages.h language-format.h languag
 build/contract: compile-splits.h compile-box.h zone-names.h
 build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
 build/contract: compile-unicode.h compile-elapsed.h
+build/contract: compile-ids.h
 build/contract: compile-control-input.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
@@ -185,6 +186,7 @@ test-compiler: build/contract
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/grapheme tests/canonical-locale.c -o build/grapheme/locale -lm
 	build/grapheme/locale ../engine/stdlib/src/language_tags.tsv
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/string_ops.py build/contract
+	python3 tests/id_types.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 tests/native_lists.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 tests/source_timeout.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 tests/web_styles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

@@ -4,7 +4,7 @@ typedef struct {
     char *values[MAX_FIELDS];
     int count;
 } Vocabulary;
-static Vocabulary vocabularies[RECORD - VOCAB];
+static Vocabulary vocabularies[ID_BASE - VOCAB];
 static int vocabulary_count;
 
 static bool has_literal(const Vocabulary *v, const char *literal) {
@@ -43,7 +43,7 @@ static Type read_vocabulary(int level) {
         while (j < v.count && eq(v.values[j], other->values[j])) ++j;
         if (j == v.count) return (Type)(VOCAB + i);
     }
-    if (vocabulary_count == RECORD - VOCAB) fail("too many string enums");
+    if (vocabulary_count == ID_BASE - VOCAB) fail("too many string enums");
     vocabularies[vocabulary_count] = v;
     return (Type)(VOCAB + vocabulary_count++);
 }
@@ -296,6 +296,7 @@ static Expr match_expression(void) {
             type=STRING;
         } else if (length_expression && count && type==STRING && value.type==NUMBER)
             value=(Expr){STRING,concat(format("decimal(%s,%s)",buffer(),value.code),"\"px\"")};
+        type=joined_id(type,value.type);
         branches[count++] = as(value, type);
         take(",");
     }

@@ -80,7 +80,7 @@ static void state_decl(void) {
         next();
         return;
     }
-    if (vocabulary(e.type)) e.type = STRING;
+    if (stored_text(e.type)) e.type = STRING;
     if (e.type > LIST && e.type!=NUMBERS && e.type!=BOOLS && e.type!=RANGE) fail("unsupported state type");
     field[states] = format("%s %s%s;",
                            e.type == STRING ? "char"
@@ -354,7 +354,7 @@ static void body(int parent) {
             }
             as(rhs, b->value.type);
             style_write(b);
-            if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || rhs.type==STRING) &&
+            if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || stored_text(rhs.type)) &&
                 !eq(rhs.code,b->value.code)) {
                 if (write_count==MAX_LINES) fail("too many state assignments");
                 action_writes[write_count++]=(ActionWrite){b,line};
@@ -482,7 +482,7 @@ static Expr binding_value(Binding *state,char **member) {
     for (int i=0;i<shape->count;++i) {
         if (!eq(*member,shape->fields[i])) continue;
         Type t=shape->types[i];
-        if (t!=STRING && t!=NUMBER && t!=BOOL) fail("expected a scalar field binding");
+        if (t!=STRING && t!=NUMBER && t!=BOOL && !id_type(t)) fail("expected a scalar field binding");
         return project(t,format("json_member(%s,\"%s\")",value.code,*member));
     }
     fail("unknown member %s.%s",shape->name,*member);
@@ -503,7 +503,20 @@ static char *binding_edit(Binding *state,const char *member,Expr edit) {
 // carries the same checked bit even when input already rendered. The
 // ordinary press API supplies an empty string and inverts the model.
 static char *const web_checked="(*value?equal(value,\"true\"):!nodes[i].checked)";
-static char *action_invocation(int event, bool direct) {
+// A single-choice menu has no editable text selection. Expose the
+// printed value in the optional InputEvent as well as the typed argument.
+static char *choice_event(void) {
+    return object_call("{.key=\"value\",.kind=J_STRING,.text=value},"
+        "{.key=\"checked\",.kind=J_BOOL},"
+        "{.key=\"selectionStart\",.kind=J_NUMBER},"
+        "{.key=\"selectionEnd\",.kind=J_NUMBER},"
+        "{.key=\"selectionDirection\",.kind=J_STRING,.text=\"none\"},"
+        "{.key=\"inputType\",.kind=J_STRING,.text=\"\"},"
+        "{.key=\"data\",.kind=J_NULL},"
+        "{.key=\"cancelable\",.kind=J_BOOL},"
+        "{.key=\"isComposing\",.kind=J_BOOL},",9);
+}
+static char *invoke_handler(int event, bool direct, Type *choice) {
     char *id = name();
     ActionCall call={find_action(id),0,""};
     if (!call.action) {
@@ -577,6 +590,15 @@ static char *action_invocation(int event, bool direct) {
         if (n==a->count || a->types[n]!=BOOL) fail("expected hover(bool)");
         args=format("%s%sequal(data,\"true\")",args,n?",":"");
         ++n;
+    } else if (choice) {
+        if (n==a->count || (a->types[n]!=STRING && !id_type(a->types[n])))
+            fail("type-handler-payload: expected a select value in '%s'",id);
+        *choice=a->types[n++];
+        args=format("%s%svalue",args,n>1?",":"");
+        if (n<a->count && input_event_type && a->types[n]==input_event_type) {
+            args=format("%s,%s",args,choice_event());
+            ++n;
+        }
     } else if (event != PRESS) {
         if (n == a->count || a->types[n] != (event == RANGE_INPUT ? NUMBER : event == CHANGE ? BOOL : STRING))
             fail("expected %s event parameter in '%s'", event == CHANGE ? "bool" : "string", id);
@@ -591,6 +613,9 @@ static char *action_invocation(int event, bool direct) {
     return format("act%td(%s);", a - actions, args);
 }
 
+static char *action_invocation(int event, bool direct) {
+    return invoke_handler(event,direct,NULL);
+}
 static char *handler(int event) {
     press_action=0;
     return action_invocation(event, true);

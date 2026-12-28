@@ -9,10 +9,10 @@
     *slot=(Json){.kind=J_STRING,.text=decimal(out,v->number)};
     return slot;
 }
-#ifdef EX_HTTP_PAYLOAD
+#if defined(EX_HTTP_PAYLOAD) || defined(EX_PERSIST_ID)
 // Rebuild a typed JSON number. Even a malformed stored value cannot
 // contribute literal JSON to the body. Reject noncanonical spellings
-// (including padded string IDs) before the action can publish a request.
+// (including padded string IDs) before a request or persisted write.
 static Json id_number_field(const char *key,const char *text) {
     double n;
     char canonical[32];

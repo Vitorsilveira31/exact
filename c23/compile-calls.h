@@ -28,13 +28,19 @@ static void callback_signature(Action *signature) {
     } while (take(","));
     need(")");
 }
+// Actions receive the printed ID, with no wire conversion. The action
+// boundary checks the entity, allowing either carrier for that entity.
+static Expr action_value(Expr value, Type target) {
+    if (same_entity(value.type,target)) value.type=target;
+    return value;
+}
 static void action_arguments(ActionCall *call, bool direct) {
     if (take(")")) return;
     do {
         int n=call->count;
         if (n==call->action->count) fail("too many arguments to '%s'",call->action->name);
         Type t=call->action->types[n];
-        char *arg=typed_argument(expression(0),t).code;
+        char *arg=typed_argument(action_value(expression(0),t),t).code;
         // Validate only values crossing the host event boundary.
         if (direct && t==NUMBER) arg=format("slot_number(%s)",arg);
         call->args=format("%s%s%s",call->args,n?",":"",arg);
@@ -97,8 +103,10 @@ static void resolve_calls(int first) {
         if (forwards[j].callee) continue;
         Action *a = find_action(forwards[j].name);
         if (!a || a->count != forwards[j].count) fail("unresolved action %s", forwards[j].name);
-        for (int k = 0; k < a->count; ++k)
-            as(forwards[j].args[k], a->types[k]);
+        for (int k = 0; k < a->count; ++k) {
+            Type target=a->types[k];
+            as(action_value(forwards[j].args[k],target),target);
+        }
         forwards[j].callee = a;
         action_link(forwards[j].caller,a);
     }

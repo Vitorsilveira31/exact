@@ -71,7 +71,7 @@ static char *field_init(const char *key, Type t) {
     if (optional) need(")");
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
-    if (string_type(t)) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
+    if (stored_text(t)) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
     if (numbers) {
         if (builder_count==256) fail("too many number arrays");
         return format("numbers_field(\"%s\",&objects[%d],%s,%d),",key,builder_count++,v,t==BOOLS);

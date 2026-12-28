@@ -588,9 +588,10 @@ static Expr call(char *id) {
         fail("sum expects a number list");
     }
     if (eq(id,"formatId")) {
-        char *v=as(expression(0),STRING);
+        Expr value=expression(0);
+        if (!id_type(value.type)) fail("type-argument: formatId expects an ID");
         need(")");
-        return (Expr){STRING,v};
+        return (Expr){STRING,value.code};
     }
     if (eq(id,"searchParam") || (oracle_entry && eq(id,"sharedFiles"))) {
         Expr entry=expression(0);
@@ -837,7 +838,7 @@ static Expr call(char *id) {
     line = f->line;
     Expr result = function_result(f->result);
     if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
-    if (vocabulary(f->result)) result.type = f->result;
+    if (vocabulary(f->result) || id_type(f->result&~OPTIONAL)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);
     if (property_path) {
         record_look = caller_reads;

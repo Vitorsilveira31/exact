@@ -129,6 +129,38 @@ int main(void) {
                         '-o', program, '-lm'], check=True)
         subprocess.run([program], check=True)
 
+    # Extend the forwarded-ID example with a select and saved state.
+    # These JSON values also come from the Rust static host's PERSIST_SLOTS.
+    (app.parent / 'app.json').write_text('{"app":{"id":"dev.exact.fixture","name":"Fixture"}}')
+    app.write_text('''type Item = { id: Id<Item,number>, value: Id<Item,number>? }
+type Shelf = { item: Item }
+fn forward(id: Id<Item>) -> string = formatId(id)
+component App:
+  state key: Id<Item,number> = parseId<Item,number>(41) persist
+  state optional: Id<Item,number>? = some(parseId<Item,number>(42)) persist
+  state selected: Item = Item(id=parseId<Item,number>(43), value=none) persist
+  state nested: Shelf = Shelf(item=Item(id=parseId<Item,number>(44), value=some(parseId<Item,number>(45)))) persist
+  state items: Item[] = [Item(id=parseId<Item,number>(46), value=some(parseId<Item,number>(47)))] persist
+  state choice: Id<Item> = parseId<Item>("041") persist
+  action choose(value: Id<Item>, event: InputEvent):
+    if formatId(value) == event.value && event.selectionDirection == "none" && event.data.isNone() && !event.checked:
+      choice = parseId<Item>(event.value)
+  view:
+    column:
+      text forward(key) testId="key"
+      text formatId(optional ?? key) testId="optional"
+      text formatId(nested.item.value ?? key) testId="nested"
+      select change=choose testId="select" value=choice aria-label="Item":
+        option "Padded" value=parseId<Item>("041")
+        option "Selected" value=selected.id
+      text formatId(choice) testId="chosen"
+''')
+    for host in ['web', 'linux', 'android']:
+        header.write_bytes(subprocess.check_output([compiler, '--target', host, app]))
+        subprocess.run([*cc, '-I', tmp, '-I', root, root / 'exact.c', root / 'tests/id_storage.c',
+                        '-o', program, '-lm'], check=True)
+        subprocess.run([program], check=True)
+
     # contract/cli/tests/it/format.rs distinguishes integer minor units
     # (up to 20 places) from fixed and localized formats (up to 100).
     for expr in ['formatDecimal(5, 20)', 'formatNumber(1, "percent", 100)',

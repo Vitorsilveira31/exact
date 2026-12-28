@@ -32,6 +32,13 @@ static bool persist_decode(Json *v, const PersistType *t, bool item) {
         return !p;
     }
 #endif
+#ifdef EX_PERSIST_ID
+    if (t->kind==EX_PERSIST_ID) {
+        if (v->kind!=J_NUMBER) return false;
+        v->kind=EX_PERSIST_ID;
+        return true;
+    }
+#endif
     if (v->kind != t->kind) return false;
     if (t->kind == J_NUMBER) return v->number >= -2147483648. && v->number <= 2147483647.;
     if (t->kind == J_BOOL) return true;
@@ -86,7 +93,11 @@ int ex_persist_load(int i, const char *bytes, int size) {
                 if (!list_push(list,p->text)) { overflow=0; return 0; }
             }
         } else *(Numbers *)s->edit = number_array(v);
-    } else if (t->kind == J_STRING) copy_text(s->edit, v->text);
+    }
+#ifdef EX_PERSIST_ID
+    else if (t->kind==EX_PERSIST_ID) decimal(s->edit,v->number);
+#endif
+    else if (t->kind == J_STRING) copy_text(s->edit, v->text);
     else if (t->kind == J_BOOL) *(int *)s->edit = v->number != 0;
     else *(double *)s->edit = v->number;
     persist_staged = true;
@@ -118,6 +129,11 @@ static void persist_encode(JsonWriter *w, const Json *v, const PersistType *t, b
         }
         json_emit(w, ']');
 #endif
+#ifdef EX_PERSIST_ID
+    } else if (t->kind==EX_PERSIST_ID && v && v->kind==J_STRING) {
+        Json id=id_number_field(NULL,v->text);
+        json_encode(w,&id,0);
+#endif
     } else json_encode(w, v, 0);
 }
 
@@ -145,6 +161,11 @@ const char *ex_persist_json(int i) {
             else json_encode(&w, &(Json){.kind = t->kind, .number = numbers->items[j]}, 0);
         }
         json_emit(&w, ']');
+#ifdef EX_PERSIST_ID
+    } else if (t->kind==EX_PERSIST_ID) {
+        Json id=id_number_field(NULL,s->live);
+        json_encode(&w,&id,0);
+#endif
     } else if (t->kind == J_STRING) json_quote(&w, s->live);
     else {
         double value = t->kind == J_BOOL ? *(const int *)s->live : *(const double *)s->live;

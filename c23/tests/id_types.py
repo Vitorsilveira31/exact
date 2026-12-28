@@ -1,0 +1,322 @@
+"""Check nominal IDs in the same Contract fragments on every model target.
+
+Run with --rust /path/to/exact to recheck the upstream type judgments.
+"""
+
+import argparse
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+IT = ROOT / 'contract/cli/tests/it'
+NOTES = ROOT / 'apps/notes'
+
+
+def replace(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f'Expected one occurrence of {old!r} in the upstream example')
+    return source.replace(old, new)
+
+
+def upstream_examples():
+    # Read the original snippets, including each fixture's syntax variant.
+    functions = (IT / 'fns.rs').read_text().split('fn forwarded_ids_still_convert_at_the_parameter_boundary()', 1)[1]
+    forwarded = functions.split('let source = r#"', 1)[1].split('"#;', 1)[0]
+    compose = (IT / 'compose.rs').read_text().split('fn nested_mixed_carrier_id_ternary_preserves_exact_coercion()', 1)[1]
+    mixed = compose.split('let source = "\\\n', 1)[1].split('\n";', 1)[0].replace('\\"', '"')
+    return forwarded, mixed
+
+
+def select_cases():
+    # LLP 1259 checks the same entity across a select's value, options and
+    # handler. Keep the complete upstream example as well as its scalar part.
+    decks = (IT / 'llp1259.rs').read_text().split('const DECKS: &str = r#"', 1)[1].split('"#;', 1)[0]
+    yield 'DECKS original', decks, None
+    scalar = decks[:decks.index('  state decks:')]
+    scalar += decks[decks.index('  action choose'):decks.index('      for d in decks')]
+    yield 'select plain strings', scalar.replace('parseId<Deck>(', '(').replace('Id<Deck>', 'string'), None
+    bound = 'value=deck change=choose'
+    for binding in [bound, 'bind=deck']:
+        choice = replace(scalar, bound, binding)
+        yield 'select ' + binding, choice, None
+        for option, rule in [
+            (' value=parseId<Deck,number>(2)', None),
+            (' value=parseId<Card>("b")', 'type-id-mismatch'),
+            (' value="b"', 'type-id-raw'),
+            ('', 'type-id-raw'),
+        ]:
+            source = replace(choice, ' value=parseId<Deck>("b")', option)
+            yield 'select ' + binding + ' option' + option, source, rule
+    for old, new in [
+        (bound, 'value=deck input=choose'),
+        ('value=deck', 'value=parseId<Deck,number>(2)'),
+        ('choose(value: Id<Deck>)', 'choose(value)'),
+    ]:
+        yield 'select ' + new, replace(scalar, old, new), None
+        yield 'DECKS ' + new, replace(decks, old, new), None
+    handler = 'choose(value: Id<Deck>):\n    deck = value'
+    event = 'choose(value: Id<Deck>, event: InputEvent):\n    deck = parseId<Deck>(event.value)'
+    yield 'select with input event', replace(scalar, handler, event), None
+    yield 'DECKS with input event', replace(decks, handler, event), None
+    yield 'DECKS numeric option', replace(decks, 'parseId<Deck>("b")', 'parseId<Deck,number>(2)'), None
+    yield 'DECKS bind', replace(decks, bound, 'bind=deck'), None
+    for binding in [bound, 'bind=deck']:
+        choice = replace(decks, bound, binding)
+        for old, new in [
+            ('option d.name value=d.id', 'option d.name value=parseId<Card>("x")'),
+            ('parseId<Deck>("m")', 'parseId<Card>("x")'),
+            ('state spare: Id<Deck>?', 'state spare: Id<Card>?'),
+        ]:
+            yield 'DECKS ' + binding + ' ' + old, replace(choice, old, new), 'type-id-mismatch'
+    # Isolate the payload from assignments in the handler body.
+    for params in ['(value: Id<Card>)', '(value: string)', '(value: Id<Deck,number>)', '']:
+        source = replace(scalar, handler, f'choose{params}:\n    deck = parseId<Deck>("x")')
+        yield 'select handler choose' + params, source, 'type-handler-payload'
+    plain = replace(scalar, 'value=deck', 'value=formatId(deck)')
+    yield 'string select with ID handler', plain, 'type-handler-payload'
+    plain = replace(plain, handler, 'choose(value: string):\n    deck = parseId<Deck>("x")')
+    yield 'string select with ID option', plain, 'type-id-raw'
+
+
+def persisted_cases(base):
+    for declaration in [
+        'key: Id<Item, number> = parseId<Item, number>(41)',
+        'key = parseId<Item, number>(41)',
+    ]:
+        source = replace(base, 'key: Id<Item, number> = parseId<Item, number>(41)', declaration + ' persist')
+        yield 'persist ' + declaration, source, None
+    for declaration, rule in [
+        ('selected: Id<Item> = parseId<Item>("041")', None),
+        ('selected = parseId<Item>("041")', None),
+        ('selected: Id<Item> = parseId<Item,number>(41)', None),
+        ('selected: Id<Item>? = none', None),
+        ('selected: Id<Item,number>? = some(parseId<Item,number>(41))', None),
+        ('selected: Item = Item(id=parseId<Item,number>(41))', None),
+        ('selected: Item[] = [Item(id=parseId<Item,number>(41))]', None),
+        ('selected: Id<Item> = "41"', 'type-state-initializer'),
+        ('selected: Id<Item,number> = "41"', 'type-state-initializer'),
+        ('selected: Id<Item,number> = parseId<Item>("41")', 'type-state-initializer'),
+        ('selected: Id<Item,number> = parseId<Note,number>(41)', 'type-state-initializer'),
+        ('selected: Id<Item>? = some(parseId<Note>("41"))', 'type-state-initializer'),
+        ('selected: Item = Item(id=41)', 'type-argument'),
+        ('selected: Item[] = [Item(id=parseId<Note>("41"))]', 'type-argument'),
+        ('selected: Item[] = [Item(id=parseId<Item>("41"))]', 'type-argument'),
+    ]:
+        source = replace(base, '  state label', '  state ' + declaration + ' persist\n  state label')
+        yield 'persist ' + declaration, source, rule
+    nested = replace(base, 'id: Id<Item, number> }',
+                     'id: Id<Item, number>, value: Id<Item,number>? }\ntype Shelf = { item: Item }')
+    nested = replace(nested, '  state label', '''  state optional: Id<Item,number>? = some(parseId<Item,number>(42)) persist
+  state selected: Item = Item(id=parseId<Item,number>(43), value=none) persist
+  state nested: Shelf = Shelf(item=Item(id=parseId<Item,number>(44), value=some(parseId<Item,number>(45)))) persist
+  state items: Item[] = [Item(id=parseId<Item,number>(46), value=some(parseId<Item,number>(47)))] persist
+  state label''')
+    nested = replace(nested, '    text label', '''    column:
+      text formatId(optional ?? key)
+      text formatId(selected.id)
+      text formatId(nested.item.id)
+      for d in items key=d.id:
+        text formatId(d.id)''')
+    yield 'nested persistent IDs', nested, None
+
+
+def cases():
+    forwarded, mixed = upstream_examples()
+    yield 'forward ID into string parameter', forwarded, None
+    yield 'nested mixed carrier conditional', mixed, None
+    base = 'type Note = { id: Id<Note> }\n' + forwarded
+
+    def expression(body):
+        return replace(base, 'forward(key)', body)
+
+    for body, rule in [
+        ('formatId(key)', None),
+        ('formatId(parseId<Item>("041"))', None),
+        ('formatId("41")', 'type-argument'),
+        ('formatId(41)', 'type-argument'),
+        ('formatId(parseId<Item>(41))', 'type-id-parse'),
+        ('formatId(parseId<Item,number>("41"))', 'type-id-parse'),
+        ('formatId(parseId<Item>(key))', 'type-id-parse'),
+        ('key', 'type-assign'),
+        ('key.toString()', 'type-argument'),
+        ('key.toUpperCase()', 'type-argument'),
+        ('key.toFixed(2)', 'type-argument'),
+        ('(key + 1).toString()', 'type-id-op'),
+        ('(key - key).toString()', 'type-id-op'),
+        ('"x" + key', 'type-id-op'),
+        ('(key < key ? "less" : "more")', 'type-id-op'),
+        ('`${key}`', 'type-template-part'),
+    ]:
+        yield body, expression(body), rule
+    for target in ['text key', 'text label testId=key']:
+        yield target, replace(base, 'text label', target), 'lower-attr-type'
+
+    for result, rule in [
+        ('id', None),
+        ('parseId<Item>("41")', None),
+        ('parseId<Note>("41")', 'type-fn-return'),
+        ('"41"', 'type-fn-return'),
+    ]:
+        source = replace(expression('formatId(forward(key))'), '-> string = print(id)', '-> Id<Item> = ' + result)
+        yield 'return Id<Item> from ' + result, source, rule
+    yield 'return ID as raw string', replace(base, '-> string = print(id)', '-> string = id'), 'type-fn-return'
+
+    # Each expression stands in the same position in a known valid example.
+    # The two booleans denote a matching entity and a numeric carrier.
+    values = [
+        ('key', True, True),
+        ('parseId<Item>("41")', True, False),
+        ('parseId<Note>("41")', False, False),
+        ('parseId<Note,number>(41)', False, True),
+        ('"41"', False, False),
+        ('41', False, True),
+    ]
+    optional = replace(base, '  state label', '  state available: Id<Item,number>? = none\n  state label')
+    row = replace(base, 'id: Id<Item, number> }', 'id: Id<Item, number>, other: Id<Item,number>? }')
+    row = replace(row, '  action run:', '  derive row = Item(id=key, other=some(key))\n  action run:')
+    for value, same, numeric in values:
+        compare = None if same else 'type-id-mismatch' if value.startswith('parseId') else 'type-id-raw'
+        for predicate in ['key == ' + value, value + ' != key']:
+            yield predicate, expression('(' + predicate + ' ? "yes" : "no")'), compare
+        for site, fragment, source in [
+            ('conditional', 'true ? key : ', base),
+            ('state fallback', 'available ?? ', optional),
+            ('field fallback', 'row.other ?? ', row),
+        ]:
+            body = replace(source, 'forward(key)', 'formatId(' + fragment + value + ')')
+            yield site + ' with ' + value, body, None if same else 'type-branches'
+        if value != 'key':
+            initial = replace(base, 'parseId<Item, number>(41)', value)
+            yield 'numeric initializer ' + value, initial, None if same and numeric else 'type-state-initializer'
+            initial = replace(base, '  state label', '  state other: Id<Item> = ' + value + '\n  state label')
+            yield 'string initializer ' + value, initial, None if same else 'type-state-initializer'
+        for carrier in ['number', 'string']:
+            site = f'Id<Item, {carrier}>'
+            suffix = f' {site} from {value}'
+            allowed = same and (numeric or carrier == 'string')
+            fn = 'forward' if carrier == 'number' else 'print'
+            yield 'function' + suffix, expression(f'{fn}({value})'), None if allowed else 'type-argument'
+            shape = replace(base, 'id: Id<Item, number> }', f'id: {site} }}')
+            constructor = replace(shape, 'forward(key)', f'formatId(Item(id={value}).id)')
+            yield 'record' + suffix, constructor, None if allowed else 'type-argument'
+            state = replace(base, '  state label', f'  state selected: {site} = parseId<Item,number>(7)\n  state label')
+            update = replace(state, 'label = forward(key)', 'selected = ' + value)
+            yield 'state' + suffix, update, None if allowed else 'type-assign'
+            maybe = replace(state, ' = parseId<Item,number>(7)', '? = none')
+            update = replace(maybe, 'label = forward(key)', f'selected = some({value})')
+            yield 'optional state' + suffix, update, None if allowed else 'type-assign'
+            shape = replace(shape, f'id: {site} }}', f'id: {site}? }}')
+            constructor = replace(shape, 'forward(key)', f'formatId(Item(id=some({value})).id ?? key)')
+            yield 'optional field' + suffix, constructor, None if allowed else 'type-argument'
+            # Rust allows either carrier of the same entity for action arguments.
+            handler = replace(base, 'action run:', f'action run(value: {site}):')
+            handler = replace(handler, 'forward(key)', 'formatId(value)')
+            handler = replace(handler, 'text label', f'button "Pick" press=run({value})')
+            yield 'press' + suffix, handler, None if same else 'type-argument'
+            action = replace(base, '  action run:', f'  action pick(value: {site}):\n    label = formatId(value)\n  action run:')
+            action = replace(action, 'label = forward(key)', f'pick({value})')
+            yield 'action' + suffix, action, None if same else 'type-argument'
+            declaration = f'''source save(id: {site}) -> Item:
+  url "https://requests.example/write"
+  method "POST"
+  body json
+'''
+            source = replace(base, 'component App:', declaration + 'component App:')
+            write = replace(source, '  action run:', '  mutation saved as shape Item\n  action run:')
+            write = replace(write, 'label = forward(key)', f'send saved = save({value})')
+            yield 'send' + suffix, write, None if allowed else 'type-source-declared'
+            read = replace(source, '  action run:', f'  resource result = save({value}) as shape Item else empty()\n  action run:')
+            read = replace(read, 'forward(key)', 'formatId(result.id)')
+            yield 'read' + suffix, read, None if allowed else 'type-source-declared'
+
+    # A source result declaration is exact even if a parameter would widen.
+    for result in ['Id<Item,number>', 'Id<Item>', 'Id<Note>', 'string']:
+        source = replace(base, 'component App:', '''source load() -> Id<Item,number>:
+  url "https://requests.example/load"
+component App:''')
+        source = replace(source, '  action run:', f'  resource result = load() as shape {result} else empty()\n  action run:')
+        source = replace(source, 'forward(key)', 'result' if result == 'string' else 'formatId(result)')
+        yield 'result shape ' + result, source, None if result == 'Id<Item,number>' else 'type-source-declared'
+
+    for argument in ['true ? key : parseId<Item>("41")', 'some(key) ?? parseId<Item>("41")']:
+        yield 'widened ' + argument, expression(f'forward({argument})'), 'type-argument'
+
+    yield from select_cases()
+    yield from persisted_cases(base)
+    for carrier, value in [('number', 'parseId<Item,number>(41)'), ('string', 'parseId<Item>("041")')]:
+        shape = replace(base, 'id: Id<Item, number> }', f'id: Id<Item,{carrier}> }}')
+        rows = replace(shape, '  state label', f'  state selected: Item[] = [Item(id={value})]\n  state label')
+        for key in ['d.id', 'formatId(d.id)', 'd']:
+            loop = f'column:\n      for d in selected key={key}:\n        text formatId(d.id)'
+            yield f'{carrier} key {key}', replace(rows, 'text label', loop), 'type-each-key' if key == 'd' else None
+
+    notes = (NOTES / 'app.contract').read_text()
+    yield 'Notes original', notes, None
+    for old, new, rule in [
+        ('loadedTitle = detail.id == openId', 'loadedTitle = detail.id == "1"', 'type-id-raw'),
+        ('parseId<Note, string>(top(nav).params.id)', 'parseId<Task>(top(nav).params.id)', 'type-id-mismatch'),
+        ('open(n.id)', 'open("1")', 'type-argument'),
+        ('send saved = rename(openId, title)', 'send saved = rename(detail.id, title)', None),
+        ('send saved = rename(openId, title)', 'send saved = rename(openId, detail.id)', 'type-source-declared'),
+        ('send saved = rename(openId, title)', 'send saved = rename(parseId<Task>("41"), title)', 'type-source-declared'),
+    ]:
+        yield 'Notes ' + new, replace(notes, old, new), rule
+
+
+def check(args, directory):
+    notes = directory / 'notes'
+    (notes / 'data').mkdir(parents=True)
+    for file in ['app.json', 'app.forma', 'data/notes.json']:
+        shutil.copyfile(NOTES / file, notes / file)
+    accepted = refused = 0
+    failures = []
+    for name, source, rule in cases():
+        work = notes if name.startswith('Notes ') else directory
+        (work / 'app.contract').write_text(source)
+        if args.rust:
+            proc = subprocess.run([args.rust, 'check', 'app.contract'], cwd=work, text=True, capture_output=True)
+            if proc.returncode != int(bool(rule)) or (rule and f'[{rule}]' not in proc.stdout + proc.stderr):
+                raise AssertionError(f'Rust changed for {name} (expected {rule or "pass"})\n{proc.stdout}{proc.stderr}')
+        failed = []
+        for target in ['web', 'linux', 'android']:
+            proc = subprocess.run([args.compiler, '--target', target, 'app.contract'], cwd=work,
+                                  text=True, capture_output=True)
+            if proc.returncode == 0 and proc.stdout:
+                actual = 'accepted'
+            elif proc.returncode == 1 and 'app.contract:' in proc.stderr:
+                # A parser failure or an unsupported feature does not count
+                # as evidence that a bad ID was refused for a type reason.
+                detail = proc.stderr.split(':', 2)[-1]
+                if rule and not re.search(r'\b(?:type|Id|IDs?|interpolate)\b', detail):
+                    raise AssertionError(f'Unrelated refusal in {target} {name}: {detail}')
+                actual = 'refused'
+            else:
+                raise AssertionError(f'Unexpected {target} compiler exit for {name}: {proc.returncode}\n{proc.stderr}')
+            if (actual == 'refused') != bool(rule):
+                failed.append(target)
+                reason = proc.stderr.strip() or 'accepted'
+        if failed:
+            failures.append(f'{name}: {",".join(failed)} {reason} (Rust {rule or "accepted"})')
+        if rule:
+            refused += 1
+        else:
+            accepted += 1
+    print(f'ID checks on Web, Linux and Android: {accepted} positive and {refused} negative cases')
+    if failures:
+        raise SystemExit('\n'.join(failures) + f'\n{len(failures)} mismatches')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('compiler', type=Path)
+    parser.add_argument('--rust', type=Path)
+    args = parser.parse_args()
+    args.compiler = args.compiler.resolve()
+    if args.rust:
+        args.rust = args.rust.resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        check(args, Path(tmp))

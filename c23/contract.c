@@ -163,9 +163,9 @@ static int block(int parent) {
 typedef enum {
     NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
     WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, MOUSE, VOCAB,
-    RECORD = 128, ARRAY = 256, OPTIONAL = 512,
-    OPEN_VALUE = 1024, OPEN_OPTION = OPEN_VALUE | OPTIONAL,
-    MATRIX=2048, TEXT_ROWS, NUMBER_CUBE, NUMBER_OPTIONS
+    ID_BASE=128, RECORD=2048, ARRAY=2*RECORD, OPTIONAL=2*ARRAY,
+    OPEN_VALUE=2*OPTIONAL, OPEN_OPTION=OPEN_VALUE | OPTIONAL,
+    MATRIX=2*OPEN_VALUE, TEXT_ROWS, NUMBER_CUBE, NUMBER_OPTIONS
 } Type;
 typedef struct {
     Type type;
@@ -175,9 +175,10 @@ static const char *types[] = {"double", "int", "const char *", "const List *",
                               "const Visit *", "const NavStack *", "const NavStack *", "const NavStack *",
                               "const DeviceEvent *", "const DeviceEvent *", "double", "const Words *",
                               "const Json *", NULL, "const NavStack *", "Numbers", "Numbers", "const DeviceEvent *"};
-static bool vocabulary(Type t) { return t >= VOCAB && t < RECORD; }
+static bool vocabulary(Type t) { return t >= VOCAB && t < ID_BASE; }
 static bool string_type(Type t) { return t == STRING || vocabulary(t); }
-static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[vocabulary(t) ? STRING : t]; }
+#include "compile-ids.h"
+static const char *ctype_name(Type t) { return t >= RECORD ? "const Json *" : types[stored_text(t) ? STRING : t]; }
 static Type inline_vocabulary(void);
 static bool accepts_literal(Type, Expr);
 static Type record_type(void);
@@ -186,12 +187,9 @@ static bool open_number_list;
 static bool declared_flags;
 static bool terminal_surface, entry_shape, sheet_app, caltrain;
 static char *string(void);
-static bool declared_numeric_id;
-static Type id_carrier(void);
 static Type type(void) {
     declared_limit = 0;
     declared_flags = false;
-    declared_numeric_id = false;
     if (caltrain && take("enum")) {
         need("<"); do {string();}while(take(",")); need(">"); return STRING;
     }
@@ -204,10 +202,7 @@ static Type type(void) {
         if (v==NUMBER && take("[]")) return NUMBER_OPTIONS;
         return (Type)(OPTIONAL | v);
     }
-    if (take("Id")) {
-        declared_numeric_id = id_carrier()==NUMBER;
-        return STRING;
-    }
+    if (take("Id")) return read_id();
     if (take("action")) return CALLBACK;
     if(!entry_shape && take("Entry")) {need("[");need("]");return STACK;}
     if (take("number")) {
@@ -257,6 +252,10 @@ static Expr project(Type, char *);
 static void constrain_option(Expr value, Type type);
 static char *as(Expr e, Type t) {
     if ((t & OPTIONAL) && e.type == OPTIONAL && eq(e.code, "NULL")) return e.code;
+    if (id_type(t&~OPTIONAL) || id_type(e.type&~OPTIONAL)) {
+        check_id(e.type,t);
+        return e.code;
+    }
     if (t == STRING && vocabulary(e.type)) return e.code;
     if (vocabulary(t) && accepts_literal(t, e)) return e.code;
     if (e.type != t)
@@ -280,7 +279,7 @@ static Expr typed_argument(Expr e, Type t) {
         return project(t, e.code);
     }
     as(e, t);
-    if (vocabulary(t) || (t & OPTIONAL)) e.type = t;
+    if (vocabulary(t) || id_type(t) || (t & OPTIONAL)) e.type = t;
     return e;
 }
 typedef struct {
@@ -531,7 +530,7 @@ static Expr primary(void) {
             val.code = format("train_option(&objects[%d].root,%s)", builder_count++, val.code);
         } else if (val.type < RECORD) {
             if (builder_count == 256) fail("too many options");
-            const char *tag = string_type(val.type) ? "J_STRING,.text" :
+            const char *tag = stored_text(val.type) ? "J_STRING,.text" :
                               val.type == NUMBER ? "J_NUMBER,.number" :
                               val.type == BOOL ? "J_BOOL,.number" : NULL;
             if (!tag) fail("expected a scalar or record option");
@@ -647,12 +646,13 @@ static Expr atom(void) {
             while (j < s->count && !eq(key, s->fields[j])) ++j;
             if (j == s->count) fail("unknown member %s.%s", s->name, key);
             x = (Expr){s->types[j] | OPTIONAL, format("json_member(%s,\"%s\")", x.code, key)};
-            if (s->numeric_id[j]) x.code=optional_id(x.code);
+            if (numeric_id(x.type)) x.code=optional_id(x.code);
             continue;
         }
         // Keyed visit filters bind against each live entry in the view.
         if (x.type==STACK && !strncmp(p,".filter",7)) break;
         if (!take(".")) break;
+        if (id_type(x.type)) fail("type-id-op: format the ID before using string methods");
         if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) {
             bool some=take("isSome");
@@ -1021,6 +1021,8 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             x=typed_empty(x,y.type);
             y=typed_empty(y,x.type);
         }
+        if (id_type(x.type&~OPTIONAL) || id_type(y.type&~OPTIONAL))
+            id_operands(&x,&y,rank==3);
         char *a = x.code, *b = as(y, x.type);
         if (rank==3 && x.type==LIST) {
             x=(Expr){BOOL,format("(%sstrings_equal(%s,%s))",eq(op,"!=") ? "!" : "",a,b)};
@@ -1063,6 +1065,7 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if (!(x.type&OPTIONAL)) fail("expected an optional value before ??");
         Type t=x.type&~OPTIONAL;
         Expr fallback=expression(0);
+        t=joined_id(t,fallback.type);
         x=(Expr){t,format("(%s?%s:%s)",x.code,project(t,x.code).code,as(fallback,t))};
     } else if (!prec && take("?")) {
         as(x, BOOL);
@@ -1082,7 +1085,8 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if(no.type==OPTIONAL && yes.type==STRING)no=(Expr){STRING,"\"\""};
         if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
         if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
-        x = (Expr){yes.type, format("(%s?%s:%s)", x.code, yes.code, as(no, yes.type))};
+        Type result=joined_id(yes.type,no.type);
+        x = (Expr){result, format("(%s?%s:%s)", x.code, yes.code, as(no,result))};
         if (reading_mode && x.type==STRING) {
             if (mode_count==MAX_LINES) fail("too many mode choices");
             mode_choices[mode_count++]=(ModeChoice){x.code,yes.code,no.code};
@@ -1125,7 +1129,7 @@ static char *assign(char *lhs, Expr rhs) {
     if (rhs.type == NUMBER) return format("%s=slot_number(%s);", lhs, rhs.code);
     if (rhs.type == RANGE) return format("%s=range_count(%s);", lhs, rhs.code);
     if (rhs.type == LIST) return format("%s=*(%s);", lhs, rhs.code);
-    return string_type(rhs.type) ? format("copy_text(%s,%s);", lhs, rhs.code)
+    return stored_text(rhs.type) ? format("copy_text(%s,%s);", lhs, rhs.code)
                               : format("%s=%s;", lhs, rhs.code);
 }
 static bool targets;

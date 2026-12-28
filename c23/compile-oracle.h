@@ -26,7 +26,7 @@ static char *oracle_shape(Type t, bool flags, int depth) {
     if (t==OPEN_VALUE) return ".kind=O_OPEN";
     if (t==NUMBER) return ".kind=J_NUMBER";
     if (t==BOOL) return ".kind=J_BOOL";
-    if (t==STRING) return ".kind=J_STRING";
+    if (t==STRING || (id_type(t) && !numeric_id(t))) return ".kind=J_STRING";
     if (vocabulary(t)) {
         Vocabulary *v=&vocabularies[t-VOCAB];
         char *values="";
@@ -37,7 +37,7 @@ static char *oracle_shape(Type t, bool flags, int depth) {
     Shape *s=&shapes[t-RECORD];
     char *fields="";
     for (int i=0;i<s->count;++i) {
-        if (s->numeric_id[i]) fail("numeric IDs unsupported in test sources");
+        if (numeric_id(s->types[i])) fail("numeric IDs unsupported in test sources");
         fields=format("%s{.key=\"%s\",%s},",fields,s->fields[i],
                       oracle_shape(s->types[i],s->flags[i],depth+1));
     }

@@ -148,7 +148,7 @@ static Expr route_path(void) {
             if (count) fail("path parameters must precede query arguments");
             p=start;
             Expr value=expression(0);
-            char *arg=value.type==NUMBER ? format("decimal(%s,%s)",buffer(),value.code) : as(value,STRING);
+            char *arg=value.type==NUMBER ? format("decimal(%s,%s)",buffer(),value.code) : key_text(value);
             args=format("%s%s,",args,arg);
         }
     }

@@ -605,7 +605,7 @@ static void attrs(Node *n) {
                 n->commit=web_target;
                 n->call=binding_edit(state,member,(Expr){BOOL,web_target ? web_checked : format("!(%s)",value.code)});
             } else if (n->kind==EX_INPUT || (n->tag && eq(n->tag,"select"))) {
-                n->text=as(value,STRING);
+                n->text=n->kind==EX_INPUT ? as(value,STRING) : choice_value(n,value);
                 n->bound_value=state->name;
                 n->event=INPUT;
                 n->call=binding_edit(state,member,(Expr){STRING,"value"});
@@ -1055,11 +1055,12 @@ static void attrs(Node *n) {
                 space();
                 collect_video_literal();
                 if (!strncmp(p,"\"https://",9)) has_remote=true;
-                n->option = as(atom(), STRING);
+                n->option = choice_value(n,atom());
                 continue;
             }
             if (n->kind != EX_INPUT && !(n->tag && eq(n->tag,"select"))) fail("expected input or select");
-            n->text = as(look_expression(&n->value_reads,false), STRING);
+            Expr value=look_expression(&n->value_reads,false);
+            n->text=n->kind==EX_INPUT ? as(value,STRING) : choice_value(n,value);
         } else if (eq(k, "type")) {
             if (n->kind != EX_INPUT) fail("type requires input");
             space();

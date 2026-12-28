@@ -236,8 +236,21 @@ The [ID and number tests](tests/string_ops.py) check `Id<T>`,
 records and optional projections. A required numeric ID starts at zero.
 The tests also check numeric GET replies, a JSON POST with an unquoted ID,
 rejection of a nonfinite value and a numeric mutation reply. C23 keeps
-canonical text internally.
-It still needs stricter type checks for IDs of different entities.
+canonical text internally. The [saved ID checks](tests/id_storage.c)
+verify both directions of the JSON conversion for numbers, padded strings,
+optional values, nested records and lists of records. They also exercise a
+selection with an `InputEvent` in each generated model.
+
+The [ID type checks](tests/id_types.py) start from the upstream function,
+conditional and select cases and the original Notes source. The Rust CLI
+accepted 79 and refused 165 of the 244 inputs. All three C23 targets made
+the same decisions. The checks distinguish entities, carriers and plain
+values in comparisons, function calls, actions, optionals, record fields,
+selects, requests and responses. They compare acceptance and rejection,
+without requiring identical diagnostic text. Recheck with
+`python3 tests/id_types.py build/contract --rust "$RUST_EXACT"` from
+`c23`. Direct lists of IDs such as `Id<Item>[]` still need support.
+
 `formatDecimal` accepts up to 20 places. `toFixed` and `formatNumber`
 accept up to 100.
 

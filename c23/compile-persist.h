@@ -54,6 +54,7 @@ static void persistence_config(void) {
     }
     persisted_count = n;
     if (n) printf("#define EX_PERSIST %d\n", n);
+    if (n && numeric_ids) puts("#define EX_PERSIST_ID (J_ARRAY+1)");
 }
 
 // Emit the same shape recursively for name checks and tuple conversion.
@@ -65,12 +66,13 @@ static char *persist_type(const char *name, Type t, int bound, bool flags, int l
     if (base == LIST || base == NUMBERS || (t & ARRAY)) {
         if (!bound) bound = t & ARRAY ? -1 : EX_ROWS;
     } else bound = 0;
-    bool text = string_type(base) || base == LIST;
+    bool text = stored_text(base) || base == LIST;
     bool boolean = base == BOOL || (base == NUMBERS && flags);
     bool record = base >= RECORD;
     if (!text && !boolean && !record && base != NUMBER && base != NUMBERS)
         fail("unsupported persistent field '%s'", name);
-    const char *kind = text ? "J_STRING" : boolean ? "J_BOOL" : record ? "J_OBJECT" : "J_NUMBER";
+    const char *kind = numeric_id(base) ? "EX_PERSIST_ID" :
+                       text ? "J_STRING" : boolean ? "J_BOOL" : record ? "J_OBJECT" : "J_NUMBER";
     printf("{\"%s\",%s,%d,%d,", name, kind, bound, !!(t & OPTIONAL));
     if (vocabulary(base)) {
         Vocabulary *v = &vocabularies[base - VOCAB];
@@ -81,7 +83,7 @@ static char *persist_type(const char *name, Type t, int bound, bool flags, int l
     char *shape = format("%s%s", t & OPTIONAL ? "?" : "", bound ? "*" : "");
     if (!record) {
         printf("NULL}");
-        return format("%s%s", shape, text ? "s" : boolean ? "b" : "n");
+        return format("%s%s", shape, text && !numeric_id(base) ? "s" : boolean ? "b" : "n");
     }
     Shape *s = &shapes[base - RECORD];
     printf("(const PersistType[]){");
