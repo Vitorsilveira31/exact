@@ -52,6 +52,7 @@ final class ModernFixture {
     static void starter(View root) {
         layout(root);
         assertEquals("starter", root.getTag());
+        assertEquals("starter", Main.testId(root));
         assertEquals("0 actions", label(root, "starter-count"));
         assertTrue(displayed(root, "A new workspace").isAccessibilityHeading());
         assertEquals("Add an action", get(root, "starter-icon").getContentDescription());
@@ -210,6 +211,7 @@ final class ModernFixture {
     static void product(View root) {
         layout(root);
         ViewGroup panel = (ViewGroup)get(root, "panel");
+        assertEquals("", Main.testId(panel));
         assertEquals("Busy", panel.getStateDescription());
         assertTrue(displayed(root, "Details").isSelected());
         displayed(panel, "A waxed canvas tote.");
@@ -230,10 +232,26 @@ final class ModernFixture {
         click(root, "Reload");
         assertNull(panel.getStateDescription());
         ViewGroup row = (ViewGroup)((ViewGroup)root).getChildAt(2);
+        ProgressBar reviews = (ProgressBar)row.getChildAt(0);
         ProgressBar upload = (ProgressBar)row.getChildAt(1);
+        assertTrue(reviews.isIndeterminate());
+        assertFalse(upload.isIndeterminate());
+        assertEquals("Loading reviews", reviews.getContentDescription());
+        assertEquals("Upload", upload.getContentDescription());
+        assertEquals(ProgressBar.class.getName(), reviews.createAccessibilityNodeInfo().getClassName());
+        assertEquals(ProgressBar.class.getName(), upload.createAccessibilityNodeInfo().getClassName());
+        assertNull(reviews.createAccessibilityNodeInfo().getRangeInfo());
+        assertEquals(reviews.getIndeterminateTintList().getDefaultColor(), upload.getProgressTintList().getDefaultColor());
+        var initial = upload.createAccessibilityNodeInfo().getRangeInfo();
+        assertNotNull(initial);
+        assertEquals(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT, initial.getType());
+        assertEquals(0f, initial.getMin(), 0f);
+        assertEquals(100f, initial.getMax(), 0f);
+        assertEquals(40f, initial.getCurrent(), .001f);
         assertEquals(.4f, (float)upload.getProgress() / upload.getMax(), .001f);
         click(root, "Upload more");
         assertEquals(.8f, (float)upload.getProgress() / upload.getMax(), .001f);
+        assertEquals(80f, upload.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), .001f);
         displayed(root, "Return policy");
         click(root, "Hide promo");
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,

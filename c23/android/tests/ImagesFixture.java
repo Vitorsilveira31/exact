@@ -156,7 +156,7 @@ final class ImagesFixture implements Streams.Factory {
         assertEquals(1, fast.get());
         assertEquals(1, shared.get());
         displayed(root, "Bundled image loaded");
-        displayed(root, "Remote image: HTTP 503");
+        displayed(root, "Remote image: error");
         tap(root, "retire");
         assertNull(root.findViewWithTag("photo-0"));
         assertNull(root.findViewWithTag("photo-11"));

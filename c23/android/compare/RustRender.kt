@@ -48,12 +48,14 @@ class RustRender {
         }
         val vectors = ExactVectorRenderer(activity.assets)
         val theme = ExactThemeState()
+        val palette = theme.initFrom(activity)
         val plan = planFile.readBytes()
         val handle = Native.createWithKept(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
             windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer)
         check(handle != 0L) { "JNI boot rejected" }
         var fields: ExactFieldHost? = null
         try {
+            theme.bootSession(handle, palette)
             lateinit var canvas: ExactCanvasView
             val settlements = ArrayDeque<() -> Unit>()
             canvas = ExactCanvasView(activity, scene, measurer, images, vectors, theme,
@@ -151,6 +153,35 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "product-tabs") {
+                fun control(title: String): SceneNode {
+                    val label = scene.nodes.values.single { it.text == title }
+                    return generateSequence(label) { scene.nodes[it.parentId] }.first { it.isPressable }
+                }
+                fun activate(title: String, phase: String, expected: String) {
+                    val button = control(title)
+                    check(Native.press(handle, scene.revision, button.id, button.generation, SystemClock.uptimeMillis()))
+                    capture(phase, expected)
+                }
+                fun upload() = scene.nodes.values.single { it.kind == KIND_PROGRESS && it.isAxValued }.axValue
+                capture("initial", "A waxed canvas tote.")
+                check(control("Details").isAxSelected && control("All").isAxChecked)
+                check(upload() == AX_VALUE_MAX * 4 / 10)
+                activate("Reviews", "reviews", "4.8 from 210 reviews.")
+                activate("Stock", "stock", "12 in stock.")
+                check(control("Stock").isAxSelected && !control("Reviews").isAxSelected)
+                activate("Open", "filtered", "Open")
+                check(control("Open").isAxChecked && !control("All").isAxChecked)
+                activate("Sort by price", "sorted", "Sort by price")
+                check(control("Sort by price").isAxPressed)
+                activate("Reload", "reloaded", "Reload")
+                activate("Upload more", "uploaded", "Upload more")
+                check(upload() == AX_VALUE_MAX * 8 / 10)
+                activate("Hide promo", "hidden", "Free shipping this week")
+                activate("Delete item", "confirm", "This cannot be undone.")
+                activate("Cancel", "cancelled", "12 in stock.")
+                activate("Delete item", "reopened", "Delete")
+                activate("Delete", "dismissed", "12 in stock.")
             } else if (APP == "apple-text") {
                 capture("initial", "Product details")
             } else if (APP == "forma-starter") {
@@ -159,6 +190,40 @@ class RustRender {
                 press("starter-secondary"); capture("secondary", "2 actions")
                 press("starter-tertiary"); capture("tertiary", "3 actions")
                 press("starter-icon"); capture("icon", "4 actions")
+            } else if (APP == "apple-appearance") {
+                fun node(tag: String) = scene.nodes.values.single { it.testId == tag }
+                fun scrollSection(phase: String) {
+                    val heading = scene.nodes.values.single { it.text == "Peaks" }
+                    val list = generateSequence(heading) { scene.nodes[it.parentId] }
+                        .first { it.maxScrollY > 0f }
+                    check(list.moveScroll(0f, 104f))
+                    canvas.scrolledLocally(list)
+                    check(Native.scroll(handle, list.id, list.scrollY, SystemClock.uptimeMillis()))
+                    // The Android canvas moves this non-virtualized list locally.
+                    // The scroll report does not move the heading independently.
+                    capture(phase, "Peak", changed = false)
+                    check(list.moveScroll(0f, 0f))
+                    canvas.scrolledLocally(list)
+                    check(Native.scroll(handle, list.id, list.scrollY, SystemClock.uptimeMillis()))
+                    syncScene("restore-$phase", changed = false)
+                }
+                capture("initial", "0")
+                scrollSection("sticky")
+                check(node("faded").opacity == 0f)
+                check(node("inherited-none").isPointerNone)
+                check(node("styled-disabled").isDisabled)
+                press("transparent-hit"); capture("transparent-hit", "1")
+                press("restored"); capture("restored", "2")
+                press("toggle-disabled"); capture("enabled", "2")
+                check(!node("styled-disabled").isDisabled)
+                press("styled-disabled"); capture("styled", "3")
+                press("advance"); capture("half", "3")
+                check(node("faded").opacity == 0.5f)
+                scrollSection("static")
+                press("advance"); capture("opaque", "3")
+                check(node("faded").opacity == 1f)
+                press("toggle-disabled"); capture("disabled", "3")
+                check(node("styled-disabled").isDisabled)
             } else if (APP == "apple-vectors") {
                 capture("initial", "Ready")
                 press("icon-button"); capture("pressed", "Pressed")

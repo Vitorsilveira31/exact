@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 94 states from eleven apps matched in Robolectric.
+On Android, 116 states from thirteen apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -36,7 +36,7 @@ listed below. See the [Linux limits](desktop/README.md#remaining-linux-compariso
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 26 | 13 |
-| Android (Robolectric) | 39 | 11 | 28 |
+| Android (Robolectric) | 39 | 13 | 26 |
 
 | App | Checks |
 | --- | --- |
@@ -1420,6 +1420,8 @@ the plans in the original ARM64 APKs byte for byte.
 | hello | 1/1 | Opening screen |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 6/6 | Initial, Keep, Remove, Cancel, guarded dismissal and resized sheet closure |
+| apple-appearance | 10/10 | Pointer overrides, disabled, half and full opacity, two list scrolls |
+| product-tabs | 12/12 | Tab changes, radio selection, sorting, reload, progress, promo and inline alert |
 | notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
 | apple-gestures | 24/24 | Swipe, drawer, reorder, cross-list drag, reset, photo pan, double tap, hold, height changes, sheet and remount |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
@@ -1429,7 +1431,7 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 34,764,960 pixels, label counts and test ID counts matched.
+All 42,901,440 pixels, label counts and test ID counts matched.
 Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
@@ -1448,9 +1450,8 @@ It excludes open dialogs, the software keyboard, system bars, hardware,
 device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
 with controlled inputs and have no Rust dependency.
-Koma requires head metadata. A Product Tabs probe showed different colors,
-controls and panel ID. Its Kotlin setup also lacked the progress renderer.
-Neither app contributes to the totals.
+Koma requires head metadata and remains outside the comparison.
+See the [Android setup](android/compare/README.md) for palette selection and animation timing.
 
 ## Remaining Web references
 

@@ -37,7 +37,7 @@ run_widget_test() {
         extra=:$ZXING
     fi
     # Native font metrics are needed for the Forma button heights and icon bounds.
-    case "$1" in apple-text|apple-vectors|apple-images|forma-starter|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
+    case "$1" in apple-text|apple-vectors|apple-images|forma-starter|product-tabs|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
     mkdir -p "$dir" || return 1
     if [[ "$1" = editor || "$1" = editor-multiline ]]; then
         args=()

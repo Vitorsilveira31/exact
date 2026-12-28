@@ -47,6 +47,24 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static dev.exact.c23.Native.decode;
 
 public final class Main extends Activity {
+    // findViewWithTag supports a DOM id as a fallback for commands and
+    // navigation. Keep that lookup distinct from an authored testId.
+    private static final int DOM_FALLBACK = 0x7f010001;
+
+    private static void bindTag(View view, int node, boolean shown) {
+        String id = shown ? decode(Native.id(node)) : "";
+        boolean fallback = shown && id.isEmpty();
+        if (fallback) id = decode(Native.domId(node));
+        view.setTag(id.isEmpty() ? null : id);
+        if (fallback && !id.isEmpty()) view.setTag(DOM_FALLBACK, Boolean.TRUE);
+        else if (view.getTag(DOM_FALLBACK) != null) view.setTag(DOM_FALLBACK, null);
+    }
+
+    static String testId(View view) {
+        Object id = view.getTag();
+        return id == null || view.getTag(DOM_FALLBACK) != null ? "" : id.toString();
+    }
+
     private View[] views;
     private Material material;
     private Forma forma;
@@ -309,7 +327,10 @@ public final class Main extends Activity {
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
             if (gestures != null) gestures.attach(i, view);
-            else if (parent >= 0 && Native.listRows(parent) != 0) material.listRow(view);
+            else if (parent >= 0 && views[parent] instanceof Surfaces.InsetGroup)
+                ((Surfaces.InsetGroup)views[parent]).attach(i, view);
+            else if (parent >= 0 && Native.listRows(parent) != 0 && !(view instanceof Surfaces.InsetGroup))
+                material.listRow(view);
             if (view instanceof TextView && Native.tabular(i) != 0)
                 ((TextView) view).setFontFeatureSettings("'tnum'");
             int pad = dp(Native.padding(i));
@@ -416,7 +437,7 @@ public final class Main extends Activity {
                         && !(view instanceof Material.Caption)) height = MATCH_PARENT;
                 if ("stretch".equals(forma.prop(i, "align-self")) && row) height = MATCH_PARENT;
                 if (container instanceof RadioGroup) {
-                    boolean fixed = book != null && Native.width(i) > 0;
+                    boolean fixed = (book != null || forma.simpleColors) && Native.width(i) > 0;
                     container.addView(view, new RadioGroup.LayoutParams(fixed ? w : WRAP_CONTENT,
                             Native.height(i) > 0 ? height : WRAP_CONTENT, fixed ? 0 : 1));
                 } else if (container instanceof Material.TopBar && Native.heading(i) != 0) {
@@ -850,14 +871,15 @@ public final class Main extends Activity {
                 if (Native.parent(i) >= 0 && "scroll".equals(decode(Native.tag(i))))
                     return new Orientation.Scroller(this);
                 if ("select".equals(decode(Native.tag(i)))) return new Spinner(this);
-                if ("progress".equals(decode(Native.tag(i)))) return material.progress();
                 if (!sdui && "header".equals(decode(Native.tag(i)))) return material.new TopBar(this::up);
-                if ("tablist".equals(decode(Native.role(i)))) return material.new NavigationBar();
+                if ("tablist".equals(decode(Native.role(i))) && (!forma.simpleColors || Native.height(i) <= 0))
+                    return material.new NavigationBar();
                 boolean segments = "radiogroup".equals(decode(Native.role(i)));
                 LinearLayout box = segments ? new RadioGroup(this)
-                        : Native.kind(i) == Native.ROW && forma.simpleColors ? material.new Row()
+                        : Native.kind(i) == Native.ROW && forma.simpleColors ? material.new Row(forma.has(i, "opacity"))
+                        : forma.simpleColors && forma.has(i, "opacity") ? material.new Layer()
                         : new LinearLayout(this);
-                if (segments) box.setMeasureWithLargestChildEnabled(true);
+                if (segments && !forma.simpleColors) box.setMeasureWithLargestChildEnabled(true);
                 box.setOrientation(Native.kind(i) == Native.ROW
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
@@ -929,8 +951,9 @@ public final class Main extends Activity {
                     }
                     String role = decode(Native.role(i));
                     text = "switch".equals(role) ? new Switch(this)
-                            : "tab".equals(role) ? material.new Tab(decode(Native.icon(i)))
-                            : "radio".equals(role) ? material.new Segment()
+                            : "tab".equals(role) ? material.new Tab(decode(Native.icon(i)), forma,
+                                    Native.parent(i) >= 0 && views[Native.parent(i)] instanceof Material.NavigationBar)
+                            : "radio".equals(role) ? material.new Segment(forma)
                             : material.button(decode(Native.buttonStyle(i)), decode(Native.icon(i)),
                                     decode(Native.text(i)).isEmpty(), Native.pressed(i), forma, i);
                 } else if (Native.radio(i) != 0) text = material.new Radio();
@@ -958,7 +981,9 @@ public final class Main extends Activity {
                 if (caption && forma.simpleColors && !forma.has(owner, "min-height"))
                     views[owner].setMinimumHeight(0);
                 int level = Native.heading(i);
-                boolean body = forma.simpleColors && level == 0 && usesBodyFont(i);
+                boolean sectionTitle = owner >= 0 && views[owner] instanceof Surfaces.SectionTitle
+                        && ((Surfaces.SectionTitle)views[owner]).inset;
+                boolean body = forma.simpleColors && level == 0 && (usesBodyFont(i) || sectionTitle);
                 if (caption || painted) text = material.new Caption(caption);
                 else if (forma.simpleColors && (body || level > 0 || forma.has(i, "line-height") || forma.has(i, "opacity")
                         || forma.has(i, "letter-spacing") || forma.has(i, "text-decoration-line")
@@ -968,6 +993,10 @@ public final class Main extends Activity {
                 text.setTextColor(forma.ink);
                 if (modern) text.setIncludeFontPadding(false);
                 text.setTextSize(16);
+                if (sectionTitle) {
+                    text.setTypeface(Typeface.create(Typeface.SANS_SERIF, 600, false));
+                    text.setTextColor(forma.color(i, "-exact-secondary-label"));
+                }
                 if (body && text instanceof Material.CanvasLabel)
                     ((Material.CanvasLabel)text).setPitch(TypedValue.applyDimension(
                             TypedValue.COMPLEX_UNIT_SP, 24, getResources().getDisplayMetrics()));
@@ -1049,9 +1078,7 @@ public final class Main extends Activity {
                             addView(text, next, params);
                             sites.add(i);
                         } else text = (TextView) getChildAt(next);
-                        String id = decode(Native.id(i));
-                        if (id.isEmpty()) id = decode(Native.domId(i));
-                        text.setTag(id.isEmpty() ? null : id);
+                        bindTag(text, i, true);
                         String label = decode(Native.label(i));
                         text.setContentDescription(label.isEmpty() ? null : label);
                         int side = dp(Native.paddingX(i));
@@ -1164,9 +1191,7 @@ public final class Main extends Activity {
             if (duo != null && duo.skipInactive(i,shown)) continue;
             view.setVisibility(shown ? View.VISIBLE : View.GONE);
             // findViewWithTag also visits hidden views. Only expose live testIds.
-            String id = shown ? decode(Native.id(i)) : "";
-            if (shown && id.isEmpty()) id = decode(Native.domId(i));
-            view.setTag(id.isEmpty() ? null : id);
+            bindTag(view, i, shown);
             if (view instanceof Material.RichButton) ((Material.RichButton) view).update(i, shown);
             if (!shown) motion.hide(i);
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
@@ -1188,7 +1213,7 @@ public final class Main extends Activity {
                 if (gap > 0 && forma.simpleColors && "main".equals(decode(Native.tag(parent)))
                         && !forma.has(parent, "flex-direction")
                         && !forma.has(parent, "display")) gap = 0;
-                if (hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
+                if (!forma.simpleColors && hasChild[parent] && view instanceof Material.Segment) gap -= dp(1);
                 if (duo == null && hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
                     gap = dp(8);
                 hasChild[parent] = true;

@@ -1,18 +1,21 @@
 package dev.exact.c23;
 
 import android.R.color;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.PathShape;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -195,6 +198,9 @@ final class Material {
         String label = android.text.TextUtils.ellipsize(text.getText(), paint, width,
                 android.text.TextUtils.TruncateAt.END).toString();
         float x = text.getPaddingLeft() + (width - paint.measureText(label)) / 2;
+        if ((text.getGravity() & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) == Gravity.START)
+            x = text.getPaddingLeft() + (text.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                    ? width - paint.measureText(label) : 0);
         float y = text.getPaddingTop() + (height - paint.ascent() - paint.descent()) / 2;
         canvas.drawText(label, x, y, paint);
     }
@@ -254,6 +260,11 @@ final class Material {
                 drawCaption(canvas, this);
             }
         };
+        setupCaption(button, color, control);
+        return button;
+    }
+
+    private void setupCaption(Button button, int color, boolean control) {
         button.setStateListAnimator(null);
         button.setBackgroundTintList(null);
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(fade(color, .1f)), null,
@@ -270,7 +281,6 @@ final class Material {
         button.setPadding(0, 0, 0, 0);
         button.setLetterSpacing(0);
         button.setGravity(Gravity.CENTER);
-        return button;
     }
 
     Button button(String style, String icon, boolean noTitle, int pressed, Forma forma, int node) {
@@ -476,8 +486,13 @@ final class Material {
         private final Path symbol;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        Tab(String icon) {
+        Tab(String icon, Forma forma, boolean navigation) {
             super(context);
+            if (!navigation && forma.simpleColors && icon.isEmpty()) {
+                symbol = null;
+                setupCaption(this, forma.ink, true);
+                return;
+            }
             boolean duo=Native.duo();
             symbol = duo ? Duo.glyph(icon) : navigationGlyph(icon);
             Matrix scale = new Matrix();
@@ -508,6 +523,14 @@ final class Material {
         }
 
         @Override protected void onDraw(Canvas canvas) {
+            if (symbol == null) {
+                if (isSelected()) {
+                    fill.setColor(primary);
+                    canvas.drawRect(0, getHeight() - dp(3), getWidth(), getHeight(), fill);
+                }
+                drawCaption(canvas, this);
+                return;
+            }
             float x = getWidth() / 2f;
             float y = symbol.isEmpty() ? getHeight() / 2f : (getHeight() - sp(16)) / 2f - dp(4);
             if (isSelected()) {
@@ -528,14 +551,104 @@ final class Material {
         }
     }
 
-    ProgressBar progress() {
-        ProgressBar spinner = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
-        spinner.setIndeterminate(true);
-        spinner.setIndeterminateTintList(ColorStateList.valueOf(primary));
-        spinner.setMinimumHeight(dp(20));
-        spinner.setMaxHeight(dp(20));
-        spinner.setMaxWidth(dp(20));
-        return spinner;
+    // Progress.kt paints the indicator across the full control. Keep Android's
+    // ProgressBar state and accessibility events, with one animation clock.
+    final class Progress extends ProgressBar {
+        private static final int AX_MAX = 1_000_000;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect visible = new Rect();
+        private int accent;
+
+        Progress(boolean ring) {
+            super(context, null, android.R.attr.progressBarStyleHorizontal);
+            setIndeterminateDrawable(null);
+            setProgressDrawable(null);
+            setIndeterminate(ring);
+        }
+
+        void update(int node, Forma forma) {
+            int color = forma.color(node, "AccentColor");
+            if (accent != color || getProgressTintList() == null) {
+                accent = color;
+                var tint = ColorStateList.valueOf(color);
+                setProgressTintList(tint);
+                setIndeterminateTintList(tint);
+                invalidate();
+            }
+            if (isIndeterminate()) return;
+            int direction = LAYOUT_DIRECTION_INHERIT;
+            for (int i = node; i >= 0; i = Native.parent(i)) {
+                String value = forma.prop(i, "direction");
+                if ("rtl".equals(value)) { direction = LAYOUT_DIRECTION_RTL; break; }
+                if ("ltr".equals(value)) { direction = LAYOUT_DIRECTION_LTR; break; }
+            }
+            setLayoutDirection(direction);
+            float max = Forma.number(forma.prop(node, "max"));
+            if (max <= 0) max = 1;
+            float value = Math.max(0, Math.min(max, Forma.number(forma.prop(node, "value"))));
+            // Preserve integral authored units. The scene encodes fractional
+            // values in millionths, including the default maximum of one.
+            if (max > 1 && max == (int)max && value == (int)value) {
+                setMax((int)max);
+                setProgress((int)value);
+            } else {
+                setMax(AX_MAX);
+                setProgress(Math.round(value / max * AX_MAX));
+            }
+        }
+
+        private int sceneValue() {
+            return Math.round((float)getProgress() / Math.max(1, getMax()) * AX_MAX);
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            if (!isIndeterminate()) info.setRangeInfo(new AccessibilityNodeInfo.RangeInfo(
+                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT, 0, 100, sceneValue() / 10_000f));
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int size = isIndeterminate() ? dp(20) : sp(16);
+            int width = isIndeterminate() ? size : 10 * size;
+            setMeasuredDimension(resolveSizeAndState(Math.max(width, getSuggestedMinimumWidth()), widthSpec, 0),
+                    resolveSizeAndState(Math.max(size, getSuggestedMinimumHeight()), heightSpec, 0));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float density = getResources().getDisplayMetrics().density;
+            if (isIndeterminate()) {
+                float diameter = Math.min(Math.min(w, h), 40f * density);
+                float stroke = diameter / 10f, r = (diameter - stroke) / 2f;
+                boolean spin = ValueAnimator.areAnimatorsEnabled();
+                long time = spin ? SystemClock.uptimeMillis() : 0;
+                paint.setColor(accent);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(stroke);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                canvas.drawArc(w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r,
+                        time % 1200 * .3f - 90, 280, false, paint);
+                float left = (w - diameter) / 2, top = (h - diameter) / 2;
+                if (spin && isShown() && getWindowVisibility() == VISIBLE && getAlpha() > 0
+                        && getLocalVisibleRect(visible) && visible.left < left + diameter && visible.right > left
+                        && visible.top < top + diameter && visible.bottom > top) postInvalidateOnAnimation();
+                return;
+            }
+            float r = Math.min(h / 2, 2f * density);
+            float top = h / 2 - r, bottom = h / 2 + r;
+            float length = w * ((float)sceneValue() / AX_MAX);
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            paint.setStyle(Paint.Style.FILL);
+            if (length < w) {
+                paint.setColor((accent & 0xffffff) | (((accent >>> 24) / 5) << 24));
+                canvas.drawRoundRect(0, top, w, bottom, r, r, paint);
+            }
+            if (length > 0) {
+                paint.setColor(accent);
+                canvas.drawRoundRect(rtl ? w - length : 0, top, rtl ? w : length, bottom, r, r, paint);
+            }
+        }
     }
 
     // Material textStyles in kernel/tables/schema.json. Keep the line box
@@ -560,13 +673,31 @@ final class Material {
         if (view instanceof TextView) ((TextView) view).setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     }
 
+    // Preserve fractional group opacity, including overlaps between children.
+    // ViewGroup normally truncates the layer opacity instead of rounding it.
+    class Layer extends LinearLayout {
+        Layer() {
+            super(context);
+            setWillNotDraw(false);
+        }
+
+        @Override protected boolean onSetAlpha(int alpha) { return true; }
+
+        @Override public void draw(Canvas canvas) {
+            int alpha = Math.round(255 * getAlpha());
+            int save = alpha < 255 ? canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), alpha) : -1;
+            super.draw(canvas);
+            if (save >= 0) canvas.restoreToCount(save);
+        }
+    }
+
     // A row's children supply its visible and accessible title. Keep them
     // inside a single clickable target and retain each authored text style.
     // LinearLayout truncates every share to whole pixels. A row of
     // percentage-sized captions still needs the exact center of each share.
-    final class Row extends LinearLayout {
-        Row() {
-            super(context);
+    final class Row extends Layer {
+        Row(boolean opacity) {
+            setWillNotDraw(!opacity);
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -664,9 +795,18 @@ final class Material {
     }
 
     final class Segment extends RadioButton {
-        Segment() {
+        private final Paint fill;
+
+        Segment(Forma forma) {
             super(context);
             setButtonDrawable(null);
+            if (forma.simpleColors) {
+                fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fill.setColor(secondary);
+                setupCaption(this, forma.ink, true);
+                return;
+            }
+            fill = null;
             setBackgroundTintList(null);
             setMinHeight(dp(40));
             setMinWidth(dp(58));
@@ -678,7 +818,20 @@ final class Material {
             setPadding(dp(12), dp(8), dp(12), dp(8));
         }
 
+        @Override protected void onDraw(Canvas canvas) {
+            if (fill == null) {
+                super.onDraw(canvas);
+                return;
+            }
+            if (isChecked()) {
+                float r = Math.min(getWidth(), getHeight()) / 2f;
+                canvas.drawRoundRect(0, 0, getWidth(), getHeight(), r, r, fill);
+            }
+            drawCaption(canvas, this);
+        }
+
         void update() {
+            if (fill != null) return;
             ViewGroup group = (ViewGroup) getParent();
             int index = group.indexOfChild(this);
             boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;

@@ -136,7 +136,22 @@ public final class SurfaceCapture {
     public static void draw(View view, String phase, String data, Runnable afterDraw) throws Exception {
         layout(view);
         Bitmap img = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
-        view.draw(new Canvas(img));
+        Canvas canvas = new Canvas(img);
+        if ("product-tabs".equals(APP)) {
+            // Initializing the first draw can advance Robolectric's clock.
+            // Prime both hosts before sampling and clear the whole surface.
+            if ("initial".equals(phase)) {
+                view.draw(canvas);
+                img.eraseColor(0);
+            }
+            // Match the original ring's 1.2 s clock. Sample a second angle
+            // after upload without changing the system animation settings.
+            long t = "uploaded".equals(phase) ? 300 : 0;
+            long delay = Math.floorMod(t - SystemClock.uptimeMillis(), 1200L);
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(delay));
+            view.draw(canvas);
+            if (SystemClock.uptimeMillis() % 1200 != t) throw new AssertionError("Progress clock");
+        } else view.draw(canvas);
         StringBuilder fields = new StringBuilder();
         fieldTraits(view, fields);
         if (afterDraw != null) afterDraw.run();

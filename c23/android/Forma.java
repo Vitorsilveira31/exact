@@ -47,17 +47,25 @@ final class Forma {
         int count = Native.tokenCount();
         for (int j = 0; j < count; j++) tokens.put(decode(Native.tokenName(j)), j);
         foreground = new String[Native.count()];
+        boolean controlPalette = false;
         for (int i = 0; i < foreground.length; i++) {
             int n = Native.styleCount(i);
             HashMap<String, Integer> names = n > 0 ? new HashMap<>() : null;
             for (int j = 0; j < n; j++) names.put(decode(Native.styleKey(i, j)), j);
             styles.add(names);
+            if (!controlPalette) {
+                String tag = decode(Native.tag(i));
+                controlPalette = "progress".equals(tag)
+                        || "list".equals(tag) && "inset-grouped".equals(prop(i, "listStyle"));
+            }
         }
-        // ExactDynamicPaletteStub.kt supplies these colors for canvas
-        // plans without semantic roles, even on Android 14 and later.
         simpleColors = Native.modern() && !hasRoles();
-        surface = simpleColors ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;
-        ink = simpleColors ? dark ? 0xfff8fafc : 0xff0f172a : material.ink;
+        // plan_uses_android_palette also enables the platform palette for
+        // progress controls and implicit grouped list roles. Neither changes
+        // the canvas layout or typography.
+        boolean fixedPalette = simpleColors && !controlPalette;
+        surface = fixedPalette ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;
+        ink = fixedPalette ? dark ? 0xfff8fafc : 0xff0f172a : material.ink;
     }
 
     private boolean hasRoles() {

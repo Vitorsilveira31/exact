@@ -161,21 +161,19 @@ final class Images {
         @Override public void run() {
             try {
                 Bitmap data = fetch();
-                main.post(() -> finish(data, ""));
-            } catch (IOException | SecurityException e) {
-                String message = e.getMessage();
-                String reason = message != null && message.matches("HTTP [0-9]{3}") ? message : "Image unavailable";
-                main.post(() -> finish(null, reason));
+                main.post(() -> finish(data));
+            } catch (IOException | SecurityException failure) {
+                main.post(() -> finish(null));
             }
         }
 
-        private void finish(Bitmap data, String reason) {
+        private void finish(Bitmap data) {
             if (destroyed || active.get(key) != this) return;
             active.remove(key);
             if (data != null && store) decoded.put(key, data);
             for (Photo view : waiting) {
                 view.pending = null;
-                view.complete(data, reason);
+                view.complete(data);
             }
         }
     }
@@ -227,7 +225,7 @@ final class Images {
             }
             Bitmap cached = decoded.get(key);
             if (cached != null) {
-                complete(cached, "");
+                complete(cached);
                 return;
             }
             pending = active.get(key);
@@ -239,7 +237,7 @@ final class Images {
             pending.waiting.add(this);
         }
 
-        void complete(Bitmap data, String reason) {
+        void complete(Bitmap data) {
             if (data != null) setImageBitmap(data);
             int event = data == null ? ERROR : LOAD;
             if ((Native.eventMask(node) & event) == 0) return;
@@ -247,7 +245,9 @@ final class Images {
             main.post(() -> {
                 if (destroyed || current != generation || Native.visible(node) == 0) return;
                 Native.clock();
-                if (Native.event(node, event, reason.getBytes(StandardCharsets.UTF_8)) != 0) refresh.run();
+                // core-engine/src/input.rs delivers a fixed image error payload.
+                String payload = event == ERROR ? "error" : "";
+                if (Native.event(node, event, payload.getBytes(StandardCharsets.UTF_8)) != 0) refresh.run();
             });
         }
     }

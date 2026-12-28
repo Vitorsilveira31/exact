@@ -1,8 +1,8 @@
 # Compare Android rendering with the Rust host
 
-The test compares 94 states from Hello, Apple Tabs, Apple Alerts, Notes,
+The test compares 116 states from Hello, Apple Tabs, Apple Alerts, Notes,
 Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors
-and Forma Starter.
+as well as Forma Starter, Product Tabs and Apple Appearance.
 Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
@@ -29,11 +29,13 @@ RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_a
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compare/run.sh
 ```
 
-The comparison uses one JNI library for the listed apps. The Kotlin host
-uses the original fixed palette, vector and symbol renderers, text
-decoration and scroll handlers. The script asks `exact-core-link` for
-each plan's Material font sizes and generates `WindowFont.kt` as in the
-upstream build. Rebuild the native library with `exact_material_type`
+The comparison uses one JNI library for the listed apps. The script asks
+`exact-core-link` which Kotlin palette, progress and link implementations
+each plan needs. It compiles each combination once. Product Tabs and Apple
+Appearance need dynamic colors. The other eleven use the fixed palette.
+The script also reads each plan's Material font sizes and generates
+`WindowFont.kt` as in the upstream build. Rebuild the native library
+with `exact_material_type` and `exact_dynamic_colours`
 before running this version. The JNI font argument is now an array.
 For Apple Vectors, `exact-android-tool bake-vectors`
 creates the same catalogue as the upstream APK builder. Set
@@ -61,6 +63,21 @@ Apple Alerts compares the initial screen and the results of Keep, Remove,
 Cancel, closing the guarded dialog and closing the resized sheet. The test
 checks the dialog titles and action results while driving the native
 controls. It captures the app surface after the dialog has closed.
+
+Product Tabs checks twelve states including the selected tab and filter,
+sorting, loading, upload, promo visibility and both inline confirmation
+actions. The circular progress indicator uses a 1,200 ms clock. Both hosts
+prime the first draw, clear the bitmap and render at the start of the cycle
+or at 300 ms for the upload. The comparison includes every pixel of the ring.
+The original `/returns` link has no local route and is not followed.
+
+Apple Appearance checks ten states including a transparent tap target,
+pointer event overrides, button colors, partial opacity and two list scrolls.
+At a 104 px offset the Android reference scrolls the title with the card for
+both `sticky` and `static`. The comparison reports both scrolls to Rust and
+checks that neither requires a scene update. It captures the top of the
+first card and its action. Later rows and hover behavior are outside the
+pixel totals.
 
 Forma Starter checks the opening page and every counter update after
 pressing the three text buttons and the add symbol. Its inherited Forma

@@ -17,11 +17,9 @@ done
 mkdir -p "$root/c23/build"
 out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
-host="$out/host"
-test="$out/test"
 java="$out/java"
-mkdir "$host" "$test" "$java"
-apps=(apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+mkdir "$java"
+apps=(product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
@@ -45,43 +43,57 @@ printf '\nprivate val materialSp = intArrayOf(%s)\n' "$sizes" >> "$out/WindowFon
 # Compare canvas content and native single-line fields with the keyboard closed.
 src="$root/android/hybrid/app/src/main/java/exact/android"
 shopt -s globstar
-sources=("$out/WindowFont.kt")
-for path in "$src"/**/*.kt; do
-    case ${path##*/} in
-        WindowFont.kt|ExactSymbolStub.kt|\
-        ExactVectorRendererStub.kt|TextDecorationStub.kt|SceneOverflowStub.kt|WheelScrollStub.kt|ScrollSnapStub.kt|\
-        Tier2Shaper.kt|InputEditTextStub.kt|GestureControllerStub.kt|ChildOrderStub.kt|VirtualHitTestStub.kt|\
-        FieldLengthStub.kt|ExactPredictiveBackStub.kt|ExactVideoControlsStub.kt|PlaybackServiceStub.kt|\
-        RouteSheetsStub.kt|WindowSchemeStub.kt|LayoutPanStub.kt|\
-        ExactDialogHostStub.kt|KeyboardMotionStub.kt|NodeViewsStub.kt|\
-        ImageDataStub.kt|FrameTabsStub.kt|OptionGroupsStub.kt|OptionLinesStub.kt) continue;;
-    esac
-    if [[ ${path%/*} == "$src" ]]; then
-        sources+=("$path")
-    else
-        case $path in
-            */symbols/ExactSymbolRenderer.kt|\
-            */vectors/ExactVectorRenderer.kt|*/text/TextDecoration.kt|\
-            */scroll/SceneOverflow.kt|*/scroll/WheelScroll.kt|*/scroll/ScrollSnap.kt|\
-            */dialogs/RouteSheets.kt|*/scheme/WindowScheme.kt|*/pan/LayoutPan.kt|\
-            */dialogs/ExactDialogHost.kt|*/dialogs/Alerts.kt|*/dialogs/SheetDetentState.kt|\
-            */dialogs/SheetPredictiveBackState.kt|*/keyboard/KeyboardMotion.kt|*/order/NodeViews.kt|\
-            *Stub.kt|*/predictiveback/*.kt|*/ChildOrder.kt|*/VirtualHitTest.kt|*/FieldLength.kt) sources+=("$path");;
-        esac
-    fi
-done
-kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
-"${kotlin[@]}" -cp "$sdk:$stdlib" "${sources[@]}" -d "$host"
 javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "$java" \
     "$root"/c23/android/*.java "$root"/c23/android/tests/*.java
-javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
-    "$here"/{SurfaceCapture,C23Render}.java
 
-classpath="$sdk:$stdlib:$host:$test"
-for lib in "$deps"/*.jar; do
-    [[ $lib == *android-all-* ]] || classpath="$classpath:$lib"
-done
-"${kotlin[@]}" -cp "$classpath" -Xfriend-paths="$host" "$here/RustRender.kt" -d "$test"
+# Match the Kotlin sources selected by android/hybrid/build.sh for this plan.
+# Reuse identical combinations. The stub and real implementations can have
+# different Kotlin signatures, so compile RustRender against each host.
+compile_host() {
+    local sources path kotlin classpath lib
+    mkdir "$host" "$test"
+    sources=("$out/WindowFont.kt")
+    for path in "$src"/**/*.kt; do
+        case ${path##*/} in
+            ExactDynamicPaletteStub.kt) [[ $palette == 0 ]] || path="$src/colours/ExactDynamicPalette.kt"
+                sources+=("$path"); continue;;
+            ProgressStub.kt) [[ $progress == 0 ]] || path="$src/controls/Progress.kt"
+                sources+=("$path"); continue;;
+            LinkRoleStub.kt) [[ $links == 0 ]] || path="$src/links/LinkRole.kt"
+                sources+=("$path"); continue;;
+            WindowFont.kt|ExactSymbolStub.kt|\
+            ExactVectorRendererStub.kt|TextDecorationStub.kt|SceneOverflowStub.kt|WheelScrollStub.kt|ScrollSnapStub.kt|\
+            Tier2Shaper.kt|InputEditTextStub.kt|GestureControllerStub.kt|ChildOrderStub.kt|VirtualHitTestStub.kt|\
+            FieldLengthStub.kt|ExactPredictiveBackStub.kt|ExactVideoControlsStub.kt|PlaybackServiceStub.kt|\
+            RouteSheetsStub.kt|WindowSchemeStub.kt|LayoutPanStub.kt|\
+            ExactDialogHostStub.kt|KeyboardMotionStub.kt|NodeViewsStub.kt|\
+            ImageDataStub.kt|FrameTabsStub.kt|OptionGroupsStub.kt|OptionLinesStub.kt) continue;;
+        esac
+        if [[ ${path%/*} == "$src" ]]; then
+            sources+=("$path")
+        else
+            case $path in
+                */symbols/ExactSymbolRenderer.kt|\
+                */vectors/ExactVectorRenderer.kt|*/text/TextDecoration.kt|\
+                */scroll/SceneOverflow.kt|*/scroll/WheelScroll.kt|*/scroll/ScrollSnap.kt|\
+                */dialogs/RouteSheets.kt|*/scheme/WindowScheme.kt|*/pan/LayoutPan.kt|\
+                */dialogs/ExactDialogHost.kt|*/dialogs/Alerts.kt|*/dialogs/SheetDetentState.kt|\
+                */dialogs/SheetPredictiveBackState.kt|*/keyboard/KeyboardMotion.kt|*/order/NodeViews.kt|\
+                *Stub.kt|*/predictiveback/*.kt|*/ChildOrder.kt|*/VirtualHitTest.kt|*/FieldLength.kt) sources+=("$path");;
+            esac
+        fi
+    done
+    kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
+    "${kotlin[@]}" -cp "$sdk:$stdlib" "${sources[@]}" -d "$host"
+    javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
+        "$here"/{SurfaceCapture,C23Render}.java
+
+    classpath="$sdk:$stdlib:$host:$test"
+    for lib in "$deps"/*.jar; do
+        [[ $lib == *android-all-* ]] || classpath="$classpath:$lib"
+    done
+    "${kotlin[@]}" -cp "$classpath" -Xfriend-paths="$host" "$here/RustRender.kt" -d "$test"
+}
 
 render() {
     local impl=$1 classes=$2 libs=$3 entry=$4
@@ -96,6 +108,12 @@ render() {
 for app in "${apps[@]}"; do
     dir="$out/$app"
     source="$root/apps/$app/app.contract"
+    flags=$("$core_link" --has-colour-roles --has-progress --has-link-role "$dir/app.plan")
+    [[ $flags =~ ^[01]\ [01]\ [01]$ ]] || { echo "Unexpected host features for $app" >&2; exit 1; }
+    read -r palette progress links <<< "$flags"
+    host="$out/host-$palette$progress$links"
+    test="$out/test-$palette$progress$links"
+    if [[ ! -d $host ]]; then compile_host; fi
     if [[ $app == apple-vectors ]]; then
         mkdir "$dir/assets"
         "$android_tool" bake-vectors "$dir/app.plan" "$dir/assets/vectors.bin"

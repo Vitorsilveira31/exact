@@ -103,6 +103,11 @@ final class AdditionsFixture {
         assertEquals(dp(root, 250), snap.getScrollX());
         View offset = (View)displayed(root, "Offset").getParent();
         assertEquals(dp(root, 24), offset.getPaddingLeft());
+        assertTrue(offset.getHeight() >= dp(root, 52));
+        View title = (View)displayed(root, "Peaks").getParent();
+        View group = (View)title.getParent();
+        View next = (View)displayed(root, "Valleys").getParent().getParent();
+        assertTrue(next.getTop() - group.getTop() >= dp(root, 44 + 240 + 6 * 52 + 17));
         tap(root, "advance");
         assertEquals(.5f, faded.getAlpha(), 0f);
         assertEquals(dp(root, 31), offset.getPaddingLeft());

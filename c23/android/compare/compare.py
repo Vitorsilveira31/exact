@@ -7,6 +7,10 @@ import sys
 from PIL import Image
 
 PHASES = {
+    "product-tabs": (
+        "initial", "reviews", "stock", "filtered", "sorted", "reloaded", "uploaded", "hidden",
+        "confirm", "cancelled", "reopened", "dismissed",
+    ),
     "studio": (
         "initial", "board", "refused", "updated", "deselected", "edited", "locked", "accepted",
     ),
@@ -20,6 +24,9 @@ PHASES = {
     "apple-alerts": ("initial", "kept", "removed", "cancelled", "guarded-closed", "sheet-closed"),
     "apple-fields": ("initial", "full-name", "empty"),
     "apple-text": ("initial",),
+    "apple-appearance": (
+        "initial", "sticky", "transparent-hit", "restored", "enabled", "styled", "half", "static", "opaque", "disabled",
+    ),
     "apple-vectors": ("initial", "pressed", "disabled", "enabled", "ready", "bumped"),
     "apple-gestures": (
         "initial", "deleted", "single", "empty", "open", "closed",

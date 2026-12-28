@@ -59,6 +59,8 @@ final class FormsFixture extends LoopbackFixture {
         displayed(root, "Folders");
         assertTrue(root.findViewWithTag("items-pane").getHeight() > dp(root, 400));
         assertEquals(root.findViewWithTag("settings-tab").getWidth(), root.findViewWithTag("items-tab").getWidth(), 1);
+        View settings = root.findViewWithTag("settings-tab");
+        assertEquals(((View)settings.getParent()).getWidth(), settings.getRight(), 1);
         tap(root, "item-1");
         EditText title = root.findViewWithTag("title");
         EditText qty = root.findViewWithTag("quantity");

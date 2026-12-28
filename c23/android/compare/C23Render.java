@@ -27,10 +27,11 @@ public final class C23Render {
     private View root;
 
     private void visit(StringBuilder data, View view, int x, int y) {
-        if (view.getVisibility()!=View.VISIBLE) return;
+        // Match RustRender's visible labels and IDs, including ancestor opacity.
+        if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0f) return;
         x += view.getLeft(); y += view.getTop();
         String text = view instanceof TextView ? ((TextView)view).getText().toString() : "";
-        String id = view.getTag() == null ? "" : view.getTag().toString();
+        String id = Main.testId(view);
         data.append(id).append('\t').append(text).append('\t').append(x).append('\t').append(y)
             .append('\t').append(view.getWidth()).append('\t').append(view.getHeight()).append('\n');
         if (view instanceof ViewGroup) {
@@ -69,6 +70,20 @@ public final class C23Render {
         afterClose(alert, phase, state, 0);
     }
 
+    private void activate(String title, String phase, String expected) throws Exception {
+        assertTrue(ModernFixture.displayed(root, title).performClick());
+        capture(phase, expected);
+    }
+
+    private void scrollSection(String phase) throws Exception {
+        View view = ModernFixture.displayed(root, "Peaks");
+        while (!(view instanceof Surfaces.Sections)) view = (View)view.getParent();
+        view.scrollTo(0,104);
+        assertEquals(104,view.getScrollY());
+        capture(phase,"Peak");
+        view.scrollTo(0,0);
+    }
+
     @Test public void render() throws Exception {
         var controller = Robolectric.buildActivity(Main.class);
         BlockingQueue<Reply> requests = new LinkedBlockingQueue<>();
@@ -84,6 +99,24 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("product-tabs".equals(APP)) {
+                capture("initial", "A waxed canvas tote.");
+                assertTrue(ModernFixture.displayed(root, "Details").isSelected());
+                activate("Reviews", "reviews", "4.8 from 210 reviews.");
+                activate("Stock", "stock", "12 in stock.");
+                assertTrue(ModernFixture.displayed(root, "Stock").isSelected());
+                assertFalse(ModernFixture.displayed(root, "Reviews").isSelected());
+                activate("Open", "filtered", "Open");
+                assertTrue(((android.widget.CompoundButton)ModernFixture.displayed(root, "Open")).isChecked());
+                activate("Sort by price", "sorted", "Sort by price");
+                assertTrue(ModernFixture.displayed(root, "Sort by price").isSelected());
+                activate("Reload", "reloaded", "Reload");
+                activate("Upload more", "uploaded", "Upload more");
+                activate("Hide promo", "hidden", "Free shipping this week");
+                activate("Delete item", "confirm", "This cannot be undone.");
+                activate("Cancel", "cancelled", "12 in stock.");
+                activate("Delete item", "reopened", "Delete");
+                activate("Delete", "dismissed", "12 in stock.");
             } else if ("apple-text".equals(APP)) {
                 capture("initial", "Product details");
             } else if ("forma-starter".equals(APP)) {
@@ -92,6 +125,24 @@ public final class C23Render {
                 tap(root, "starter-secondary"); capture("secondary", "2 actions");
                 tap(root, "starter-tertiary"); capture("tertiary", "3 actions");
                 tap(root, "starter-icon"); capture("icon", "4 actions");
+            } else if ("apple-appearance".equals(APP)) {
+                capture("initial", "0");
+                scrollSection("sticky");
+                assertEquals(0f, root.findViewWithTag("faded").getAlpha(), 0f);
+                assertFalse(root.findViewWithTag("inherited-none").isClickable());
+                assertFalse(root.findViewWithTag("styled-disabled").isEnabled());
+                tap(root, "transparent-hit"); capture("transparent-hit", "1");
+                tap(root, "restored"); capture("restored", "2");
+                tap(root, "toggle-disabled"); capture("enabled", "2");
+                assertTrue(root.findViewWithTag("styled-disabled").isEnabled());
+                tap(root, "styled-disabled"); capture("styled", "3");
+                tap(root, "advance"); capture("half", "3");
+                assertEquals(.5f, root.findViewWithTag("faded").getAlpha(), 0f);
+                scrollSection("static");
+                tap(root, "advance"); capture("opaque", "3");
+                assertEquals(1f, root.findViewWithTag("faded").getAlpha(), 0f);
+                tap(root, "toggle-disabled"); capture("disabled", "3");
+                assertFalse(root.findViewWithTag("styled-disabled").isEnabled());
             } else if ("apple-vectors".equals(APP)) {
                 capture("initial", "Ready");
                 tap(root, "icon-button"); capture("pressed", "Pressed");

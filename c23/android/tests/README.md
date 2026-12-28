@@ -31,13 +31,21 @@ test. It checks the default 34 dp button height, 16 sp add symbol and
 all four counter increments. Apple Tabs and
 Apple Images use test connections installed before Activity startup.
 The image case delays one reply to verify cancellation, shares downloads
-across rows and tests native decoding, tint, scaling and removal. Process
+across rows and tests native decoding, tint, scaling and removal. An HTTP
+503 from the failing image delivers `error` to the Contract, matching the
+Rust image event. Process
 Identity checks two refreshes without opening a connection.
 Surface Meter checks pixels, taps, two-finger zoom and the unscaled level.
 Apple List holds the first page pending during search, tests the 300 ms
 delay and cancellation, then scrolls two synthetic pages of 30 rows each.
 Apple Navigation follows internal links, button and system Back, header
 visibility, scrolling and both adjustable sheets without opening an external URL.
+Apple Appearance checks the opacity of a whole group, event propagation,
+tap targets, hover labels and the dimensions of the inset list.
+Product Tabs checks selected tabs, radio and toggle state, the busy panel
+and the inline alert. It reads the accessible progress range at 40% and
+80% and checks that the indeterminate ring has no numeric range. A DOM
+`id` can identify a panel without creating an extra `testId`.
 Studio injects a local socket substitute before startup. It checks board
 refreshes, delayed polling, HTTP 409, card selection and the JSON edit body.
 Apple Gestures dispatches synthetic touch and multitouch events, including
@@ -54,7 +62,8 @@ sampling. Injected camera, settings and clipboard handlers exercise
 their callbacks without touching hardware or system data.
 Navigation Forms uses a simulated socket for the item list, individual
 records and PATCH requests, including HTTP 409, retry, refresh, field
-validation, discarded drafts and switching between tabs.
+validation, discarded drafts and switching between tabs. The two tabs
+must have equal widths and fill their navigation bar.
 Koma replaces PixelCopy with an in-memory callback. The shortcut case
 succeeds and the button case receives a simulated failure.
 Sentry uses a socket substitute for the transaction, coupon error, feedback

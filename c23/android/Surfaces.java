@@ -33,7 +33,6 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -138,7 +137,8 @@ final class Surfaces {
         String tag = decode(Native.tag(i));
         if ("canvas".equals(tag) && "meter".equals(forma.prop(i, "surface"))) return new Meter(i);
         if ("paragraph".equals(tag)) return new Paragraph(i);
-        if ("list".equals(tag) && forma.has(i, "listStyle")) return new Sections();
+        if ("list".equals(tag) && forma.has(i, "listStyle")) return new Sections(i);
+        if ("section".equals(tag) && insetList(Native.parent(i))) return new InsetGroup(i);
         if ("header".equals(tag) && "section".equals(decode(Native.tag(Native.parent(i)))))
             return new SectionTitle(i);
         if ("image".equals(tag) && "symbol:sf/star".equals(decode(Native.icon(i)))) {
@@ -162,8 +162,7 @@ final class Surfaces {
             });
             return bar;
         }
-        if (tag.equals("progress") && forma.has(i, "value"))
-            return new ProgressBar(main, null, android.R.attr.progressBarStyleHorizontal);
+        if (tag.equals("progress")) return material.new Progress(!forma.has(i, "value"));
         if (tag.equals("hr")) {
             View line = new View(main);
             line.setMinimumHeight(dp(1));
@@ -287,25 +286,17 @@ final class Surfaces {
             TextView link = (TextView)view;
             String color = decode(Native.color(parent));
             link.setTextColor(forma.color(i, color.isEmpty() ? "LinkText" : color));
-            link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+            if (!forma.simpleColors) link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
         }
-        if (view instanceof ProgressBar && forma.has(i, "value")) {
-            ProgressBar bar = (ProgressBar)view;
+        if (view instanceof Material.Progress) ((Material.Progress)view).update(i, forma);
+        if (view instanceof SeekBar && forma.has(i, "value")) {
+            SeekBar bar = (SeekBar)view;
             ColorStateList tint = ColorStateList.valueOf(forma.color(i, "AccentColor"));
             bar.setProgressTintList(tint);
-            if (bar instanceof SeekBar) {
-                ((SeekBar)bar).setThumbTintList(tint);
-                bar.setMin(Math.round(Forma.number(forma.prop(i, "min"))));
-                bar.setMax(Math.round(Forma.number(forma.prop(i, "max"))));
-                if (!bar.isPressed()) bar.setProgress(Math.round(Forma.number(forma.prop(i, "value"))));
-            } else {
-                float max = Forma.number(forma.prop(i, "max"));
-                float value = Forma.number(forma.prop(i, "value"));
-                if (max <= 0) max = 1;
-                int scale = max == 1 ? 1000 : 1;
-                bar.setMax(Math.round(max * scale));
-                bar.setProgress(Math.round(value * scale));
-            }
+            bar.setThumbTintList(tint);
+            bar.setMin(Math.round(Forma.number(forma.prop(i, "min"))));
+            bar.setMax(Math.round(Forma.number(forma.prop(i, "max"))));
+            if (!bar.isPressed()) bar.setProgress(Math.round(Forma.number(forma.prop(i, "value"))));
         }
         if (view instanceof Switch && forma.hasAncestorProperty(i, "accent-color")) {
             Switch toggle = (Switch)view;
@@ -530,19 +521,68 @@ final class Surfaces {
         }
     }
 
+    private boolean insetList(int node) {
+        return node >= 0 && forma.simpleColors && "inset-grouped".equals(forma.prop(node, "listStyle"));
+    }
+
+    // grouped.rs places the rows in one rounded card below the section
+    // heading. It occupies the list background outside the card.
+    final class InsetGroup extends LinearLayout {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        InsetGroup(int node) {
+            super(main);
+            setOrientation(VERTICAL);
+            setPadding(dp(16), 0, dp(16), dp(17));
+            fill.setColor(forma.color(node, "light-dark(#ffffff, #1c1c1e)"));
+        }
+
+        void attach(int node, View view) {
+            if (view instanceof SectionTitle || "footer".equals(decode(Native.tag(node)))) return;
+            int line = Math.round(android.util.TypedValue.applyDimension(
+                    android.util.TypedValue.COMPLEX_UNIT_SP, 24, getResources().getDisplayMetrics()));
+            view.setMinimumHeight(Math.max(view.getMinimumHeight(), Math.max(dp(52), line + dp(30))));
+            view.setPadding(dp(16), dp(15), dp(16), dp(15));
+            if (view instanceof LinearLayout) ((LinearLayout)view).setGravity(Gravity.CENTER_VERTICAL);
+            if (view instanceof Button) {
+                Button button = (Button)view;
+                button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                if (decode(Native.color(node)).isEmpty()) button.setTextColor(forma.color(node, "AccentColor"));
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            View title = getChildAt(0);
+            int top = title instanceof SectionTitle ? title.getBottom() : getPaddingTop();
+            int r = dp(26);
+            canvas.drawRoundRect(getPaddingLeft(), top, getWidth() - getPaddingRight(),
+                    getHeight() - getPaddingBottom(), r, r, fill);
+            super.dispatchDraw(canvas);
+        }
+    }
+
     final class SectionTitle extends LinearLayout {
         final int node;
+        final boolean inset;
         boolean sticky;
         SectionTitle(int i) {
             super(main);
             node = i;
             setOrientation(VERTICAL);
             setAccessibilityHeading(true);
-            setBackgroundColor(material.surface);
-            setPadding(dp(8), dp(4), dp(8), dp(4));
+            inset = insetList(Native.parent(Native.parent(i)));
+            if (inset) {
+                setBackgroundColor(forma.color(i, "light-dark(#f2f2f7, #000000)"));
+                setPadding(dp(16), dp(10), dp(16), dp(10));
+            } else {
+                setBackgroundColor(material.surface);
+                setPadding(dp(8), dp(4), dp(8), dp(4));
+            }
         }
         void sync() {
-            sticky = "sticky".equals(forma.prop(node, "position"));
+            // The Android canvas scrolls an inset group's title with its rows,
+            // including when the Contract requests sticky positioning.
+            sticky = !inset && "sticky".equals(forma.prop(node, "position"));
             setTranslationZ(sticky ? 1 : 0);
             if (!sticky) setTranslationY(0);
         }
@@ -550,8 +590,12 @@ final class Surfaces {
 
     final class Sections extends ScrollView {
         final LinearLayout content = new LinearLayout(main);
-        Sections() {
+        Sections(int node) {
             super(main);
+            if (insetList(node)) {
+                setBackgroundColor(forma.color(node, "light-dark(#f2f2f7, #000000)"));
+                setVerticalScrollBarEnabled(false);
+            }
             content.setOrientation(LinearLayout.VERTICAL);
             addView(content, MATCH_PARENT, WRAP_CONTENT);
         }

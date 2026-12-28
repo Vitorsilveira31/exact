@@ -48,18 +48,29 @@ Apple Text uses Material heading sizes and line heights, including the
 24 sp line height inherited from `-exact-body`. Forma Starter inherits
 the platform's button colors and icon size through its Forma dials.
 
-With NDK r28c, `-Oz`, ARM64 and debug signing, all three example APKs
-were 627,210 bytes in this run. Their individual `libexact.so` files
-were 63,168 bytes for Apple Vectors, 62,016 for Apple Text and 62,832
-for Forma Starter. The DEX was 553,268 bytes. Each APK passed signature
-verification and requested no permissions. The three use the same
-application ID, so installing another example replaces the current one.
+With NDK r28c, `-Oz`, ARM64 and debug signing, the five APKs below
+passed signature verification and requested no permissions. All use
+the same application ID, so installing another example replaces the
+current one. Each includes the same uncompressed DEX of 558,564 bytes.
+The APK size includes alignment and signing.
+
+| Example | APK bytes | `libexact.so` bytes |
+| --- | ---: | ---: |
+| Product Tabs | 639,498 | 56,832 |
+| Apple Appearance | 651,786 | 70,432 |
+| Apple Vectors | 643,594 | 63,168 |
+| Apple Text | 643,594 | 62,016 |
+| Forma Starter | 643,594 | 62,832 |
 
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog
 cancellation respects the Contract's `preventDefault()`. Android provides
 its own fonts, controls, keyboard dismissal, drawing and symbol artwork.
-The Product Tabs example has no local screen for its relative returns link.
+Product Tabs keeps Android radio buttons and progress accessibility
+semantics while drawing the selected filter, tab underline, loading ring
+and upload track with the Android palette. Its relative returns link has
+no local screen. In Apple Appearance, the grouped list uses the Android
+reference's inset card, heading metrics and scrolling behavior.
 
 Process Identity generates a random UUID on first read in the current app
 process. It keeps no identifier on disk and needs no network permission.
