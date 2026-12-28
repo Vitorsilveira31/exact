@@ -52,9 +52,19 @@ class RustRender {
         val theme = ExactThemeState()
         val palette = theme.initFrom(activity)
         val plan = planFile.readBytes()
-        val handle = Native.createWithKept(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
-            windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer)
+        // Standalone builds without linked sources forward to Native.createWithKept.
+        var ready = 0
+        val waker = object : AuthFenceWaker {
+            override fun onAuthFenceWake() { ++ready }
+        }
+        val handle = createStandalone(plan, null, WIDTH.toFloat(), HEIGHT.toFloat(),
+            windowFont(dm, null), 0f, 0f, 0f, 0f, false, measurer, waker)
         check(handle != 0L) { "JNI boot rejected" }
+        fun reply() {
+            check(ready == 1) { "Expected one pending source reply, found $ready" }
+            --ready
+            check(wake(handle, SystemClock.uptimeMillis()))
+        }
         var fields: ExactFieldHost? = null
         try {
             theme.bootSession(handle, palette)
@@ -73,7 +83,7 @@ class RustRender {
                 }, {})
             canvas.becomeGround()
             vectors.attach(scene)
-            val surface = if (APP == "apple-fields" || APP == "apple-list" || APP == "notes" || APP == "studio") {
+            val surface = if (APP in setOf("apple-fields", "apple-list", "notes", "studio", "files")) {
                 val root = FrameLayout(activity)
                 root.addView(canvas)
                 fields = ExactFieldHost(activity, activity.packageName, root, scene, canvas,
@@ -97,7 +107,7 @@ class RustRender {
 
             fun syncScene(phase: String, changed: Boolean? = true) {
                 var count = 0
-                var measureList = APP == "apple-list" && phase == "loaded"
+                var measureList = (APP == "apple-list" || APP == "files") && phase == "loaded"
                 while (true) {
                     val delta = Native.takeDelta(handle)
                     if (delta == null) {
@@ -105,7 +115,8 @@ class RustRender {
                         measureList = false
                         // The first scene only contains the bootstrap rows.
                         // Report the top of the list to measure its viewport.
-                        val rows = scene.nodes.values.single { it.testId == "rows" }
+                        val tag = if (APP == "files") "entries" else "rows"
+                        val rows = scene.nodes.values.single { it.testId == tag }
                         check(Native.scroll(handle, rows.id, rows.scrollY, SystemClock.uptimeMillis()))
                         continue
                     }
@@ -140,7 +151,7 @@ class RustRender {
                     it.sync(false)
                     val expected = when (APP) {
                         "apple-fields" -> 3
-                        "studio" -> 1
+                        "studio", "files" -> 1
                         "notes" -> if (phase.endsWith("detail")) 1 else 0
                         else -> if (phase in setOf("initial", "search", "changed")) 1 else 0
                     }
@@ -158,6 +169,24 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "koma") {
+                capture("initial", "Press Control+Shift+PrintScreen to capture once.")
+                check(ready == 0)
+                val title = scene.nodes.values.single { it.text == "Capture all displays" }
+                val button = scene.nodes.getValue(title.parentId)
+                check(Native.press(handle, scene.revision, button.id, button.generation, SystemClock.uptimeMillis()))
+                capture("pending", "Capturing")
+                reply()
+                capture("done", "App window: 402 × 920 px, 160 DPI.")
+            } else if (APP == "files") {
+                capture("initial", "Opening folder…")
+                reply()
+                capture("loaded", "Alpha.txt")
+                press("open-0")
+                capture("selected", "Preview")
+                press("preview")
+                reply()
+                capture("preview", "Hello from Files.")
             } else if (APP == "sdui-demo") {
                 // Leave the feed pending. This route uses only the original
                 // Contract's preview and the fallback for a closed sandbox.
@@ -524,6 +553,7 @@ class RustRender {
                 press("uncover"); capture("uncovered", "Canvas bag")
             }
             check(Native.takeHttpRequests(handle) == null)
+            check(ready == 0)
         } finally {
             fields?.destroy()
             controller.pause().stop().destroy()

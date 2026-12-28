@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 129 states from sixteen apps matched in Robolectric.
+On Android, 132 states from seventeen apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -1418,6 +1418,7 @@ the plans in the original ARM64 APKs byte for byte.
 | Original app | Identical RGBA pairs | States |
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
+| koma | 3/3 | Ready, pending and completed with the test window's dimensions. No display capture |
 | apple-navigation | 8/8 | Initial header, transparent, hidden, reset, two detail visits and two returns via system Back |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 6/6 | Initial, Keep, Remove, Cancel, guarded dismissal and resized sheet closure |
@@ -1434,7 +1435,7 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 47,709,360 pixels, label counts and test ID counts matched.
+All 48,818,880 pixels, label counts and test ID counts matched.
 Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
 Apple List checks offscreen rows at fixed scroll offsets using the four original JSON replies with 160 records.
 The [Reorder tab](android/compare/README.md) keeps offscreen rows mounted and accepts a drop into the empty Done list.
@@ -1451,8 +1452,7 @@ It excludes open dialogs, the software keyboard, system bars, hardware,
 device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
 with controlled inputs and have no Rust dependency.
-Koma requires head metadata and remains outside the comparison.
-See the [Android setup](android/compare/README.md) for palette selection and animation timing.
+The [Files diagnostic](android/compare/README.md#files-diagnostic) is excluded. The Rust native loader rejects the original fragment link.
 
 ## Remaining Web references
 

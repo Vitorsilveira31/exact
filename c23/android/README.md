@@ -87,10 +87,10 @@ Apple Text uses Material heading sizes and line heights, including the
 24 sp line height inherited from `-exact-body`. Forma Starter inherits
 the platform's button colors and icon size through its Forma dials.
 
-With NDK r28c, `-Oz`, ARM64 and debug signing, the five APKs below
+With NDK r28c, `-Oz`, ARM64 and debug signing, the seven APKs below
 passed signature verification and requested no permissions. All use
 the same application ID, so installing another example replaces the
-current one. Each includes the same uncompressed DEX of 566,368 bytes.
+current one. Each includes the same uncompressed DEX of 571,000 bytes.
 The APK size includes alignment and signing.
 
 | Example | APK bytes | `libexact.so` bytes |
@@ -100,6 +100,8 @@ The APK size includes alignment and signing.
 | Apple Vectors | 647,690 | 65,280 |
 | Apple Text | 647,690 | 64,128 |
 | Forma Starter | 647,690 | 64,928 |
+| Koma | 647,690 | 64,368 |
+| Files | 795,146 | 214,856 |
 
 The Android adapter uses platform text measurement, inline spans, native
 selection, labeled tabs, text fields, overlays and scroll views. Dialog
@@ -275,6 +277,9 @@ session. Text search and preview read plain UTF-8 Markdown and text files
 up to 12 KiB. Photo preview accepts up to 8 MiB and 40 megapixels, samples
 large images for display and uses the device's available decoders. Virtual
 and partial documents are skipped. A long press opens the entry menu.
+The search field and ellipsized labels shrink before fixed-width actions
+overflow. The [layout diagnostic](compare/README.md#files-diagnostic)
+explains the native Rust loader's restriction on fragment links.
 
 For Sheet, install Bun or set `BUN` to its executable path. Only this APK
 packages `assets/sheet.js`, compiled from the original `apps/sheet/app.ts`

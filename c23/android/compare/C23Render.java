@@ -102,6 +102,24 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("koma".equals(APP)) {
+                var result = new java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<Boolean>>();
+                main.koma.copy = (window, rect, callback) -> {
+                    assertSame(main.getWindow(), window);
+                    assertEquals(WIDTH, rect.width());
+                    assertEquals(HEIGHT, rect.height());
+                    assertNull(result.getAndSet(callback));
+                };
+                controller.windowFocusChanged(true);
+                layout(content);
+                capture("initial", "Press Control+Shift+PrintScreen to capture once.");
+                assertNull(result.get());
+                assertTrue(ModernFixture.displayed(root, "Capture all displays").performClick());
+                capture("pending", "Capturing");
+                result.get().accept(true);
+                capture("done", "App window: 402 × 920 px, 160 DPI.");
+            } else if ("files".equals(APP)) {
+                FilesRun.exercise(main, root, this::capture);
             } else if ("sdui-demo".equals(APP)) {
                 layout(page);
                 ModernFixture.displayed(root, "Exact SDUI Showcase");

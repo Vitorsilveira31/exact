@@ -37,7 +37,7 @@ custom operations or drawing, see
 | [Linux opening and resize](COVERAGE.md#linux) | 24 | 192/192 |
 | [Linux Fieldbook workspace](desktop/README.md#fieldbook) | 1 | 16/16 |
 | [Linux Surface Terminal](desktop/README.md#surface-terminal) | 1 | 20/20 |
-| [Android in Robolectric](android/compare/README.md) | 16 | 129/129 |
+| [Android in Robolectric](android/compare/README.md) | 17 | 132/132 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
 matched **172 of 172** frames across eleven apps with normal redraws.
@@ -297,11 +297,13 @@ provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
 Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple Gestures, Apple List,
 Apple Text, Apple Vectors, Apple Appearance, Forma Starter, Product Tabs,
-Apple Images, Apple Navigation, Notes, SDUI Demo and Studio against the Kotlin renderer and Rust JNI.
-All sixteen matched in 129 states, including the keyboard
+Apple Images, Apple Navigation, Koma, Notes, SDUI Demo and Studio against the Kotlin renderer and Rust JNI.
+All seventeen matched in 132 states, including the keyboard
 and autofill settings on visible native fields. SDUI Demo covers the
-artifact preview with the sandbox closed. See the
-[nine other Android apps](android/compare/README.md#apps-awaiting-a-visual-comparison)
+artifact preview with the sandbox closed. Koma uses an in-memory response
+for the test window and captures no display. The four [Files diagnostic states](android/compare/README.md#files-diagnostic)
+are excluded because the native Rust loader refuses `href="#reader"`.
+See the [eight other Android apps](android/compare/README.md#apps-awaiting-a-visual-comparison)
 that pass both compiler checks and still need a visual comparison.
 
 The examples target checks every top-level application except the three

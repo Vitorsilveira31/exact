@@ -1,6 +1,6 @@
 # Compare Android rendering with the Rust host
 
-The test compares 129 states from Hello, Apple Tabs, Apple Alerts, Notes,
+The test compares 132 states from Hello, Koma, Apple Tabs, Apple Alerts, Notes,
 Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors,
 Forma Starter, Product Tabs, Apple Navigation, Apple Images, SDUI Demo and Apple Appearance.
 Both JNI libraries run on Linux with the same API 35 Robolectric
@@ -23,17 +23,24 @@ Rust workspace dependencies cached.
 make -C c23 build/contract
 cargo build --offline --locked --profile host-dev -p contract --bin contract
 cargo build --offline --locked --profile host-dev -p exact-android-tool -p exact-core-link --bins
-RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_native --cfg exact_android_child_order --cfg exact_back_fence --cfg exact_field_length --cfg exact_android_diagnostics --cfg exact_dynamic_colours --cfg exact_dialogs --cfg exact_invokers --cfg exact_single_line_inputs --cfg exact_vectors --cfg exact_canvas_images --cfg exact_typography --cfg exact_vector_images --cfg exact_text_decoration --cfg exact_material_type --cfg exact_hrefs --cfg exact_android_image_events --cfg exact_android_image_sizes --cfg exact_route_sheets' \
-  CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
-  cargo build --offline --locked -j 1 -p exact-android --lib
+bash c23/android/compare/build-jni.sh
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compare/run.sh
 ```
 
-The comparison uses one JNI library for the listed apps. The script asks
-`exact-core-link` which Kotlin palette, progress and link implementations
-each plan needs. It compiles each combination once. Product Tabs, Apple
-Navigation, Apple Images, SDUI Demo and Apple Appearance need dynamic colors. The other eleven
-use the fixed palette.
+The [reference build](build-jni.sh) produces the ordinary Linux JNI
+library and two more libraries under `debug/koma` and `debug/files`.
+The original Rust loader checks the ordered list of app sources at boot.
+The two [test providers](provider.rs) register these sources, check the
+arguments and defer replies until the next owner turn. Use
+`bash c23/android/compare/build-jni.sh --providers-only` to rebuild them
+if the ordinary JNI library is already installed. With a custom
+`CARGO_TARGET_DIR`, point `EXACT_ANDROID_JNI` at the ordinary library
+in its `debug` directory.
+
+The script asks `exact-core-link` which Kotlin palette, progress, link
+and app source implementations each plan needs. It compiles each
+combination once. The two linked apps also use the host's shortcut,
+field command, list reveal, key route and popover implementations.
 The script also reads each plan's Material font sizes and generates
 `WindowFont.kt` as in the upstream build. Rebuild the native library
 with the flags shown above before running this version. The JNI font
@@ -43,6 +50,13 @@ creates the same catalogue as the upstream APK builder. Set
 `EXACT_ANDROID_TOOL` if the binary is outside the Contract compiler folder.
 Use `EXACT_CORE_LINK` to override the path to `exact-core-link`.
 Only the reference needs Rust and these tools.
+
+Koma checks the opening page, a button press with the request pending
+and the final 402 × 920 px, 160 DPI summary. Both hosts defer delivery
+until the pending state has been drawn. The C23 test intercepts the copy
+request and checks its window and bounds. The Rust test verifies the
+`captureScreens` call and its empty argument list. Neither host reads a
+device display. Shortcut and failure paths have separate C23 widget tests.
 
 SDUI Demo opens Artifact preview from the original Contract. On the Rust
 side the test verifies the initial feed request and leaves it pending.
@@ -183,6 +197,31 @@ keyboard interaction, IME composition and fling gestures are outside this
 comparison. The C23 APK for each app is independent of the test code and
 the Rust host.
 
+## Files diagnostic
+
+The original Files example passes `contract build --target android`.
+The native Rust session then refuses the literal `href="#reader"` on
+the drag link. The [native URL rule](../../../engine/core-plan/src/translate.rs)
+rejects fragment-only links and the [upstream census](../../../engine/core-plan/tests/census.tsv)
+records the same missing `value.prop.href` binding.
+
+To isolate layout while that refusal remains, run the separate diagnostic
+with the dependencies and libraries above.
+
+```sh
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" \
+  bash c23/android/compare/run.sh --probe-files
+```
+
+The diagnostic first requires that specific failure on the original plan.
+It then builds a temporary Rust input with `href=""` on that link. The
+C23 build always uses the original file. Neither input in the checkout
+is edited. C23 loads the in-memory directory through the Android document
+picker. The Rust provider checks the folder and file requests and supplies
+the same three entries and text. The opening, listing, selection and
+preview states matched in all four comparisons. This does not test drag
+navigation. The four states are excluded from the 132 comparisons above.
+
 ## Apps awaiting a visual comparison
 
 Both [compiler checks](../../HOST_CHECKS.md) accept 25 of the 39 original
@@ -196,9 +235,8 @@ lists the inputs or host features required for a meaningful comparison.
 | App | What the two hosts need to exercise |
 | --- | --- |
 | Caltrain | Start from the same timetable and clock, advance the same ticks and mount the map and stack surfaces. Rust uses its own registered data source. |
-| Files | Supply the same directory, file contents and selection to both hosts. Enable the Rust field commands and list reveal support. |
+| Files | The original Rust session must admit the fragment link. See the [separate diagnostic](#files-diagnostic). |
 | Frame | Run the camera preview module with a reproducible feed, permission result and shutter state. |
-| Koma | Enable document headings in the Rust plan and shortcut handling in Kotlin. The opening view precedes any request to capture displays. |
 | Process Identity | Load the app worker and diagnostics module. The UUID is process-specific. Check its format and stability across refreshes. Comparing pixels requires the same identifier on both hosts. |
 | Sentry | Load the original worker and reporter module. Compare the ready state separately from event delivery, where IDs and timestamps vary. |
 | Shop | Use the item entry and code modules, the same catalogue replies, images and text shaping. The Android plan requests Tier 2 text. |

@@ -19,11 +19,20 @@ out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
 java="$out/java"
 mkdir "$java"
-apps=(sdui-demo apple-images apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+apps=(koma sdui-demo apple-images apple-navigation product-tabs apple-appearance apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+# The separate Files diagnostic must never contribute to the original app totals.
+if [[ $# == 1 && $1 == --probe-files ]]; then
+    apps=(files)
+elif [[ $# != 0 ]]; then
+    echo "Usage: bash run.sh [--probe-files]" >&2
+    exit 2
+fi
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
-for app in "${apps[@]}"; do
+plans=("${apps[@]}")
+if [[ ${1:-} == --probe-files ]]; then plans+=(apple-text); fi
+for app in "${plans[@]}"; do
     dir="$out/$app"
     mkdir "$dir"
     "$contract" build "$root/apps/$app/app.contract" --target android -o "$dir/app.plan" --json > "$dir/build.json"
@@ -53,8 +62,17 @@ compile_host() {
     local sources path kotlin classpath lib
     mkdir "$host" "$test"
     sources=("$out/WindowFont.kt")
+    if [[ $linked == 1 ]]; then
+        sources+=("$src/sources/RustSources.kt" "$src"/keyboard/{Shortcuts,KeyNames,KeySurface}.kt
+            "$src/fields/FieldCommands.kt" "$src/lists/ListReveals.kt" "$src/press/ContextPress.kt"
+            "$src/gestures/TapPositions.kt" "$src"/dialogs/{Popover,PopoverAnchor}.kt)
+    fi
     for path in "$src"/**/*.kt; do
         case ${path##*/} in
+            RustSourcesStub.kt|ShortcutsStub.kt|KeySurfaceStub.kt|FieldCommandsStub.kt|ListRevealsStub.kt|\
+            ContextPressStub.kt|TapPositionsStub.kt|PopoverStub.kt|PopoverAnchorStub.kt)
+                [[ $linked == 0 ]] || continue
+                sources+=("$path"); continue;;
             ExactDynamicPaletteStub.kt) [[ $palette == 0 ]] || path="$src/colours/ExactDynamicPalette.kt"
                 sources+=("$path"); continue;;
             ProgressStub.kt) [[ $progress == 0 ]] || path="$src/controls/Progress.kt"
@@ -87,7 +105,7 @@ compile_host() {
     kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
     "${kotlin[@]}" -cp "$sdk:$stdlib" "${sources[@]}" -d "$host"
     javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
-        "$here"/{SurfaceCapture,C23Render}.java "$here/../tests/PhotoData.java"
+        "$here"/{SurfaceCapture,C23Render,FilesRun}.java "$here/../tests/PhotoData.java"
 
     classpath="$sdk:$stdlib:$host:$test"
     for lib in "$deps"/*.jar; do
@@ -101,7 +119,7 @@ render() {
     java -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -cp "$test:$classes:$deps/*" \
         -Dnotes="$root/apps/notes/data/notes.json" \
         -DlistData="$root/apps/apple-list/data" \
-        -Dcontract="$app" -Doutdir="$dir/$impl" -Dplan="$dir/app.plan" -Djava.library.path="$libs" \
+        -Dcontract="$app" -Doutdir="$dir/$impl" -Dplan="$plan" -Djava.library.path="$libs" \
         -Drobolectric.graphicsMode=NATIVE -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
         org.junit.runner.JUnitCore "$entry"
 }
@@ -109,11 +127,11 @@ render() {
 for app in "${apps[@]}"; do
     dir="$out/$app"
     source="$root/apps/$app/app.contract"
-    flags=$("$core_link" --has-colour-roles --has-progress --has-link-role "$dir/app.plan")
-    [[ $flags =~ ^[01]\ [01]\ [01]$ ]] || { echo "Unexpected host features for $app" >&2; exit 1; }
-    read -r palette progress links <<< "$flags"
-    host="$out/host-$palette$progress$links"
-    test="$out/test-$palette$progress$links"
+    flags=$("$core_link" --has-colour-roles --has-progress --has-link-role --has-app-sources "$dir/app.plan")
+    [[ $flags =~ ^[01]\ [01]\ [01]\ [01]$ ]] || { echo "Unexpected host features for $app" >&2; exit 1; }
+    read -r palette progress links linked <<< "$flags"
+    host="$out/host-$palette$progress$links$linked"
+    test="$out/test-$palette$progress$links$linked"
     if [[ ! -d $host ]]; then compile_host; fi
     if [[ $app == apple-vectors ]]; then
         mkdir "$dir/assets"
@@ -129,7 +147,33 @@ for app in "${apps[@]}"; do
     "${CC:-cc}" -std=c23 -shared -fPIC -I"$root/c23" -I"$dir" -I"$java" \
         -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
         "$root/c23/exact.c" "$root/c23/android/bridge.c" -lm -o "$dir/libexact.so"
-    render rust "$host:$stdlib" "$(dirname "$(realpath "$jni")")" exact.android.RustRender
+    libs=$(dirname "$(realpath "$jni")")
+    if [[ $linked == 1 ]]; then
+        libs="$libs/$app"
+        [[ -r "$libs/libexact_android.so" ]] || { echo "Missing linked provider for $app" >&2; exit 2; }
+    fi
+    plan="$dir/app.plan"
+    if [[ $app == files ]]; then
+        # Reproduce the refusal on the original plan before isolating its
+        # fragment binding. Keep the original plan and C23 input unchanged.
+        if render rust "$host:$stdlib" "$libs" exact.android.RustRender >"$dir/original.log" 2>&1; then
+            echo "The original Files plan now opens. Include it in the ordinary comparison." >&2
+            exit 1
+        fi
+        grep -F 'implement missing format-7 constructs: {"value.prop.href": 1}' "$dir/original.log" || {
+            cat "$dir/original.log" >&2
+            exit 1
+        }
+        echo 'Diagnostic only. Removing #reader from a temporary Rust input.' >&2
+        mkdir "$dir/probe"
+        cp "$root/apps/files/app.json" "$dir/probe/"
+        sed 's/href="#reader"/href=""/' "$source" > "$dir/probe/app.contract"
+        "$contract" build "$dir/probe/app.contract" --target android -o "$dir/probe/app.plan" --json >"$dir/probe/build.json"
+        [[ $flags == "$("$core_link" --has-colour-roles --has-progress --has-link-role --has-app-sources "$dir/probe/app.plan")" ]]
+        plan="$dir/probe/app.plan"
+    fi
+    render rust "$host:$stdlib" "$libs" exact.android.RustRender
+    plan="$dir/app.plan"
     render c23 "$java" "$dir" dev.exact.c23.C23Render
 done
-python3 "$here/compare.py" "$out"
+python3 "$here/compare.py" "$out" "$@"

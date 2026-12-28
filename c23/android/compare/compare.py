@@ -15,6 +15,7 @@ PHASES = {
         "initial", "board", "refused", "updated", "deselected", "edited", "locked", "accepted",
     ),
     "hello": ("initial",),
+    "koma": ("initial", "pending", "done"),
     "sdui-demo": ("preview",),
     "forma-starter": ("initial", "primary", "secondary", "tertiary", "icon"),
     "notes": (
@@ -87,4 +88,9 @@ def compare(frames):
 
 
 if __name__ == "__main__":
+    if sys.argv[2:] == ["--probe-files"]:
+        print("Files layout diagnostic with the Rust fragment removed. Excluded from original app totals.")
+        PHASES = {"files": ("initial", "loaded", "selected", "preview")}
+    elif len(sys.argv) != 2:
+        sys.exit("Usage: compare.py OUTPUT [--probe-files]")
     sys.exit(compare(Path(sys.argv[1])))
