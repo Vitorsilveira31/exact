@@ -109,6 +109,10 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                             raise RuntimeError(f"{prefix}: no visual change after {name}")
                         previous = frame
 
+                # The Vulkan surface can initially show an empty slot while
+                # the driver loads. Compare settled clients after startup.
+                if interact == "surface-meter":
+                    sleep(2.25)
                 opening = save("opening")
                 if interact == "product-tabs":
                     exercise([("reviews", 180, 22), ("open", 270, 110),
@@ -127,6 +131,9 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                               ("saved", 440, 401), ("home", 90, 401),
                               ("cover", 270, 450), ("uncover", 270, 140),
                               ("back", 42, 25)], "opening", size)
+                elif interact == "surface-meter":
+                    exercise([("low", 52, 240), ("tap", 120, 182),
+                              ("high", 134, 240)], "opening", size)
                 elif interact == "apple-gestures":
                     # The last two swipes cross the 64 px knee but stay
                     # short of the 110 px motion target. Each changes the count.
@@ -195,7 +202,8 @@ def main():
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
                                                "apple-vectors", "apple-appearance", "apple-tabs",
-                                               "apple-navigation", "notebook", "notes", "apple-gestures"),
+                                               "apple-navigation", "notebook", "notes", "apple-gestures",
+                                               "surface-meter"),
                         help="exercise the original example's controls and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",

@@ -1280,7 +1280,7 @@ static GtkWidget *layout_widget(int i, GtkWidget *w) {
     }
     if (ex_full_height(i)) {
         gtk_widget_set_vexpand(w, TRUE);
-        gtk_widget_set_valign(w, GTK_ALIGN_FILL);
+        if (parent >= 0 || gtk_widget_get_valign(w) != GTK_ALIGN_CENTER) gtk_widget_set_valign(w, GTK_ALIGN_FILL);
     }
 #ifdef EX_SHARED_HOST
     shared_layout(w, i);

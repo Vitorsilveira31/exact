@@ -64,7 +64,9 @@ static bool document_layout(void) {
 }
 
 static bool document_text(int i) {
-    bool sized_text = !strcmp(ex_tag(0), "scroll") && ex_font_size(i) > 0;
+    bool centered = ex_parent(i) == 0 && ex_full_height(0) &&
+                    !strcmp(property(0, "justify-content"), "center");
+    bool sized_text = (!strcmp(ex_tag(0), "scroll") || centered) && ex_font_size(i) > 0;
     return (document_layout() || sized_text) && !ex_height(i) && !*property(i, "line-height") &&
            !*property(i, "min-height") && !*property(i, "line-clamp");
 }

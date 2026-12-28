@@ -319,6 +319,9 @@ static void check_meter(void) {
     CHECK(meter && gtk_widget_get_allocated_height(meter) == 48);
     if (!meter) return;
     int width = gtk_widget_get_allocated_width(meter);
+    int x, y;
+    CHECK(gtk_widget_translate_coordinates(meter, window, 0, 0, &x, &y));
+    CHECK(x == 24 && y == gtk_widget_get_allocated_height(window) / 2 - 81);
     CHECK(pixel(meter, width * .35, 24) == 0x28b45a && pixel(meter, width * .45, 24) == 0xcccccc);
     tap("low");
     text("level", "Level 0.25");
@@ -335,7 +338,7 @@ static void check_meter(void) {
     g_signal_emit_by_name(zoom, "scale-changed", 2.25);
     g_signal_emit_by_name(zoom, "scale-changed", 3.375);
     text("zoom", "Zoom 3.4");
-    CHECK(!strcmp(atk_object_get_description(gtk_widget_get_accessible(meter)), "25%"));
+    CHECK(!strcmp(atk_object_get_description(gtk_widget_get_accessible(meter)), "25 percent"));
     tap("high");
     gtk_container_check_resize(GTK_CONTAINER(window));
     CHECK(pixel(meter, width - 5, 24) == 0x28b45a);

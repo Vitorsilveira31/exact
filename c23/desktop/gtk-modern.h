@@ -1056,6 +1056,8 @@ static gboolean meter_paint(GtkWidget *w, cairo_t *cr, gpointer data) {
     double width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
     cairo_set_source_rgb(cr, .8, .8, .8);
     cairo_paint(cr);
+    // The original shader samples the rectangle at pixel centers.
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
     cairo_rectangle(cr, 0, 0, width * ex_meter_fraction(meter->node), height);
     cairo_set_source_rgb(cr, 40. / 255, 180. / 255, 90. / 255);
     cairo_fill(cr);
@@ -1241,6 +1243,10 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 
 static void modern_configure(GtkWidget *w, int i) {
     configure_document(w, i);
+    // GTK rounds a centered allocation down. Bias the available space
+    // by one unit so a half-pixel origin rounds up as in the neutral layout.
+    if (ex_parent(i) < 0 && ex_full_height(i) && !strcmp(property(i, "justify-content"), "center"))
+        gtk_widget_set_margin_top(w, gtk_widget_get_margin_top(w) + 1);
     // An unstyled main lays its children out as blocks. Gaps apply to flex and grid.
     if (GTK_IS_BOX(w) && !strcmp(ex_tag(i), "main") && !*property(i, "display"))
         gtk_box_set_spacing(GTK_BOX(w), 0);
@@ -1384,7 +1390,7 @@ static void modern_update(GtkWidget *w, int i) {
     if (title) gtk_label_set_text(GTK_LABEL(title), ex_label(i));
     if (g_object_get_data(G_OBJECT(w), "meter")) {
         char percent[24];
-        g_snprintf(percent, sizeof percent, "%.0f%%", 100 * number(property(i, "level"), 0));
+        g_snprintf(percent, sizeof percent, "%.0f percent", 100 * number(property(i, "level"), 0));
         atk_object_set_description(gtk_widget_get_accessible(w), percent);
         gtk_widget_queue_draw(w);
     }
