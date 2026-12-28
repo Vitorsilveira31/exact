@@ -413,7 +413,7 @@ static void refresh(void) {
 #ifdef EX_HISTORY_HOST
         if (ex_list_end(i)) update_history(w);
 #elif defined(EX_LIST_HOST)
-        if (ex_list_end(i)) update_list(w);
+        if (ex_list_end(i)) update_list(w, i);
 #endif
 #ifdef EX_MOTION_HOST
         if (g_object_get_data(G_OBJECT(w), "drawing")) update_drawing(w);
@@ -917,7 +917,7 @@ static GtkWidget *make_widget(int i) {
             break;
         }
 #elif defined(EX_LIST_HOST)
-        if (ex_list_end(i)) {
+        if (record_viewport(i)) {
             w = record_port(i, -1, -1);
             break;
         }

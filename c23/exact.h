@@ -177,6 +177,8 @@ EX_API(ex_video_event) int ex_video_event(int i,int kind,double value,const char
 // another row. Bind an outer row before a nested list, -1 to unbind.
 // The exclusive end is zero for ordinary nodes and non-templated lists.
 EX_API(ex_list_end) int ex_list_end(int i);
+// Native columns can have multiple variable-height text nodes per bound row.
+int ex_text_fragments(int i);
 // Optional local storage. Persist the current snapshot atomically whenever
 // the version changes, keeping fixture and loopback installations separate.
 EX_API(ex_store_version) int ex_store_version(void);

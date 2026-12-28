@@ -20,7 +20,7 @@ build/contract: compile-splits.h compile-box.h zone-names.h
 build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
 build/contract: compile-unicode.h compile-elapsed.h
 build/contract: compile-ids.h compile-inference.h compile-list-state.h
-build/contract: compile-control-input.h
+build/contract: compile-control-input.h compile-fragments.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
 build/contract: compile-web-styles.h compile-template.h
@@ -172,9 +172,10 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
        process-identity product-tabs surface-meter tier2-text
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
-	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist web-fixture/events $(APPS)
+	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh persist web-fixture/events web-fixture/expr $(APPS)
 
 test-compiler: build/contract
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
 	mkdir -p build/input-events
 	@set -e; for target in linux android; do \
 		build/contract --target $$target ../apps/web-fixture/events/app.contract > build/input-events/app.h; \
@@ -400,7 +401,16 @@ test-linux-events: build/contract
 		desktop/linux.c tests/input-events-gtk.c exact.c -o build/gtk/events/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	G_DEBUG=fatal-criticals build/gtk/events/check
 
-test-linux: test-linux-persist test-linux-events
+.PHONY: test-linux-expr
+test-linux-expr: build/contract
+	mkdir -p build/gtk/expr
+	build/contract --target linux ../apps/web-fixture/expr/app.contract > build/gtk/expr/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/expr -DEX_LIST_HOST -DEX_MODERN_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/expr-gtk.c exact.c -o build/gtk/expr/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	G_DEBUG=fatal-criticals build/gtk/expr/check ../apps/web-fixture/expr/rows.json > build/gtk/expr/texts
+	python3 -B tests/native_fragments.py --gtk build/gtk/expr/texts
+
+test-linux: test-linux-persist test-linux-events test-linux-expr
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

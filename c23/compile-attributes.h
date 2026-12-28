@@ -441,8 +441,8 @@ static void attrs(Node *n) {
             else n->blurred=handler(PRESS);
             continue;
         }
-        bool native_field=native_events_target && n->kind==EX_INPUT && uses_generic_host();
-        bool group_focus=native_events_target && uses_generic_host() && (eq(k,"focusin") || eq(k,"focusout"));
+        bool native_field=native_model_target && n->kind==EX_INPUT && uses_generic_host();
+        bool group_focus=native_model_target && uses_generic_host() && (eq(k,"focusin") || eq(k,"focusout"));
         if ((web_target || native_field || group_focus) && !duo && !caltrain) {
             const char *events[]={"focus","blur","focusin","focusout","keyup","keycapture"};
             int slot=-1;
@@ -757,8 +757,8 @@ static void attrs(Node *n) {
             }
             continue;
         }
-        if((live_list || reflow_used || web_target || (native_events_target && uses_generic_host())) && eq(k,"scroll")){
-            if (native_events_target && !live_list && !reflow_used) n->mask|=EX_SCROLL_EVENT;
+        if((live_list || reflow_used || web_target || (native_model_target && uses_generic_host())) && eq(k,"scroll")){
+            if (native_model_target && !live_list && !reflow_used) n->mask|=EX_SCROLL_EVENT;
             need("=");
             Action *a=find_action(name());
             if(!a || a->count!=2 || a->types[0]!=NUMBER || a->types[1]!=NUMBER || scroll_action)

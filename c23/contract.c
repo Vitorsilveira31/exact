@@ -14,7 +14,7 @@ enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS 
 static const char *path, *target, *property_path;
 static int line, indent;
 static bool modern, shop_app, duo, web_target, performance_used;
-static bool native_events_target, native_input_events;
+static bool native_model_target, native_input_events;
 static void view_arguments(char *,size_t);
 static void split_lines(char *,char *);
 static char *p;
@@ -1457,7 +1457,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     web_target = target && eq(target, "web");
-    native_events_target = !target || eq(target,"linux") || eq(target,"android");
+    native_model_target = !target || eq(target,"linux") || eq(target,"android");
     entry_path = path = argv[argc - 1];
     read_manifest();
     read_languages(argv[0]);

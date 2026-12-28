@@ -1,6 +1,14 @@
 // A template owns a contiguous slice of the static node table. The host
 // can build the entire eager list or only the rows in the visible range.
 // Binding doesn't run actions, start resources or touch sibling lists.
+int ex_text_fragments(int i) {
+#ifdef EX_TEXT_FRAGMENTS
+    return valid(i) && text_fragments[i];
+#else
+    (void)i;
+    return 0;
+#endif
+}
 #ifdef EX_LISTS
 int ex_list_end(int i) { return valid(i) ? template_end[i] : 0; }
 static RecordWindow *window_at(int i) {

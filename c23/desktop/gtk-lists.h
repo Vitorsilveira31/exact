@@ -4,6 +4,55 @@
 static GtkWidget *make_widget(int i);
 static GtkWidget *layout_widget(int i, GtkWidget *w);
 
+static bool record_viewport(int i) {
+#ifdef EX_TEXT_FRAGMENTS
+    if (ex_text_fragments(i)) return false;
+#endif
+    return ex_list_end(i) != 0;
+}
+
+#ifdef EX_TEXT_FRAGMENTS
+// A bound row can contribute any number of adjacent labels. Let the
+// enclosing column measure each one, including wrapped and empty text,
+// instead of treating a row as a single fixed-height list item.
+static void update_fragments(GtkWidget *column, int i) {
+    GtkWidget *body = g_object_get_data(G_OBJECT(column), "content-column");
+    GtkBox *box = GTK_BOX(body ? body : column);
+    GList *siblings = gtk_container_get_children(GTK_CONTAINER(box));
+    for (GList *p = siblings, *next; p; p = next) {
+        next = p->next;
+        if (!g_object_get_data(G_OBJECT(p->data), "fragment-label")) continue;
+        gtk_widget_destroy(p->data);
+        siblings = g_list_delete_link(siblings, p);
+    }
+    int layer = top_layer();
+    int count = ex_visible(i) ? ex_list_count(i) : 0;
+    for (int row = 0; row < count; ++row) {
+        if (!ex_list_bind(i, row)) continue;
+        for (int j = i + 1; j < ex_list_end(i); ++j) {
+            if (!ex_visible(j) || ex_parent(j) != i || ex_kind(j) != EX_TEXT) continue;
+            GtkWidget *w = make_widget(j);
+            GtkWidget *item = layout_widget(j, w);
+            g_object_set_data(G_OBJECT(item), "fragment-label", GINT_TO_POINTER(1));
+            gtk_box_pack_start(box, item, ex_flex(j) > 0 || ex_absolute(j), TRUE, 0);
+            set_id(w, *ex_id(j) ? ex_id(j) : ex_dom_id(j));
+            if (ex_token_count() || ex_style_count(j) || *ex_color(j)) apply_theme(w, j);
+            gtk_label_set_text(GTK_LABEL(w), ex_text(j));
+            modern_update(w, j);
+            const char *name = *ex_label(j) ? ex_label(j) : gtk_label_get_text(GTK_LABEL(w));
+            if (modern_hidden(j, layer)) name = "";
+            atk_object_set_name(gtk_widget_get_accessible(w), name);
+            gtk_widget_set_sensitive(w, !ex_disabled(j));
+            gtk_widget_show_all(item);
+        }
+    }
+    if (count) ex_list_bind(i, -1);
+    // Siblings after the template stay mounted across row replacements.
+    for (GList *p = siblings; p; p = p->next) gtk_box_reorder_child(box, p->data, -1);
+    g_list_free(siblings);
+}
+#endif
+
 #if defined(EX_CHAT_HISTORY_HOST) || defined(EX_PLAYER_HOST) || defined(EX_FIELDBOOK_HOST) || defined(EX_FILES_HOST) || defined(EX_SHEET_HOST) || defined(EX_SHOP_HOST)
 #define EX_MEASURED_ROWS 1
 #endif
@@ -329,9 +378,14 @@ static void size_list(GtkWidget *w, GtkAllocation *size, gpointer data) {
 #endif
 }
 
-static void update_list(GtkWidget *w) {
+static void update_list(GtkWidget *w, int i) {
+#ifdef EX_TEXT_FRAGMENTS
+    if (ex_text_fragments(i)) {
+        update_fragments(w, i);
+        return;
+    }
+#endif
     RecordList *list = g_object_get_data(G_OBJECT(w), "records");
-    int i = list->node;
     if (!ex_visible(i)) {
         if (list->active) {
             for (int j = list->first; j < list->end; ++j) detach_item(list, j);
@@ -452,6 +506,12 @@ static GtkWidget *record_port(int i, int parent, int row) {
 }
 
 #ifdef EX_GTK_TEST
+#ifdef EX_TEXT_FRAGMENTS
+void test_refresh_lists(void) {
+    refresh();
+}
+#endif
+
 int mounted_records(GtkWidget *w) {
     RecordList *list = w ? g_object_get_data(G_OBJECT(w), "records") : NULL;
     return list ? (int)g_hash_table_size(list->items) : -1;

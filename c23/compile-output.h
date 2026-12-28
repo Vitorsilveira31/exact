@@ -402,6 +402,7 @@ static void generate(void) {
     if (performance_used) puts("#define EX_PERFORMANCE_NOW 1");
     if (web_clicks) puts("#define EX_WEB_CLICK 1");
     if(modern) puts("#define EX_MODERN 1");
+    if(has_fragments) puts("#define EX_TEXT_FRAGMENTS 1");
     if (local_chat) puts("#define EX_LOCAL_CHAT 1");
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");
     if (fieldbook) {
@@ -519,6 +520,7 @@ static void generate(void) {
     printf("static Node nodes[%d];\n", count);
     if (template_count) {
         printf("#define EX_LISTS %d\nstatic RecordWindow windows[EX_LISTS];\n",template_count);
+        emit_fragments();
         if (number_windows) printf("static Numbers number_rows[%d];\n",number_windows);
         printf("static const int template_end[%d]={\n",count);
         for(int i=0;i<count;++i) if(templates[i].sequence) printf("[%d]=%d,\n",i,templates[i].end);

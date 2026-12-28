@@ -172,7 +172,7 @@ static Type record_type(void) {
         wheel_event_type=(Type)(RECORD+shape_count++);
         return wheel_event_type;
     }
-    if ((web_target || native_events_target) && eq(ref.name,"FocusEvent")) {
+    if ((web_target || native_model_target) && eq(ref.name,"FocusEvent")) {
         if (shape_count==MAX_SHAPES) fail("too many shapes");
         shapes[shape_count]=(Shape){.name="FocusEvent",.count=3,
             .fields={"target","relatedTarget","within"},.types={STRING,OPTIONAL|STRING,BOOL}};

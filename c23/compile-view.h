@@ -621,6 +621,7 @@ static bool native_caption(Node *n,int child) {
     return true;
 }
 
+#include "compile-fragments.h"
 static void view(int parent, int level, char *visible) {
     enter();
     for (int swipe=-1, outer_row=in_row; indent == level; finish_swipe(swipe),swipe=-1,in_row=outer_row) {
@@ -842,27 +843,8 @@ static void view(int parent, int level, char *visible) {
                 int period=s->period;
                 bool projected=mapped_type[element] && !in_repeat && parent>=0 && parent+1==count &&
                                (nodes[parent].list_rows || (web_target && nodes[parent].kind==EX_COLUMN));
-                // A sorted resource must retain every key, including off-screen
-                // fragment targets. Nested text rows can have multiple roots
-                // and would multiply the static tree by each inner list bound.
                 bool fragments=false;
-                if (web_target && !in_repeat && parent>=0 && parent+1==count &&
-                    nodes[parent].kind==EX_COLUMN && !s->rows && !period) {
-                    bool nested=false;
-                    for (int j=0;j<s->count;++j)
-                        if ((s->types[j]&ARRAY) || s->types[j]==MATRIX || s->types[j]==TEXT_ROWS)
-                            nested=true;
-                    bool labels=modern && nested && !nodes[parent].list_rows && take("text");
-                    restore(first);
-                    if (ordered_type[element] || labels) for (int j=0;j<resource_count;++j) {
-                        ResourceDecl *r=&resources[j];
-                        if (r->completion || r->family || r->source->result!=sequence.type) continue;
-                        if (ordered_type[element]) ordered_projection=true;
-                        fragments=labels;
-                        projected=true;
-                        break;
-                    }
-                }
+                if (project_column(parent,child,element,s,&fragments)) projected=true;
                 // A page can exceed the eager row bound. Keep the last accepted
                 // page visible through refreshes of the same request.
                 if (modern && !in_repeat && parent>=0 && parent+1==count &&
@@ -901,6 +883,7 @@ static void view(int parent, int level, char *visible) {
                     in_repeat=was;
                     text_fragment=previous_fragment;
                     if(start==count) fail("empty template");
+                    if (fragments && native_model_target) mark_fragments(parent,start);
                     for(int j=start;j<count;++j)
                         if ((period>0 && nodes[j].call) || (j>start && nodes[j].parent==parent && !fragments))
                             fail("expected a single read-only row");

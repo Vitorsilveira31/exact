@@ -326,6 +326,7 @@ INT_METHOD(svg)
 INT_METHOD(pressable)
 INT_AS(listRows, list_rows)
 INT_AS(listEnd, list_end)
+INT_AS(textFragments, text_fragments)
 INT_AS(listCount, list_count)
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_listBind(JNIEnv *, jclass, jint i, jint row) {

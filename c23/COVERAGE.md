@@ -180,15 +180,13 @@ page renders, whether a package works or whether a service responds.
 | Target | Both accept | Rust only | C23 only | Both refuse |
 | --- | ---: | ---: | ---: | ---: |
 | Web | 59 | 0 | 1 | 3 |
-| Linux | 50 | 3 | 7 | 3 |
-| Android | 56 | 3 | 1 | 3 |
+| Linux | 51 | 2 | 7 | 3 |
+| Android | 57 | 2 | 1 | 3 |
 
 On Linux both Notes collection examples (`notes/fixtures/local` and
 `notes/release`) still require native origin storage in C23. Android
 still needs the image paths in `web-fixture/nodes` and
-`web-fixture/wprops`. The deeply nested rows in `web-fixture/expr`
-exceed the C23 native compiler's expansion limit on both targets.
-The Web build of that fixture uses a reusable row template.
+`web-fixture/wprops`.
 
 Only C23 accepts the standalone Sheet Editor on all three targets.
 On Linux it also accepts six Web fixtures that Rust refuses for this
@@ -196,6 +194,25 @@ target (`data`, `long-list`, `package-call`, `reach`, `requests`, `shadow`).
 These differences need contract and host checks before counting any
 of them as compatible. Repeat the survey from `c23` with
 `python3 tests/nested_targets.py build/contract --rust "$RUST_EXACT"`.
+
+### Native expression rows
+
+The original [expression fixture](../apps/web-fixture/expr/app.contract)
+uses one reusable row template for a column of nested text on Web,
+Linux and Android. The [model test](tests/native_fragments.py) binds
+the native rows in both directions, reverses the input, checks an empty
+response and rejects a stale reply. The [GTK test](tests/expr-gtk.c)
+under Xvfb at scales 1 and 2 and the [Android test](android/tests/ExprFixture.java)
+in Robolectric each mounted all 636 text labels in order, including
+empty text. Every ID and value matched the upstream
+[Chromium record](../web/tests/expr-chrome.json) after a repeated update.
+GTK also checked that the labels occupied separate lines. Only the Web
+test compared the full screenshot with Rust. All three tests use
+`rows.json` from the app without contacting the example server.
+
+Run `make test-linux-expr` with a display and
+`bash android/tests/widgets.sh web-fixture/expr` with the Android test
+dependencies. The model checks run as part of `make test-compiler`.
 
 ### Native input and scrolling
 

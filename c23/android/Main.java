@@ -248,6 +248,7 @@ public final class Main extends Activity {
             int transcript = book == null && files == null && shop == null ? History.template(i) : -1;
             if (transcript >= 0) templateEnd = Native.listEnd(transcript);
             View view = transcript >= 0 ? new History(this, i, transcript, forma, this::refresh)
+                    : templateEnd > 0 && Native.textFragments(i) != 0 ? new TextFragments()
                     : templateEnd > 0 ? new Lists(this, forma, i) : scene.create(this, i, this::refresh);
             if (view == null) view = type.row(i, forma);
             if (view == null && shared != null) view = shared.create(i);
@@ -910,6 +911,69 @@ public final class Main extends Activity {
         return text;
     }
 
+    // A projected column expands to text siblings, not fixed-height list rows.
+    // The template is always first. Keep any following static children in place.
+    private final class TextFragments extends LinearLayout {
+        private final ArrayList<Integer> sites = new ArrayList<>();
+
+        TextFragments() {
+            super(Main.this);
+            setOrientation(VERTICAL);
+        }
+
+        void trim(int keep) {
+            if (keep >= sites.size()) return;
+            removeViews(keep, sites.size() - keep);
+            sites.subList(keep, sites.size()).clear();
+        }
+
+        boolean mount(int node) {
+            int rows = Native.listCount(node), end = Native.listEnd(node), next = 0;
+            int gap = dp(Native.gap(node));
+            boolean aligned = Native.start(node) != 0 || forma.has(node, "align-items");
+            try {
+                for (int row = 0; row < rows; row++) {
+                    if (Native.listBind(node, row) == 0) throw new IllegalStateException("Invalid row " + row);
+                    // Binding the next row overwrites this slice of the native node table.
+                    for (int i = node + 1; i < end; ++i) {
+                        if (Native.visible(i) == 0 || Native.parent(i) != node || Native.kind(i) != Native.TEXT)
+                            continue;
+                        if (next < sites.size() && sites.get(next) != i) trim(next);
+                        TextView text;
+                        if (next == sites.size()) {
+                            text = (TextView) Main.this.create(i);
+                            int width = Native.width(i) > 0 ? dp(Native.width(i)) : aligned ? WRAP_CONTENT : MATCH_PARENT;
+                            int height = Native.height(i) > 0 ? dp(Native.height(i)) : WRAP_CONTENT;
+                            LayoutParams params = new LayoutParams(width, height);
+                            params.topMargin = dp(Native.marginTop(i)) + (next == 0 ? 0 : gap);
+                            addView(text, next, params);
+                            sites.add(i);
+                        } else text = (TextView) getChildAt(next);
+                        String id = decode(Native.id(i));
+                        if (id.isEmpty()) id = decode(Native.domId(i));
+                        text.setTag(id.isEmpty() ? null : id);
+                        String label = decode(Native.label(i));
+                        text.setContentDescription(label.isEmpty() ? null : label);
+                        int side = dp(Native.paddingX(i));
+                        text.setPadding(side, dp(Native.paddingTop(i)), side, dp(Native.padding(i)));
+                        if (Native.tabular(i) != 0) text.setFontFeatureSettings("'tnum'");
+                        if (Native.fontSize(i) > 0)
+                            text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
+                        forma.apply(i, text);
+                        String value = decode(Native.text(i));
+                        if ("normal".equals(forma.prop(i, "white-space"))) value = value.trim().replaceAll("\\s+", " ");
+                        if (!TextUtils.equals(value, text.getText())) text.setText(value);
+                        next++;
+                    }
+                }
+            } finally {
+                Native.listBind(node, -1);
+            }
+            trim(next);
+            return next > 0;
+        }
+    }
+
     // Each option belongs to its Spinner's adapter instead of the parent layout.
     private void options(Spinner spinner, int i) {
         ArrayList<String> choices = new ArrayList<>();
@@ -973,6 +1037,7 @@ public final class Main extends Activity {
             if (view instanceof Material.RichButton) ((Material.RichButton) view).update(i, shown);
             if (!shown) motion.hide(i);
             if (!shown && view instanceof Lists) ((Lists) view).unmount();
+            if (!shown && view instanceof TextFragments) ((TextFragments) view).trim(0);
             if (!shown && view instanceof FileBrowser.Picture) ((FileBrowser.Picture)view).reset();
             if (!shown && view instanceof History) ((History) view).unmount();
             if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
@@ -1042,6 +1107,7 @@ public final class Main extends Activity {
             if (reflow != null) reflow.update(i, view);
             if (view instanceof Charts.Rows) ((Charts.Rows) view).mount();
             if (view instanceof Lists) ((Lists) view).mount();
+            if (view instanceof TextFragments) hasChild[i] = ((TextFragments) view).mount(i);
             if (view instanceof History) ((History) view).mount();
             if (view instanceof TextView && !(view instanceof Surfaces.Paragraph)) {
                 TextView text = (TextView) view;

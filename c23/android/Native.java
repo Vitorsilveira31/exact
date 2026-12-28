@@ -259,6 +259,7 @@ final class Native {
     static native int tabular(int node);
     static native int listRows(int node);
     static native int listEnd(int node);
+    static native int textFragments(int node);
     static native int listVersion(int node);
     static native byte[] listKey(int node, int row);
     static native int scroll(int node, double x, double y);
